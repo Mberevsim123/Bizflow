@@ -1,0 +1,347 @@
+.
+├── AGENTS.md
+├── CLAUDE.md
+├── README.md
+├── app
+│   ├── (auth)
+│   │   ├── forgot-password
+│   │   │   └── page.tsx
+│   │   ├── layout.tsx
+│   │   ├── login
+│   │   │   └── page.tsx
+│   │   ├── register
+│   │   │   └── page.tsx
+│   │   ├── reset-password
+│   │   │   └── page.tsx
+│   │   ├── verify-email
+│   │   │   └── page.tsx
+│   │   └── verify-phone
+│   │       └── page.tsx
+│   ├── (dashboard)
+│   │   ├── access
+│   │   │   ├── page.tsx
+│   │   │   ├── permissions
+│   │   │   └── roles
+│   │   ├── ai
+│   │   │   ├── [conversationId]
+│   │   │   └── page.tsx
+│   │   ├── analytics
+│   │   │   ├── dashboards
+│   │   │   ├── page.tsx
+│   │   │   └── reports
+│   │   ├── audit
+│   │   │   └── page.tsx
+│   │   ├── billing
+│   │   │   ├── invoices
+│   │   │   ├── page.tsx
+│   │   │   ├── plans
+│   │   │   └── subscriptions
+│   │   ├── catalog
+│   │   │   ├── categories
+│   │   │   ├── page.tsx
+│   │   │   ├── price-lists
+│   │   │   ├── products
+│   │   │   └── variants
+│   │   ├── crm
+│   │   │   ├── customers
+│   │   │   ├── leads
+│   │   │   ├── opportunities
+│   │   │   ├── page.tsx
+│   │   │   └── suppliers
+│   │   ├── dashboard
+│   │   │   └── page.tsx
+│   │   ├── finance
+│   │   │   ├── accounts
+│   │   │   ├── journal-entries
+│   │   │   ├── page.tsx
+│   │   │   ├── payables
+│   │   │   └── receivables
+│   │   ├── integrations
+│   │   │   ├── page.tsx
+│   │   │   └── webhooks
+│   │   ├── inventory
+│   │   │   ├── alerts
+│   │   │   ├── balances
+│   │   │   ├── counts
+│   │   │   ├── movements
+│   │   │   ├── page.tsx
+│   │   │   ├── reservations
+│   │   │   └── transfers
+│   │   ├── layout.tsx
+│   │   ├── organization
+│   │   │   ├── [id]
+│   │   │   ├── branches
+│   │   │   ├── create
+│   │   │   ├── members
+│   │   │   ├── page.tsx
+│   │   │   └── warehouses
+│   │   ├── purchasing
+│   │   │   ├── orders
+│   │   │   ├── page.tsx
+│   │   │   ├── receipts
+│   │   │   └── requisitions
+│   │   ├── sales
+│   │   │   ├── fulfillments
+│   │   │   ├── invoices
+│   │   │   ├── orders
+│   │   │   ├── page.tsx
+│   │   │   └── quotations
+│   │   └── settings
+│   │       ├── organization
+│   │       ├── page.tsx
+│   │       ├── profile
+│   │       └── users
+│   ├── favicon.ico
+│   ├── globals.css
+│   ├── layout.tsx
+│   ├── page.tsx
+│   └── providers.tsx
+├── components
+│   ├── access
+│   │   ├── ScopeSelector.tsx
+│   │   ├── access-dashboard.tsx
+│   │   ├── permission-guard.tsx
+│   │   ├── permission-list.tsx
+│   │   ├── role-assignment-list.tsx
+│   │   ├── role-assignment.tsx
+│   │   ├── role-detail.tsx
+│   │   ├── role-form.tsx
+│   │   └── role-list.tsx
+│   ├── auth
+│   │   ├── auth-layout.tsx
+│   │   ├── forgot-password-form.tsx
+│   │   ├── login-form.tsx
+│   │   ├── register-form.tsx
+│   │   ├── reset-password-form.tsx
+│   │   ├── verify-email-form.tsx
+│   │   └── verify-phone-form.tsx
+│   ├── catalog
+│   │   ├── category-form.tsx
+│   │   ├── category-tree.tsx
+│   │   ├── price-list-entry-form.tsx
+│   │   ├── price-list-entry-list.tsx
+│   │   ├── price-list-form.tsx
+│   │   ├── price-list-list.tsx
+│   │   ├── product-form.tsx
+│   │   ├── product-list.tsx
+│   │   ├── variant-form.tsx
+│   │   └── variant-list.tsx
+│   ├── crm
+│   │   ├── activity-list.tsx
+│   │   ├── contact-form.tsx
+│   │   ├── contact-list.tsx
+│   │   ├── customer-detail.tsx
+│   │   ├── customer-form.tsx
+│   │   ├── customer-list.tsx
+│   │   ├── lead-detail.tsx
+│   │   ├── lead-form.tsx
+│   │   ├── lead-list.tsx
+│   │   ├── note-list.tsx
+│   │   ├── opportunity-detail.tsx
+│   │   ├── opportunity-form.tsx
+│   │   ├── opportunity-list.tsx
+│   │   ├── supplier-detail.tsx
+│   │   ├── supplier-form.tsx
+│   │   └── supplier-list.tsx
+│   ├── inventory
+│   │   ├── count-form.tsx
+│   │   ├── count-list.tsx
+│   │   ├── count-record-form.tsx
+│   │   ├── inventory-dashboard.tsx
+│   │   ├── low-stock-alerts.tsx
+│   │   ├── movement-form.tsx
+│   │   ├── movement-list.tsx
+│   │   ├── reservation-form.tsx
+│   │   ├── reservation-list.tsx
+│   │   ├── stock-adjustment-form.tsx
+│   │   ├── stock-balance-list.tsx
+│   │   ├── transfer-form.tsx
+│   │   └── transfer-list.tsx
+│   ├── layout
+│   │   ├── breadcrumb.tsx
+│   │   ├── header.tsx
+│   │   ├── index.ts
+│   │   ├── mobile-nav.tsx
+│   │   ├── notifications.tsx
+│   │   ├── organization-selector.tsx
+│   │   ├── sidebar.tsx
+│   │   └── user-menu.tsx
+│   ├── organization
+│   │   ├── branch-form.tsx
+│   │   ├── branch-list.tsx
+│   │   ├── invite-form.tsx
+│   │   ├── membership-invite.tsx
+│   │   ├── membership-list.tsx
+│   │   ├── organization-dashboard.tsx
+│   │   ├── organization-detail.tsx
+│   │   ├── organization-form.tsx
+│   │   ├── organization-list.tsx
+│   │   ├── warehouse-form.tsx
+│   │   └── warehouse-list.tsx
+│   ├── sales
+│   │   ├── fulfillment-form.tsx
+│   │   ├── fulfillment-list.tsx
+│   │   ├── invoice-detail.tsx
+│   │   ├── invoice-list.tsx
+│   │   ├── order-detail.tsx
+│   │   ├── order-form.tsx
+│   │   ├── order-list.tsx
+│   │   ├── quotation-detail.tsx
+│   │   ├── quotation-form.tsx
+│   │   └── quotation-list.tsx
+│   ├── shared
+│   │   ├── dashboard-skeleton.tsx
+│   │   └── theme-toggle.tsx
+│   └── ui
+│       ├── alert-dialog.tsx
+│       ├── avatar.tsx
+│       ├── badge.tsx
+│       ├── button.tsx
+│       ├── card.tsx
+│       ├── checkbox.tsx
+│       ├── dialog.tsx
+│       ├── dropdown-menu.tsx
+│       ├── form.tsx
+│       ├── index.tsx
+│       ├── input.tsx
+│       ├── label.tsx
+│       ├── scroll-area.tsx
+│       ├── select.tsx
+│       ├── separator.tsx
+│       ├── skeleton.tsx
+│       ├── switch.tsx
+│       ├── table.tsx
+│       ├── tabs.tsx
+│       ├── textarea.tsx
+│       └── tooltip.tsx
+├── components.json
+├── eslint.config.mjs
+├── features
+│   ├── access
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── index.ts
+│   │   ├── schemas.tsx
+│   │   └── types.ts
+│   ├── ai
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   └── types.ts
+│   ├── analytics
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   └── types.ts
+│   ├── audit
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   └── types.ts
+│   ├── billing
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   └── types.ts
+│   ├── catalog
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── schemas.ts
+│   │   └── types.ts
+│   ├── crm
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── index.ts
+│   │   ├── schemas.ts
+│   │   └── types.ts
+│   ├── finance
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   └── types.ts
+│   ├── identity
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── schemas.ts
+│   │   └── types.ts
+│   ├── integrations
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   └── types.ts
+│   ├── inventory
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── index.ts
+│   │   ├── schemas.tsx
+│   │   └── types.ts
+│   ├── organization
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── schemas.tsx
+│   │   └── types.ts
+│   ├── purchasing
+│   │   ├── api.ts
+│   │   ├── constants.ts
+│   │   ├── hooks.ts
+│   │   ├── schemas.ts
+│   │   └── types.ts
+│   └── sales
+│       ├── api.ts
+│       ├── constants.ts
+│       ├── hooks.ts
+│       ├── index.ts
+│       ├── schemas.ts
+│       └── types.ts
+├── hooks
+│   ├── index.ts
+│   ├── use-auth.ts
+│   ├── use-debounce.ts
+│   ├── use-local-storage.ts
+│   ├── use-media-query.ts
+│   ├── use-organization.ts
+│   ├── use-permissions.ts
+│   └── use-toast.ts
+├── lib
+│   ├── api-client.ts
+│   ├── constants.ts
+│   ├── index.ts
+│   ├── inventory-helpers.ts
+│   ├── permission-helpers.ts
+│   ├── utils.ts
+│   └── validations.ts
+├── next-env.d.ts
+├── next.config.ts
+├── package-lock.json
+├── package.json
+├── postcss.config.mjs
+├── proxy.ts
+├── public
+│   ├── file.svg
+│   ├── globe.svg
+│   ├── icons
+│   ├── next.svg
+│   ├── vercel.svg
+│   └── window.svg
+├── stores
+│   ├── app.store.ts
+│   ├── auth.store.ts
+│   ├── index.ts
+│   ├── organization.store.ts
+│   ├── permission.store.ts
+│   └── theme.store.ts
+├── structure.txt
+├── tailwind.config.ts
+├── tsconfig.json
+└── types
+    ├── api.types.ts
+    ├── common.types.ts
+    └── index.ts
+
+99 directories, 246 files

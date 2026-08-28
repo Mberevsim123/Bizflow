@@ -1,0 +1,213 @@
+.
+├── Makefile
+├── README.md
+├── alembic
+│   ├── README
+│   ├── __pycache__
+│   │   └── env.cpython-311.pyc
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions
+│       ├── __pycache__
+│       │   └── fa55e485e713_initial_schema.cpython-311.pyc
+│       └── fa55e485e713_initial_schema.py
+├── alembic.ini
+├── app
+│   ├── __init__.py
+│   ├── __pycache__
+│   │   ├── __init__.cpython-311.pyc
+│   │   ├── __init__.cpython-313.pyc
+│   │   └── main.cpython-311.pyc
+│   ├── common
+│   │   ├── __init__.py
+│   │   ├── __pycache__
+│   │   │   ├── __init__.cpython-311.pyc
+│   │   │   ├── __init__.cpython-313.pyc
+│   │   │   ├── enums.cpython-311.pyc
+│   │   │   ├── enums.cpython-313.pyc
+│   │   │   ├── pagination.cpython-311.pyc
+│   │   │   ├── pagination.cpython-313.pyc
+│   │   │   ├── responses.cpython-311.pyc
+│   │   │   ├── responses.cpython-313.pyc
+│   │   │   ├── types.cpython-311.pyc
+│   │   │   ├── types.cpython-313.pyc
+│   │   │   ├── utils.cpython-311.pyc
+│   │   │   └── utils.cpython-313.pyc
+│   │   ├── enums.py
+│   │   ├── pagination.py
+│   │   ├── responses.py
+│   │   ├── types.py
+│   │   └── utils.py
+│   ├── core
+│   │   ├── __init__.py
+│   │   ├── __pycache__
+│   │   │   ├── __init__.cpython-311.pyc
+│   │   │   ├── __init__.cpython-313.pyc
+│   │   │   ├── config.cpython-311.pyc
+│   │   │   ├── config.cpython-313.pyc
+│   │   │   ├── database.cpython-311.pyc
+│   │   │   ├── database.cpython-313.pyc
+│   │   │   ├── dependencies.cpython-311.pyc
+│   │   │   ├── dependencies.cpython-313.pyc
+│   │   │   ├── exceptions.cpython-311.pyc
+│   │   │   ├── exceptions.cpython-313.pyc
+│   │   │   ├── logging.cpython-311.pyc
+│   │   │   ├── logging.cpython-313.pyc
+│   │   │   ├── security.cpython-311.pyc
+│   │   │   └── security.cpython-313.pyc
+│   │   ├── config.py
+│   │   ├── database.py
+│   │   ├── dependencies.py
+│   │   ├── exceptions.py
+│   │   ├── logging.py
+│   │   ├── models.py
+│   │   └── security.py
+│   ├── infrastructure
+│   │   ├── __init__.py
+│   │   ├── __pycache__
+│   │   │   ├── __init__.cpython-311.pyc
+│   │   │   └── cache.cpython-311.pyc
+│   │   ├── cache.py
+│   │   ├── external_services.py
+│   │   ├── messaging.py
+│   │   └── storage.py
+│   ├── main.py
+│   └── modules
+│       ├── access
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── permissions.py
+│       │   ├── policies.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── ai
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── enums.py
+│       │   ├── models.py
+│       │   ├── provider.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   ├── service.py
+│       │   └── tools
+│       ├── analytics
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── enums.py
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── audit
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── enums.py
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── billing
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── enums.py
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── catalog
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── crm
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── finance
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── identity
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── integrations
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── enums.py
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── inventory
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── organization
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       ├── purchasing
+│       │   ├── __init__.py
+│       │   ├── __pycache__
+│       │   ├── models.py
+│       │   ├── repository.py
+│       │   ├── routes.py
+│       │   ├── schemas.py
+│       │   └── service.py
+│       └── sales
+│           ├── __init__.py
+│           ├── __pycache__
+│           ├── models.py
+│           ├── repository.py
+│           ├── routes.py
+│           ├── schemas.py
+│           └── service.py
+├── docs
+│   ├── api.md
+│   ├── architecture.md
+│   └── database.md
+├── pyproject.toml
+├── requirements.txt
+├── scripts
+│   ├── healthcheck.py
+│   └── seed.py
+├── structure.txt
+└── tests
+    ├── __init__.py
+    ├── e2e
+    ├── integration
+    └── unit
+
+49 directories, 162 files

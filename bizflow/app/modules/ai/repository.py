@@ -1,0 +1,828 @@
+"""AI module repository layer.
+
+Provides optimized data access operations for all AI entities with strict tenant isolation.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.exceptions import ResourceNotFoundError
+from app.core.logging import get_logger
+from app.modules.ai.enums import (
+    AIFileScope,
+    AIProvider,
+    ConversationStatus,
+    FileProcessingStatus,
+    MessageRole,
+    ToolExecutionStatus,
+)
+from app.modules.ai.models import (
+    AIConfig,
+    AIFile,
+    AIFileChunk,
+    AIKnowledgeBase,
+    AIToolCall,
+    AIUsage,
+    Conversation,
+    ConversationFile,
+    Message,
+)
+
+logger = get_logger(__name__)
+
+
+def generate_default_title(content: Optional[str] = None) -> str:
+    """Generate a sanitized default title from the initial message content."""
+    if not content or not content.strip():
+        return "New Conversation"
+    cleaned = " ".join(content.strip().split())
+    return cleaned[:47] + "..." if len(cleaned) > 50 else cleaned
+
+
+# ============================================================================
+# Conversation Repository
+# ============================================================================
+
+
+class ConversationRepository:
+    """Repository for Conversation and Message database operations."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        organization_id: UUID,
+        user_id: UUID,
+        title: Optional[str] = None,
+        initial_message: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Conversation:
+        """Create a new conversation with auto-titled fallback and tenant boundary."""
+        if not title:
+            title = generate_default_title(initial_message)
+
+        conversation = Conversation(
+            organization_id=organization_id,
+            user_id=user_id,
+            title=title.strip(),
+            status=ConversationStatus.ACTIVE,
+            last_message_at=datetime.now(timezone.utc),
+            **kwargs,
+        )
+        self._session.add(conversation)
+        await self._session.flush()
+
+        logger.info(
+            "conversation_created",
+            conversation_id=str(conversation.id),
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+        )
+        return conversation
+
+    async def get_by_id(
+        self,
+        conversation_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_deleted: bool = False,
+    ) -> Optional[Conversation]:
+        """Get a conversation by ID with tenant security boundary checks."""
+        stmt = select(Conversation).where(Conversation.id == conversation_id)
+        if organization_id:
+            stmt = stmt.where(Conversation.organization_id == organization_id)
+        if not include_deleted:
+            stmt = stmt.where(Conversation.status != ConversationStatus.DELETED)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_id_or_raise(
+        self,
+        conversation_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_deleted: bool = False,
+    ) -> Conversation:
+        """Get a conversation by ID or raise ResourceNotFoundError."""
+        conversation = await self.get_by_id(conversation_id, organization_id, include_deleted)
+        if conversation is None:
+            raise ResourceNotFoundError("Conversation", str(conversation_id))
+        return conversation
+
+    async def get_active_conversations(
+        self,
+        organization_id: UUID,
+        user_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Tuple[List[Conversation], int]:
+        """Fetch active (non-archived, non-deleted) conversations sorted by recency."""
+        conditions = [
+            Conversation.organization_id == organization_id,
+            Conversation.status == ConversationStatus.ACTIVE,
+        ]
+        if user_id:
+            conditions.append(Conversation.user_id == user_id)
+
+        count_stmt = select(func.count()).select_from(Conversation).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(Conversation)
+            .where(and_(*conditions))
+            .options(selectinload(Conversation.messages))
+            .offset(offset)
+            .limit(limit)
+            .order_by(Conversation.last_message_at.desc().nullslast(), Conversation.updated_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def get_by_organization(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        user_id: Optional[UUID] = None,
+        status: Optional[ConversationStatus] = None,
+        search: Optional[str] = None,
+        include_deleted: bool = False,
+        sort_by: str = "updated_at",
+        sort_desc: bool = True,
+    ) -> Tuple[List[Conversation], int]:
+        """Get conversations for an organization with filtering and pagination."""
+        conditions = [Conversation.organization_id == organization_id]
+
+        if not include_deleted:
+            conditions.append(Conversation.status != ConversationStatus.DELETED)
+        if user_id:
+            conditions.append(Conversation.user_id == user_id)
+        if status:
+            conditions.append(Conversation.status == status)
+        if search:
+            search_term = f"%{search}%"
+            conditions.append(
+                or_(
+                    Conversation.title.ilike(search_term),
+                    Conversation.messages.any(
+                        and_(
+                            Message.content.ilike(search_term),
+                            Message.role == MessageRole.USER,
+                        )
+                    ),
+                )
+            )
+
+        count_stmt = select(func.count()).select_from(Conversation).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        order_column = getattr(Conversation, sort_by, Conversation.updated_at)
+        order = order_column.desc() if sort_desc else order_column.asc()
+
+        stmt = (
+            select(Conversation)
+            .where(and_(*conditions))
+            .options(
+                selectinload(Conversation.user),
+                selectinload(Conversation.messages),
+            )
+            .offset(offset)
+            .limit(limit)
+            .order_by(order)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def get_by_user(
+        self,
+        user_id: UUID,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        include_archived: bool = False,
+        include_deleted: bool = False,
+    ) -> Tuple[List[Conversation], int]:
+        """Get conversations for a specific user within a tenant organization."""
+        conditions = [
+            Conversation.user_id == user_id,
+            Conversation.organization_id == organization_id,
+        ]
+        if not include_deleted:
+            conditions.append(Conversation.status != ConversationStatus.DELETED)
+        if not include_archived:
+            conditions.append(Conversation.status != ConversationStatus.ARCHIVED)
+
+        count_stmt = select(func.count()).select_from(Conversation).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(Conversation)
+            .where(and_(*conditions))
+            .options(selectinload(Conversation.messages))
+            .offset(offset)
+            .limit(limit)
+            .order_by(Conversation.last_message_at.desc().nullslast(), Conversation.updated_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def add_message(
+        self,
+        conversation_id: UUID,
+        role: MessageRole | str,
+        content: str,
+        **kwargs: Any,
+    ) -> Message:
+        """Add a message to a conversation and atomically update stats."""
+        if isinstance(role, str):
+            role = MessageRole(role)
+
+        message = Message(
+            conversation_id=conversation_id,
+            role=role,
+            content=content,
+            **kwargs,
+        )
+        self._session.add(message)
+        await self._session.flush()
+
+        conversation = await self.get_by_id(conversation_id, include_deleted=True)
+        if conversation:
+            conversation.message_count += 1
+            now = datetime.now(timezone.utc)
+            conversation.updated_at = now
+            if role in [MessageRole.USER, MessageRole.ASSISTANT]:
+                conversation.last_message_at = now
+            await self._session.flush()
+
+        return message
+
+    async def get_messages(
+        self,
+        conversation_id: UUID,
+        limit: int = 50,
+        offset: int = 0,
+        role: Optional[MessageRole] = None,
+        include_summaries: bool = True,
+    ) -> Tuple[List[Message], int]:
+        """Get messages for a conversation with pagination."""
+        conditions = [Message.conversation_id == conversation_id]
+        if role:
+            conditions.append(Message.role == role)
+        if not include_summaries:
+            conditions.append(Message.is_summary.is_(False))
+
+        count_stmt = select(func.count()).select_from(Message).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(Message)
+            .where(and_(*conditions))
+            .offset(offset)
+            .limit(limit)
+            .order_by(Message.created_at.asc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def get_recent_messages(
+        self,
+        conversation_id: UUID,
+        limit: int = 20,
+        exclude_system: bool = True,
+    ) -> List[Message]:
+        """Get recent conversation history for prompt construction."""
+        conditions = [Message.conversation_id == conversation_id]
+        if exclude_system:
+            conditions.append(Message.role != MessageRole.SYSTEM)
+
+        stmt = (
+            select(Message)
+            .where(and_(*conditions))
+            .order_by(Message.created_at.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(reversed(result.scalars().all()))
+
+    async def get_conversation_context(
+        self,
+        conversation_id: UUID,
+        max_tokens: int = 4000,
+    ) -> Tuple[List[Message], int]:
+        """Extract messages fitting into token budget using efficient list comprehension."""
+        messages, _ = await self.get_messages(conversation_id, limit=100)
+        reversed_messages = list(reversed(messages))
+
+        context_messages: List[Message] = []
+        total_tokens = 0
+
+        for msg in reversed_messages:
+            msg_tokens = len(msg.content) // 4
+            if total_tokens + msg_tokens > max_tokens:
+                break
+            context_messages.append(msg)
+            total_tokens += msg_tokens
+
+        return list(reversed(context_messages)), total_tokens
+
+    async def update(self, conversation: Conversation, **kwargs: Any) -> Conversation:
+        """Update conversation properties."""
+        for key, value in kwargs.items():
+            if hasattr(conversation, key) and value is not None:
+                setattr(conversation, key, value)
+        conversation.updated_at = datetime.now(timezone.utc)
+        await self._session.flush()
+        logger.info("conversation_updated", conversation_id=str(conversation.id))
+        return conversation
+
+    async def update_stats(self, conversation: Conversation) -> None:
+        """Update aggregate statistics."""
+        conversation.message_count = len(conversation.messages)
+        conversation.token_usage_total = sum(
+            [m.token_usage.get("total_tokens", 0) for m in conversation.messages if m.token_usage]
+        )
+        if conversation.messages:
+            conversation.last_message_at = max([m.created_at for m in conversation.messages])
+        await self._session.flush()
+
+    async def archive(self, conversation: Conversation) -> None:
+        """Archive a conversation."""
+        conversation.status = ConversationStatus.ARCHIVED
+        conversation.archived_at = datetime.now(timezone.utc)
+        await self._session.flush()
+        logger.info("conversation_archived", conversation_id=str(conversation.id))
+
+    async def restore(self, conversation: Conversation) -> None:
+        """Restore an archived conversation."""
+        conversation.status = ConversationStatus.ACTIVE
+        conversation.archived_at = None
+        await self._session.flush()
+        logger.info("conversation_restored", conversation_id=str(conversation.id))
+
+    async def delete(self, conversation: Conversation) -> None:
+        """Soft delete a conversation."""
+        conversation.status = ConversationStatus.DELETED
+        conversation.deleted_at = datetime.now(timezone.utc)
+        await self._session.flush()
+        logger.info("conversation_deleted", conversation_id=str(conversation.id))
+
+    async def hard_delete(self, conversation: Conversation) -> None:
+        """Permanently delete a conversation."""
+        await self._session.delete(conversation)
+        await self._session.flush()
+        logger.info("conversation_hard_deleted", conversation_id=str(conversation.id))
+
+    async def cleanup_old_conversations(
+        self,
+        organization_id: UUID,
+        days: int = 90,
+        limit: int = 100,
+    ) -> int:
+        """Archive inactive conversations exceeding retention threshold."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+
+        stmt = (
+            select(Conversation)
+            .where(
+                Conversation.organization_id == organization_id,
+                Conversation.status == ConversationStatus.ACTIVE,
+                Conversation.last_message_at < cutoff,
+                Conversation.created_at < cutoff,
+            )
+            .limit(limit)
+        )
+
+        result = await self._session.execute(stmt)
+        conversations = result.scalars().all()
+
+        for conv in conversations:
+            conv.status = ConversationStatus.ARCHIVED
+            conv.archived_at = datetime.now(timezone.utc)
+
+        await self._session.flush()
+        logger.info("old_conversations_archived", organization_id=str(organization_id), count=len(conversations))
+        return len(conversations)
+
+
+# ============================================================================
+# AI File Repository
+# ============================================================================
+
+
+class AIFileRepository:
+    """Repository for AIFile operations enforcing strict security scopes."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIFile:
+        """Create a new file tracking record."""
+        ai_file = AIFile(**kwargs)
+        self._session.add(ai_file)
+        await self._session.flush()
+        logger.info("ai_file_created", file_id=str(ai_file.id), organization_id=str(ai_file.organization_id))
+        return ai_file
+
+    async def get_by_id(self, file_id: UUID, organization_id: Optional[UUID] = None) -> Optional[AIFile]:
+        """Retrieve a file by ID within tenant boundary."""
+        stmt = select(AIFile).where(AIFile.id == file_id)
+        if organization_id:
+            stmt = stmt.where(AIFile.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_id_or_raise(self, file_id: UUID, organization_id: Optional[UUID] = None) -> AIFile:
+        """Retrieve a file or raise ResourceNotFoundError."""
+        file_record = await self.get_by_id(file_id, organization_id)
+        if not file_record:
+            raise ResourceNotFoundError("AIFile", str(file_id))
+        return file_record
+
+    async def get_by_checksum(self, organization_id: UUID, checksum: str) -> Optional[AIFile]:
+        """Find duplicate file within the tenant organization by SHA-256 binary hash."""
+        stmt = select(AIFile).where(
+            AIFile.organization_id == organization_id,
+            AIFile.checksum == checksum,
+            AIFile.processing_status != FileProcessingStatus.FAILED,
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def list_files(
+        self,
+        organization_id: UUID,
+        scope: Optional[AIFileScope] = None,
+        user_id: Optional[UUID] = None,
+        status: Optional[FileProcessingStatus] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Tuple[List[AIFile], int]:
+        """List files matching tenant security criteria."""
+        conditions = [AIFile.organization_id == organization_id]
+        if scope:
+            conditions.append(AIFile.scope == scope)
+        if user_id:
+            conditions.append(AIFile.user_id == user_id)
+        if status:
+            conditions.append(AIFile.processing_status == status)
+
+        count_stmt = select(func.count()).select_from(AIFile).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(AIFile)
+            .where(and_(*conditions))
+            .offset(offset)
+            .limit(limit)
+            .order_by(AIFile.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def attach_to_conversation(self, conversation_id: UUID, file_id: UUID) -> ConversationFile:
+        """Link an existing file to a conversation."""
+        assoc = ConversationFile(conversation_id=conversation_id, file_id=file_id)
+        self._session.add(assoc)
+        await self._session.flush()
+        return assoc
+
+    async def delete(self, ai_file: AIFile) -> None:
+        """Delete an AI file entity."""
+        await self._session.delete(ai_file)
+        await self._session.flush()
+        logger.info("ai_file_deleted", file_id=str(ai_file.id))
+
+
+# ============================================================================
+# AI Knowledge Base Repository
+# ============================================================================
+
+
+class AIKnowledgeBaseRepository:
+    """Repository for organization knowledge base management."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIKnowledgeBase:
+        """Create a knowledge base container."""
+        kb = AIKnowledgeBase(**kwargs)
+        self._session.add(kb)
+        await self._session.flush()
+        logger.info("ai_knowledge_base_created", kb_id=str(kb.id), organization_id=str(kb.organization_id))
+        return kb
+
+    async def get_by_id(self, kb_id: UUID, organization_id: Optional[UUID] = None) -> Optional[AIKnowledgeBase]:
+        """Retrieve a knowledge base record."""
+        stmt = select(AIKnowledgeBase).where(AIKnowledgeBase.id == kb_id)
+        if organization_id:
+            stmt = stmt.where(AIKnowledgeBase.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def list_by_organization(self, organization_id: UUID) -> List[AIKnowledgeBase]:
+        """List active knowledge bases for an organization."""
+        stmt = (
+            select(AIKnowledgeBase)
+            .where(
+                AIKnowledgeBase.organization_id == organization_id,
+                AIKnowledgeBase.is_active.is_(True),
+            )
+            .options(selectinload(AIKnowledgeBase.files))
+            .order_by(AIKnowledgeBase.name.asc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+
+# ============================================================================
+# AI File Chunk Repository
+# ============================================================================
+
+
+class AIFileChunkRepository:
+    """Repository for document chunk text and embedding operations."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create_batch(self, chunks: List[Dict[str, Any]]) -> List[AIFileChunk]:
+        """Bulk insert extracted document chunks."""
+        records = [AIFileChunk(**chunk_data) for chunk_data in chunks]
+        self._session.add_all(records)
+        await self._session.flush()
+        return records
+
+    async def get_by_file_id(self, file_id: UUID) -> List[AIFileChunk]:
+        """Get all chunks associated with a file."""
+        stmt = (
+            select(AIFileChunk)
+            .where(AIFileChunk.file_id == file_id)
+            .order_by(AIFileChunk.chunk_index.asc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+
+# ============================================================================
+# AI Config Repository
+# ============================================================================
+
+
+class AIConfigRepository:
+    """Repository for AIConfig database operations."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIConfig:
+        """Create a new AI config."""
+        config = AIConfig(**kwargs)
+        self._session.add(config)
+        await self._session.flush()
+        logger.info("ai_config_created", config_id=str(config.id))
+        return config
+
+    async def get_by_id(self, config_id: UUID, organization_id: Optional[UUID] = None) -> Optional[AIConfig]:
+        """Get a config by ID."""
+        stmt = select(AIConfig).where(AIConfig.id == config_id)
+        if organization_id:
+            stmt = stmt.where(AIConfig.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_id_or_raise(self, config_id: UUID, organization_id: Optional[UUID] = None) -> AIConfig:
+        """Get a config by ID or raise ResourceNotFoundError."""
+        config = await self.get_by_id(config_id, organization_id)
+        if config is None:
+            raise ResourceNotFoundError("AIConfig", str(config_id))
+        return config
+
+    async def get_active(
+        self,
+        organization_id: UUID,
+        provider: Optional[AIProvider] = None,
+    ) -> Optional[AIConfig]:
+        """Get active config for a provider within an organization."""
+        conditions = [
+            AIConfig.organization_id == organization_id,
+            AIConfig.is_active.is_(True),
+        ]
+        if provider:
+            conditions.append(AIConfig.provider == provider)
+
+        stmt = select(AIConfig).where(and_(*conditions))
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_organization(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Tuple[List[AIConfig], int]:
+        """Get AI configs for an organization."""
+        conditions = [AIConfig.organization_id == organization_id]
+
+        count_stmt = select(func.count()).select_from(AIConfig).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(AIConfig)
+            .where(and_(*conditions))
+            .offset(offset)
+            .limit(limit)
+            .order_by(AIConfig.provider)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def update(self, config: AIConfig, **kwargs: Any) -> AIConfig:
+        """Update an AI config."""
+        for key, value in kwargs.items():
+            if hasattr(config, key):
+                setattr(config, key, value)
+        config.updated_at = datetime.now(timezone.utc)
+        await self._session.flush()
+        logger.info("ai_config_updated", config_id=str(config.id))
+        return config
+
+    async def delete(self, config: AIConfig) -> None:
+        """Delete an AI config."""
+        await self._session.delete(config)
+        await self._session.flush()
+        logger.info("ai_config_deleted", config_id=str(config.id))
+
+
+# ============================================================================
+# AI Usage Repository
+# ============================================================================
+
+
+class AIUsageRepository:
+    """Repository for AIUsage database operations."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIUsage:
+        """Create a new usage record."""
+        usage = AIUsage(**kwargs)
+        self._session.add(usage)
+        await self._session.flush()
+        return usage
+
+    async def get_by_id(self, usage_id: UUID) -> Optional[AIUsage]:
+        """Get a usage record by ID."""
+        stmt = select(AIUsage).where(AIUsage.id == usage_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_organization(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        user_id: Optional[UUID] = None,
+        provider: Optional[AIProvider] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Tuple[List[AIUsage], int]:
+        """Get usage records for an organization."""
+        conditions = [AIUsage.organization_id == organization_id]
+
+        if user_id:
+            conditions.append(AIUsage.user_id == user_id)
+        if provider:
+            conditions.append(AIUsage.provider == provider)
+        if start_date:
+            conditions.append(AIUsage.created_at >= start_date)
+        if end_date:
+            conditions.append(AIUsage.created_at <= end_date)
+
+        count_stmt = select(func.count()).select_from(AIUsage).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(AIUsage)
+            .where(and_(*conditions))
+            .options(
+                selectinload(AIUsage.user),
+                selectinload(AIUsage.conversation),
+            )
+            .offset(offset)
+            .limit(limit)
+            .order_by(AIUsage.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def get_summary(
+        self,
+        organization_id: UUID,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """Get usage summary metrics using clean python comprehension."""
+        conditions = [AIUsage.organization_id == organization_id]
+        if start_date:
+            conditions.append(AIUsage.created_at >= start_date)
+        if end_date:
+            conditions.append(AIUsage.created_at <= end_date)
+
+        summary_stmt = select(
+            func.sum(AIUsage.total_tokens).label("total_tokens"),
+            func.sum(AIUsage.estimated_cost).label("total_cost"),
+            func.count().label("total_requests"),
+            func.avg(AIUsage.duration_ms).label("avg_duration_ms"),
+        ).where(and_(*conditions))
+        result = await self._session.execute(summary_stmt)
+        summary = result.one()
+
+        provider_stmt = select(
+            AIUsage.provider,
+            func.sum(AIUsage.total_tokens).label("tokens"),
+            func.sum(AIUsage.estimated_cost).label("cost"),
+            func.count().label("requests"),
+        ).where(and_(*conditions)).group_by(AIUsage.provider)
+        provider_result = await self._session.execute(provider_stmt)
+
+        return {
+            "total_tokens": summary[0] or 0,
+            "total_cost": float(summary[1] or 0),
+            "total_requests": summary[2] or 0,
+            "avg_duration_ms": float(summary[3] or 0.0),
+            "by_provider": [
+                {
+                    "provider": row[0].value if hasattr(row[0], "value") else str(row[0]),
+                    "tokens": row[1] or 0,
+                    "cost": float(row[2] or 0),
+                    "requests": row[3] or 0,
+                }
+                for row in provider_result.all()
+            ],
+        }
+
+
+# ============================================================================
+# AI Tool Call Repository
+# ============================================================================
+
+
+class AIToolCallRepository:
+    """Repository for AIToolCall database operations."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIToolCall:
+        """Create a new tool call audit record."""
+        tool_call = AIToolCall(**kwargs)
+        self._session.add(tool_call)
+        await self._session.flush()
+        logger.info("ai_tool_call_created", tool_call_id=str(tool_call.id))
+        return tool_call
+
+    async def get_by_id(self, tool_call_id: UUID, organization_id: Optional[UUID] = None) -> Optional[AIToolCall]:
+        """Get a tool call by ID with optional tenant check."""
+        stmt = select(AIToolCall).where(AIToolCall.id == tool_call_id)
+        if organization_id:
+            stmt = stmt.where(AIToolCall.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_conversation(
+        self,
+        conversation_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Tuple[List[AIToolCall], int]:
+        """Get tool calls for a conversation."""
+        conditions = [AIToolCall.conversation_id == conversation_id]
+
+        count_stmt = select(func.count()).select_from(AIToolCall).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(AIToolCall)
+            .where(and_(*conditions))
+            .offset(offset)
+            .limit(limit)
+            .order_by(AIToolCall.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def update(self, tool_call: AIToolCall, **kwargs: Any) -> AIToolCall:
+        """Update a tool call record."""
+        for key, value in kwargs.items():
+            if hasattr(tool_call, key):
+                setattr(tool_call, key, value)
+        await self._session.flush()
+        return tool_call
