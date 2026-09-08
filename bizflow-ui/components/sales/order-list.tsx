@@ -29,9 +29,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useOrders } from "@/features/sales/hooks"
-import { ORDER_STATUS_COLORS, ORDER_STATUSES, SALES_ROUTES } from "@/features/sales/constants"
-import { useOrganizationStore } from "@/stores"
+import { ORDER_STATUS_COLORS, ORDER_STATUS_OPTIONS, SALES_ROUTES } from "@/features/sales/constants"
 import { cn, formatDate, formatCurrency, useDebounce } from "@/lib"
+import { SalesOrderStatus } from "@/features/sales/types"
 
 interface OrderListProps {
   className?: string
@@ -39,17 +39,16 @@ interface OrderListProps {
 
 export function OrderList({ className }: OrderListProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const [page, setPage] = useState(1)
-  const [status, setStatus] = useState<string>("")
+  const [status, setStatus] = useState<SalesOrderStatus | "">("")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
   const { data, isLoading, isError } = useOrders({
-    organizationId: currentOrganization?.id || "",
     page,
-    pageSize,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     status: status || undefined,
     search: debouncedSearch || undefined,
   })
@@ -91,13 +90,13 @@ export function OrderList({ className }: OrderListProps) {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Select value={status} onValueChange={setStatus}>
+          <Select value={status} onValueChange={(value) => setStatus(value as SalesOrderStatus | "")}>
           <SelectTrigger className="w-40">
             <SelectValue placeholder="All Status" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="">All Status</SelectItem>
-            {ORDER_STATUSES.map((s) => (
+            {ORDER_STATUS_OPTIONS.map((s) => (
               <SelectItem key={s.value} value={s.value}>
                 {s.label}
               </SelectItem>

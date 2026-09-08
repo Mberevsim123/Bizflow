@@ -31,7 +31,7 @@ function VerifyEmailContent({ className }: VerifyEmailFormProps) {
     } else if (!token && !email) {
       router.push(ROUTES.LOGIN)
     }
-  }, [token, email, router])
+  }, [token, email, router, verifyEmailMutation])
 
   // Loading State
   if (verifyEmailMutation.isPending) {

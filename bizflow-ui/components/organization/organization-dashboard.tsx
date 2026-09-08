@@ -1,7 +1,7 @@
 "use client"
 
 import { useRouter } from "next/navigation"
-import { Building2, Users, Warehouse, GitBranch, Settings, Plus, ArrowRight, TrendingUp, Calendar } from "lucide-react"
+import { Building2, Users, Warehouse, GitBranch, Settings, Plus, ArrowRight, TrendingUp } from "lucide-react"
 import { format } from "date-fns"
 import { useOrganization } from "@/features/organization/hooks"
 import { ORGANIZATION_ROUTES } from "@/features/organization/constants"
@@ -83,18 +83,16 @@ export function OrganizationDashboard({ organizationId, className }: Organizatio
           {org.description && <p className="mt-2 text-muted-foreground">{org.description}</p>}
         </div>
         <div className="flex gap-2">
-          <PermissionGuard permission="organization.tenant.update">
+          <PermissionGuard permission="org.organization.update">
             <Button variant="outline" onClick={() => router.push(ORGANIZATION_ROUTES.EDIT(org.id))}>
               <Settings className="mr-2 h-4 w-4" />
               Settings
             </Button>
           </PermissionGuard>
-          <PermissionGuard permission="organization.tenant.create">
-            <Button onClick={() => router.push(ORGANIZATION_ROUTES.CREATE)}>
-              <Plus className="mr-2 h-4 w-4" />
-              New Organization
-            </Button>
-          </PermissionGuard>
+          <Button onClick={() => router.push(ORGANIZATION_ROUTES.CREATE)}>
+            <Plus className="mr-2 h-4 w-4" />
+            New Organization
+          </Button>
         </div>
       </div>
 

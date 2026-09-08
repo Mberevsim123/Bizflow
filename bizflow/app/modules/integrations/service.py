@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import hmac
 import json
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Optional, Tuple
 from uuid import UUID
 
@@ -17,6 +17,7 @@ from app.core.exceptions import (
     ConflictError,
     ValidationError,
 )
+from app.common.utils import utc_now
 from app.core.logging import get_logger
 from app.modules.integrations.enums import (
     IntegrationStatus,
@@ -62,10 +63,16 @@ class IntegrationService:
         **kwargs: Any,
     ) -> Integration:
         """Create a new integration."""
-        # Domain Invariant: Check for existing integration of same type
-        existing = await self._integration_repo.get_by_type(organization_id, type)
+        # Domain invariant: a tenant may connect multiple providers in the
+        # same category, but not the same provider twice.
+        existing = await self._integration_repo.get_by_type(
+            organization_id,
+            type,
+            provider=provider,
+            only_enabled=False,
+        )
         if existing:
-            raise ConflictError(f"Integration of type '{type}' already exists")
+            raise ConflictError(f"Integration provider '{provider}' is already configured")
 
         integration = await self._integration_repo.create(
             organization_id=organization_id,
@@ -85,12 +92,9 @@ class IntegrationService:
 
         return integration
 
-    async def get_integration(
-        self,
-        integration_id: UUID,
-    ) -> Integration:
+    async def get_integration(self, integration_id: UUID, organization_id: UUID) -> Integration:
         """Get an integration by ID."""
-        return await self._integration_repo.get_by_id_or_raise(integration_id)
+        return await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
 
     async def get_integrations(
         self,
@@ -110,15 +114,20 @@ class IntegrationService:
     async def update_integration(
         self,
         integration_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> Integration:
         """Update an integration."""
-        integration = await self._integration_repo.get_by_id_or_raise(integration_id)
+        integration = await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
 
         # Domain Invariant: Do not allow changing type
-        if "type" in kwargs:
-            raise ValidationError("Cannot change integration type")
+        if "type" in kwargs or "provider" in kwargs:
+            raise ValidationError("Cannot change integration type or provider")
+        if kwargs.get("is_enabled") is False and "status" not in kwargs:
+            kwargs["status"] = IntegrationStatus.DISABLED
+        if kwargs.get("is_enabled") is True and kwargs.get("status") == IntegrationStatus.DISABLED:
+            kwargs["status"] = IntegrationStatus.CONFIGURED
 
         integration = await self._integration_repo.update(integration, **kwargs)
 
@@ -133,10 +142,11 @@ class IntegrationService:
     async def delete_integration(
         self,
         integration_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> None:
         """Delete an integration."""
-        integration = await self._integration_repo.get_by_id_or_raise(integration_id)
+        integration = await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
         await self._integration_repo.delete(integration)
 
         logger.info(
@@ -150,36 +160,40 @@ class IntegrationService:
     async def set_config(
         self,
         integration_id: UUID,
+        organization_id: UUID,
         key: str,
         value: str,
         is_secret: bool = False,
     ) -> IntegrationConfig:
         """Set a configuration value."""
-        await self._integration_repo.get_by_id_or_raise(integration_id)
+        await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
 
         return await self._config_repo.set_value(
             integration_id=integration_id,
             key=key,
             value=value,
             is_secret=is_secret,
+            organization_id=organization_id,
         )
 
     async def get_config(
         self,
         integration_id: UUID,
+        organization_id: UUID,
         key: str,
     ) -> Optional[str]:
         """Get a configuration value."""
-        await self._integration_repo.get_by_id_or_raise(integration_id)
-        return await self._config_repo.get_value(integration_id, key)
+        await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
+        return await self._config_repo.get_value(integration_id, key, organization_id)
 
     async def get_configs(
         self,
         integration_id: UUID,
+        organization_id: UUID,
     ) -> list[IntegrationConfig]:
         """Get all configuration values."""
-        await self._integration_repo.get_by_id_or_raise(integration_id)
-        return await self._config_repo.get_by_integration(integration_id)
+        await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
+        return await self._config_repo.get_by_integration(integration_id, organization_id)
 
     # ===== Webhook Operations =====
 
@@ -193,6 +207,15 @@ class IntegrationService:
         **kwargs: Any,
     ) -> Webhook:
         """Create a new webhook."""
+        integration_id = kwargs.get("integration_id")
+        if integration_id is not None:
+            integration = await self._integration_repo.get_by_id_or_raise(
+                integration_id,
+                organization_id,
+            )
+            if not integration.is_enabled:
+                raise ValidationError("Cannot attach webhook to a disabled integration")
+
         webhook = await self._webhook_repo.create(
             organization_id=organization_id,
             name=name,
@@ -210,12 +233,9 @@ class IntegrationService:
 
         return webhook
 
-    async def get_webhook(
-        self,
-        webhook_id: UUID,
-    ) -> Webhook:
+    async def get_webhook(self, webhook_id: UUID, organization_id: UUID) -> Webhook:
         """Get a webhook by ID."""
-        return await self._webhook_repo.get_by_id_or_raise(webhook_id)
+        return await self._webhook_repo.get_by_id_or_raise(webhook_id, organization_id)
 
     async def get_webhooks(
         self,
@@ -235,11 +255,14 @@ class IntegrationService:
     async def update_webhook(
         self,
         webhook_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> Webhook:
         """Update a webhook."""
-        webhook = await self._webhook_repo.get_by_id_or_raise(webhook_id)
+        webhook = await self._webhook_repo.get_by_id_or_raise(webhook_id, organization_id)
+        if "integration_id" in kwargs:
+            raise ValidationError("Cannot re-parent a webhook to another integration")
         webhook = await self._webhook_repo.update(webhook, **kwargs)
 
         logger.info(
@@ -253,10 +276,11 @@ class IntegrationService:
     async def delete_webhook(
         self,
         webhook_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> None:
         """Delete a webhook."""
-        webhook = await self._webhook_repo.get_by_id_or_raise(webhook_id)
+        webhook = await self._webhook_repo.get_by_id_or_raise(webhook_id, organization_id)
         await self._webhook_repo.delete(webhook)
 
         logger.info(
@@ -270,14 +294,24 @@ class IntegrationService:
     async def deliver_webhook(
         self,
         webhook_id: UUID,
+        organization_id: UUID,
         event: str,
         payload: dict[str, Any],
+        idempotency_key: Optional[str] = None,
     ) -> WebhookDelivery:
         """Deliver a webhook event."""
-        webhook = await self._webhook_repo.get_by_id_or_raise(webhook_id)
+        webhook = await self._webhook_repo.get_by_id_or_raise(webhook_id, organization_id)
 
         if not webhook.is_active:
             raise ValidationError("Webhook is not active")
+        if event not in webhook.events:
+            raise ValidationError("Webhook is not subscribed to this event")
+        if webhook.integration and not webhook.integration.is_enabled:
+            raise ValidationError("Webhook integration is disabled")
+        if idempotency_key:
+            existing = await self._delivery_repo.get_by_idempotency_key(webhook_id, idempotency_key)
+            if existing:
+                return existing
 
         # Create delivery record
         delivery = await self._delivery_repo.create(
@@ -285,6 +319,7 @@ class IntegrationService:
             event=event,
             payload=payload,
             status=WebhookDeliveryStatus.PENDING,
+            idempotency_key=idempotency_key,
         )
 
         # Execute delivery
@@ -297,6 +332,7 @@ class IntegrationService:
         organization_id: UUID,
         event: str,
         payload: dict[str, Any],
+        idempotency_key: Optional[str] = None,
     ) -> list[WebhookDelivery]:
         """Deliver an event to all matching webhooks."""
         webhooks = await self._webhook_repo.get_by_event(organization_id, event)
@@ -304,7 +340,14 @@ class IntegrationService:
         deliveries = []
         for webhook in webhooks:
             try:
-                delivery = await self.deliver_webhook(webhook.id, event, payload)
+                scoped_key = f"{idempotency_key}:{webhook.id}" if idempotency_key else None
+                delivery = await self.deliver_webhook(
+                    webhook.id,
+                    organization_id,
+                    event,
+                    payload,
+                    idempotency_key=scoped_key,
+                )
                 deliveries.append(delivery)
             except Exception as e:
                 logger.error(
@@ -326,7 +369,7 @@ class IntegrationService:
             payload = {
                 "id": str(delivery.id),
                 "event": delivery.event,
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": utc_now().isoformat(),
                 "data": delivery.payload,
                 "webhook_id": str(webhook.id),
             }
@@ -340,7 +383,9 @@ class IntegrationService:
             }
 
             if webhook.headers:
-                headers.update(webhook.headers)
+                for key, value in webhook.headers.items():
+                    if key.lower() not in {"host", "content-length", "authorization", "x-webhook-signature"}:
+                        headers[key] = value
 
             if webhook.secret:
                 signature = self._generate_signature(
@@ -356,14 +401,14 @@ class IntegrationService:
                     headers=headers,
                 )
 
-                delivery.mark_delivered(
-                    status_code=response.status_code,
-                    response_body=response.text[:1000],
-                )
-
                 if response.status_code >= 400:
                     delivery.mark_failed(
                         error=f"HTTP {response.status_code}: {response.text[:100]}",
+                    )
+                else:
+                    delivery.mark_delivered(
+                        status_code=response.status_code,
+                        response_body=response.text[:1000],
                     )
 
         except httpx.TimeoutException:
@@ -374,7 +419,7 @@ class IntegrationService:
         if delivery.status == WebhookDeliveryStatus.FAILED:
             if delivery.attempts < webhook.retry_count:
                 backoff = min(60, 2 ** (delivery.attempts) * 5)
-                next_retry = datetime.utcnow() + timedelta(seconds=backoff)
+                next_retry = utc_now() + timedelta(seconds=backoff)
                 delivery.next_retry_at = next_retry
                 delivery.status = WebhookDeliveryStatus.RETRYING
 
@@ -410,17 +455,19 @@ class IntegrationService:
     async def check_integration_health(
         self,
         integration_id: UUID,
+        organization_id: UUID,
     ) -> dict[str, Any]:
         """Check integration health."""
-        integration = await self._integration_repo.get_by_id_or_raise(integration_id)
+        integration = await self._integration_repo.get_by_id_or_raise(integration_id, organization_id)
 
         return {
             "integration_id": integration.id,
             "name": integration.name,
             "status": integration.status,
             "is_enabled": integration.is_enabled,
-            "last_check": datetime.utcnow(),
-            "metadata": integration.metadata,
+            "last_check": utc_now(),
+            "metadata_": integration.metadata_,
+            "error": integration.metadata_.get("last_error") if integration.metadata_ else None,
         }
 
     async def check_all_integrations(
@@ -437,7 +484,25 @@ class IntegrationService:
                 "name": integration.name,
                 "status": integration.status,
                 "is_enabled": integration.is_enabled,
-                "last_check": datetime.utcnow(),
+                "last_check": utc_now(),
+                "error": integration.metadata_.get("last_error") if integration.metadata_ else None,
+                "metadata_": integration.metadata_,
             })
 
         return results
+
+    async def get_webhook_deliveries(
+        self,
+        webhook_id: UUID,
+        organization_id: UUID,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Tuple[list[WebhookDelivery], int]:
+        """Get webhook deliveries within the current organization."""
+        await self._webhook_repo.get_by_id_or_raise(webhook_id, organization_id)
+        return await self._delivery_repo.get_by_webhook(
+            webhook_id=webhook_id,
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+        )

@@ -5,9 +5,8 @@ PDF, DOCX, XLSX, CSV, TXT, JSON, XML.
 """
 import io
 import json
-import xml.etree.ElementTree as ET
-from typing import Any, Dict, Protocol
 import csv
+from typing import Dict, Protocol
 
 from app.modules.ai.exceptions import FileUnsupportedException
 

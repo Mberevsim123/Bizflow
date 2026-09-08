@@ -98,7 +98,7 @@ export interface SalesQuotationItemCreate {
   discount_type?: DiscountType | null;
   discount_value?: number | null;
   tax_rate?: number | null;
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface SalesQuotationItemResponse {
@@ -115,7 +115,7 @@ export interface SalesQuotationItemResponse {
   discount_amount: number;
   tax_amount: number;
   total: number;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   product_name?: string | null;
@@ -142,7 +142,7 @@ export interface SalesQuotationResponse {
   approved_by: string | null;
   approved_at: string | null;
   converted_order_id: string | null;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   customer_name?: string | null;
@@ -159,14 +159,14 @@ export interface SalesQuotationCreateRequest {
   notes?: string | null;
   terms?: string | null;
   items: SalesQuotationItemCreate[];
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface SalesQuotationUpdateRequest {
   valid_until?: string | null;
   notes?: string | null;
   terms?: string | null;
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface SalesQuotationConvertRequest {
@@ -188,7 +188,7 @@ export interface SalesOrderItemCreate {
   discount_type?: DiscountType | null;
   discount_value?: number | null;
   tax_rate?: number | null;
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface SalesOrderItemResponse {
@@ -207,7 +207,7 @@ export interface SalesOrderItemResponse {
   discount_amount: number;
   tax_amount: number;
   total: number;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   product_name?: string | null;
@@ -240,7 +240,7 @@ export interface SalesOrderResponse {
   created_by: string | null;
   approved_by: string | null;
   approved_at: string | null;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   customer_name?: string | null;
@@ -265,7 +265,7 @@ export interface SalesOrderCreateRequest {
   shipping_method?: string | null;
   notes?: string | null;
   items: SalesOrderItemCreate[];
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface SalesOrderUpdateRequest {
@@ -273,7 +273,7 @@ export interface SalesOrderUpdateRequest {
   billing_address?: Address | null;
   shipping_method?: string | null;
   notes?: string | null;
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface SalesOrderStatusUpdateRequest {
@@ -293,7 +293,7 @@ export interface InvoiceItemCreate {
   discount_type?: DiscountType | null;
   discount_value?: number | null;
   tax_rate?: number | null;
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface InvoiceItemResponse {
@@ -310,7 +310,7 @@ export interface InvoiceItemResponse {
   discount_amount: number;
   tax_amount: number;
   total: number;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   product_name?: string | null;
@@ -337,7 +337,7 @@ export interface InvoiceResponse {
   balance_due: number;
   notes: string | null;
   created_by: string | null;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   customer_name?: string | null;
@@ -372,7 +372,7 @@ export interface FulfillmentItemCreate {
   product_id: string;
   variant_id?: string | null;
   quantity: number;
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface FulfillmentItemResponse {
@@ -382,7 +382,7 @@ export interface FulfillmentItemResponse {
   product_id: string;
   variant_id: string | null;
   quantity: number;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   product_name?: string | null;
   product_sku?: string | null;
@@ -403,7 +403,7 @@ export interface OrderFulfillmentResponse {
   delivered_at: string | null;
   notes: string | null;
   created_by: string | null;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   warehouse_name?: string | null;
@@ -416,12 +416,12 @@ export interface OrderFulfillmentCreateRequest {
   shipping_method?: string | null;
   notes?: string | null;
   items: FulfillmentItemCreate[];
-  metadata_?: Record<string, any> | null;
+  metadata_?: Record<string, unknown> | null;
 }
 
 export interface FulfillmentShipRequest {
   tracking_number?: string | null;
-  items?: Array<Record<string, any>> | null;
+  items?: Array<Record<string, unknown>> | null;
 }
 
 // ============================================================================
@@ -441,7 +441,7 @@ export interface PaymentResponse {
   transaction_id: string | null;
   payment_date: string;
   notes: string | null;
-  metadata_: Record<string, any> | null;
+  metadata_: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   invoice_number?: string | null;

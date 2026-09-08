@@ -37,7 +37,7 @@ export function InviteForm({ className, organizationId, onSuccess }: InviteFormP
   const isPending = inviteMutation.isPending
 
   const form = useForm<InviteFormValues>({
-    resolver: zodResolver(inviteSchema),
+    resolver: zodResolver(inviteSchema as never) as never,
     defaultValues: {
       email: "",
       phone_number: "",

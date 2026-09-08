@@ -5,6 +5,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
 import { Check, Copy } from 'lucide-react';
+import { useSmoothStream } from './use-smooth-stream';
+import { copyToClipboard } from '@/lib/copy-to-clipboard';
 
 interface AIMessageContentProps {
   content: string;
@@ -23,27 +25,28 @@ const CodeBlock: React.FC<CodeBlockProps> = React.memo(({ language, value }) => 
 
   const handleCopy = async () => {
     if (!value) return;
-    await navigator.clipboard.writeText(value);
+    const succeeded = await copyToClipboard(value);
+    if (!succeeded) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   return (
-    <div className="relative my-3 rounded-lg border border-neutral-800 bg-neutral-950 text-neutral-50 overflow-hidden text-xs font-mono shadow-xs">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900/90 border-b border-neutral-800 text-neutral-400 select-none">
-        <span className="font-semibold lowercase text-[11px]">
-          {language || 'code'}
+    <div className="my-4 overflow-hidden rounded-lg border border-border bg-neutral-950 text-xs shadow-sm">
+      <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3.5 py-2">
+        <span className="font-mono text-[11px] font-medium text-neutral-400">
+          {language || 'plaintext'}
         </span>
         <button
           onClick={handleCopy}
           type="button"
-          className="flex items-center gap-1 hover:text-neutral-100 transition-colors py-0.5 px-1.5 rounded bg-neutral-800/50 hover:bg-neutral-800 text-[11px]"
+          className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-400 transition-colors hover:bg-white/5 hover:text-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-400"
           aria-label="Copy code block"
         >
           {copied ? (
             <>
               <Check className="h-3 w-3 text-emerald-400" />
-              <span className="text-emerald-400 font-medium">Copied</span>
+              <span className="text-emerald-400">Copied</span>
             </>
           ) : (
             <>
@@ -53,7 +56,7 @@ const CodeBlock: React.FC<CodeBlockProps> = React.memo(({ language, value }) => 
           )}
         </button>
       </div>
-      <pre className="p-3.5 overflow-x-auto leading-relaxed text-neutral-200">
+      <pre className="overflow-x-auto p-3.5 font-mono leading-relaxed text-neutral-200">
         <code>{value}</code>
       </pre>
     </div>
@@ -67,90 +70,92 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
   isStreaming = false,
   className,
 }) => {
-  // Custom component definitions for ReactMarkdown mapping
+  // Custom component definitions for ReactMarkdown mapping.
+  // Body copy is regular weight — bold is reserved for `strong` and headings
+  // only, so emphasis in the model's response actually reads as emphasis.
   const components = useMemo(() => ({
     p: ({ children }: any) => (
-      <p className="mb-3 last:mb-0 text-foreground font-bold leading-relaxed text-sm">
+      <p className="mb-3.5 text-[15px] font-normal leading-7 text-foreground last:mb-0">
         {children}
       </p>
     ),
 
     strong: ({ children }: any) => (
-      <strong className="font-semibold text-foreground tracking-tight">
-        {children}
-      </strong>
+      <strong className="font-semibold text-foreground">{children}</strong>
     ),
 
     em: ({ children }: any) => (
-      <em className="italic text-foreground/90">{children}</em>
+      <em className="italic text-foreground">{children}</em>
     ),
 
     h1: ({ children }: any) => (
-      <h1 className="text-base font-bold tracking-tight text-foreground mt-5 mb-2 border-b border-border/60 pb-1">
+      <h1 className="mb-3 mt-6 text-[17px] font-semibold leading-snug text-foreground first:mt-0">
         {children}
       </h1>
     ),
 
     h2: ({ children }: any) => (
-      <h2 className="text-sm font-bold tracking-tight text-foreground mt-4 mb-2">
+      <h2 className="mb-2.5 mt-5 text-[15px] font-semibold leading-snug text-foreground first:mt-0">
         {children}
       </h2>
     ),
 
     h3: ({ children }: any) => (
-      <h3 className="text-xs font-bold text-foreground mt-3 mb-1.5 uppercase tracking-wide">
+      <h3 className="mb-2 mt-4 text-[13px] font-semibold leading-snug text-foreground first:mt-0">
         {children}
       </h3>
     ),
 
     ol: ({ children }: any) => (
-      <ol className="list-decimal list-outside space-y-1.5 my-3 pl-5 text-foreground font-bold text-sm">
+      <ol className="mb-3.5 list-outside list-decimal space-y-1.5 pl-5 text-[15px] font-normal leading-7 text-foreground last:mb-0">
         {children}
       </ol>
     ),
 
     ul: ({ children }: any) => (
-      <ul className="list-disc list-outside space-y-1.5 my-3 pl-5 text-foreground font-bold text-sm">
+      <ul className="mb-3.5 list-outside list-disc space-y-1.5 pl-5 text-[15px] font-normal leading-7 text-foreground last:mb-0">
         {children}
       </ul>
     ),
 
-    li: ({ children }: any) => (
-      <li className="leading-relaxed pl-0.5">{children}</li>
-    ),
+    li: ({ children }: any) => <li className="pl-0.5">{children}</li>,
 
     table: ({ children }: any) => (
-      <div className="my-3 w-full overflow-x-auto rounded-md border border-border/80">
-        <table className="w-full text-xs text-left border-collapse">{children}</table>
+      <div className="my-4 w-full overflow-x-auto rounded-lg border border-border">
+        <table className="w-full border-collapse text-left text-[13px]">
+          {children}
+        </table>
       </div>
     ),
 
     thead: ({ children }: any) => (
-      <thead className="bg-muted/80 text-foreground font-semibold border-b border-border">
+      <thead className="border-b border-border bg-muted/60 text-foreground">
         {children}
       </thead>
     ),
 
     tbody: ({ children }: any) => (
-      <tbody className="divide-y divide-border/50">{children}</tbody>
+      <tbody className="divide-y divide-border/70">{children}</tbody>
     ),
 
     tr: ({ children }: any) => (
-      <tr className="hover:bg-muted/30 transition-colors">{children}</tr>
+      <tr className="transition-colors hover:bg-muted/30">{children}</tr>
     ),
 
     th: ({ children }: any) => (
-      <th className="px-3 py-2 font-semibold text-foreground">{children}</th>
+      <th className="px-3.5 py-2.5 font-medium text-foreground">{children}</th>
     ),
 
     td: ({ children }: any) => (
-      <td className="px-3 py-2 text-foreground/90 font-bold">{children}</td>
+      <td className="px-3.5 py-2.5 font-normal text-foreground/90">
+        {children}
+      </td>
     ),
 
-    hr: () => <hr className="my-4 border-border/60" />,
+    hr: () => <hr className="my-5 border-border/70" />,
 
     blockquote: ({ children }: any) => (
-      <blockquote className="border-l-2 border-primary/70 pl-3.5 italic font-bold text-muted-foreground my-3 bg-muted/20 py-1 rounded-r-sm">
+      <blockquote className="my-3.5 rounded-r-sm border-l-2 border-primary/60 bg-muted/20 py-1.5 pl-4 text-[15px] font-normal leading-7 text-muted-foreground">
         {children}
       </blockquote>
     ),
@@ -160,7 +165,7 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="text-primary font-semibold underline underline-offset-4 hover:opacity-80 transition-opacity"
+        className="font-medium text-primary underline underline-offset-4 transition-opacity hover:opacity-75"
       >
         {children}
       </a>
@@ -173,7 +178,7 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
 
       return isInline ? (
         <code
-          className="bg-muted/70 px-1.5 py-0.5 rounded text-xs font-mono font-semibold text-foreground border border-border/50"
+          className="rounded-md border border-border/60 bg-muted/60 px-1.5 py-0.5 font-mono text-[13px] font-medium text-foreground"
           {...props}
         >
           {children}
@@ -184,16 +189,20 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
     },
   }), []);
 
+  // Renders at a steady, adaptive pace instead of jumping exactly in
+  // step with each network chunk — see use-smooth-stream.ts.
+  const displayContent = useSmoothStream(content, isStreaming);
+
   return (
-    <div className={cn('relative text-sm leading-relaxed text-foreground font-bold select-text', className)}>
+    <div className={cn('relative select-text text-foreground', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {content}
+        {displayContent}
       </ReactMarkdown>
 
       {/* Streaming Cursor Indicator */}
       {isStreaming && (
         <span
-          className="inline-block w-2 h-4 ml-1 bg-primary/80 animate-pulse align-middle rounded-xs"
+          className="ml-0.5 inline-block h-4 w-[2px] translate-y-[3px] animate-pulse bg-foreground/60"
           aria-label="Generating response"
         />
       )}

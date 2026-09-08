@@ -34,7 +34,7 @@ export const quotationItemSchema = z.object({
   discount_type: z.nativeEnum(DiscountType).nullable().optional(),
   discount_value: z.number().min(0, "Discount cannot be negative").nullable().optional(),
   tax_rate: z.number().min(0, "Tax rate cannot be negative").max(100, "Tax rate cannot exceed 100%").nullable().optional(),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 // ============================================================================
@@ -48,14 +48,14 @@ export const createQuotationSchema = z.object({
   notes: z.string().max(VALIDATION_LIMITS.maxNotesLength, "Notes too long").nullable().optional(),
   terms: z.string().max(VALIDATION_LIMITS.maxTermsLength, "Terms too long").nullable().optional(),
   items: z.array(quotationItemSchema).min(1, "At least one item is required"),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 export const updateQuotationSchema = z.object({
   valid_until: z.string().datetime().nullable().optional(),
   notes: z.string().max(VALIDATION_LIMITS.maxNotesLength, "Notes too long").nullable().optional(),
   terms: z.string().max(VALIDATION_LIMITS.maxTermsLength, "Terms too long").nullable().optional(),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 export const convertQuotationSchema = z.object({
@@ -77,7 +77,7 @@ export const orderItemSchema = z.object({
   discount_type: z.nativeEnum(DiscountType).nullable().optional(),
   discount_value: z.number().min(0, "Discount cannot be negative").nullable().optional(),
   tax_rate: z.number().min(0, "Tax rate cannot be negative").max(100, "Tax rate cannot exceed 100%").nullable().optional(),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 export const createOrderSchema = z.object({
@@ -89,7 +89,7 @@ export const createOrderSchema = z.object({
   shipping_method: z.string().max(VALIDATION_LIMITS.maxShippingMethodLength, "Shipping method too long").nullable().optional(),
   notes: z.string().max(VALIDATION_LIMITS.maxNotesLength, "Notes too long").nullable().optional(),
   items: z.array(orderItemSchema).min(1, "At least one item is required"),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 export const updateOrderSchema = z.object({
@@ -97,7 +97,7 @@ export const updateOrderSchema = z.object({
   billing_address: addressSchema.nullable().optional(),
   shipping_method: z.string().max(VALIDATION_LIMITS.maxShippingMethodLength, "Shipping method too long").nullable().optional(),
   notes: z.string().max(VALIDATION_LIMITS.maxNotesLength, "Notes too long").nullable().optional(),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 export const updateOrderStatusSchema = z.object({
@@ -132,7 +132,7 @@ export const fulfillmentItemSchema = z.object({
   product_id: z.string().uuid("Invalid product ID"),
   variant_id: z.string().uuid("Invalid variant ID").nullable().optional(),
   quantity: z.number().int().positive("Quantity must be positive"),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 export const createFulfillmentSchema = z.object({
@@ -140,7 +140,7 @@ export const createFulfillmentSchema = z.object({
   shipping_method: z.string().max(VALIDATION_LIMITS.maxShippingMethodLength, "Shipping method too long").nullable().optional(),
   notes: z.string().max(VALIDATION_LIMITS.maxNotesLength, "Notes too long").nullable().optional(),
   items: z.array(fulfillmentItemSchema).min(1, "At least one item is required"),
-  metadata: z.record(z.any()).nullable().optional(),
+  metadata_: z.record(z.unknown()).nullable().optional(),
 });
 
 // ============================================================================
@@ -148,9 +148,11 @@ export const createFulfillmentSchema = z.object({
 // ============================================================================
 
 export type CreateQuotationFormData = z.infer<typeof createQuotationSchema>;
+export type CreateQuotationFormValues = CreateQuotationFormData;
 export type UpdateQuotationFormData = z.infer<typeof updateQuotationSchema>;
 export type ConvertQuotationFormData = z.infer<typeof convertQuotationSchema>;
 export type CreateOrderFormData = z.infer<typeof createOrderSchema>;
+export type CreateOrderFormValues = CreateOrderFormData;
 export type UpdateOrderFormData = z.infer<typeof updateOrderSchema>;
 export type UpdateOrderStatusFormData = z.infer<typeof updateOrderStatusSchema>;
 export type CreateInvoiceFormData = z.infer<typeof createInvoiceSchema>;

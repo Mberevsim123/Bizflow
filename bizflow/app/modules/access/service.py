@@ -299,10 +299,7 @@ class AccessService:
 
         permissions_to_map: list[Permission] = []
         if permission_codes:
-            valid_codes, invalid_codes = PermissionRegistry.validate_codes(permission_codes)
-            if invalid_codes:
-                raise ValidationError(f"Invalid permission codes provided: {sorted(list(invalid_codes))}")
-            permissions_to_map = await self.permission_repo.get_by_codes(list(valid_codes))
+            permissions_to_map = await self._resolve_permission_codes(permission_codes)
 
         async with self.session.begin_nested():
             role = Role(
@@ -365,10 +362,7 @@ class AccessService:
             await self.role_repo.save(role)
 
             if permission_codes is not None:
-                valid_codes, invalid_codes = PermissionRegistry.validate_codes(permission_codes)
-                if invalid_codes:
-                    raise ValidationError(f"Invalid permission codes provided: {sorted(list(invalid_codes))}")
-                perms = await self.permission_repo.get_by_codes(list(valid_codes))
+                perms = await self._resolve_permission_codes(permission_codes)
                 await self.role_repo.sync_permissions(
                     role_id=role.id,
                     permission_ids=[p.id for p in perms],
@@ -376,6 +370,22 @@ class AccessService:
 
         logger.info("organization_role_updated", role_id=str(role_id), organization_id=str(actor.organization_id))
         return role
+
+    async def _resolve_permission_codes(self, permission_codes: Sequence[str]) -> list[Permission]:
+        """Validate permission codes against registry and resolve matching database rows."""
+        valid_codes, invalid_codes = PermissionRegistry.validate_codes(permission_codes)
+        if invalid_codes:
+            raise ValidationError(f"Invalid permission codes provided: {sorted(list(invalid_codes))}")
+
+        permissions = await self.permission_repo.get_by_codes(sorted(valid_codes))
+        found_codes = {permission.code for permission in permissions}
+        missing_codes = sorted(valid_codes - found_codes)
+        if missing_codes:
+            raise ValidationError(
+                "Permission catalog is missing registered permissions. "
+                f"Run permission bootstrap before assigning: {missing_codes}"
+            )
+        return permissions
 
     async def delete_organization_role(self, actor: ActorContext, role_id: UUID) -> None:
         """Deletes a custom organization role."""
@@ -459,6 +469,16 @@ class AccessService:
         if expires_at is not None and expires_at <= utc_now():
             raise ValidationError("Assignment expiration timestamp must be in the future.")
 
+        existing_assignment = await self.assignment_repo.get_active_assignment(
+            user_id=target_user_id,
+            role_id=role_id,
+            organization_id=actor.organization_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
+        )
+        if existing_assignment is not None:
+            return existing_assignment
+
         if scope_type != ScopeType.ORGANIZATION and scope_id is not None and scope_validator is not None:
             is_valid_scope = await scope_validator(scope_type, scope_id, actor.organization_id)
             if not is_valid_scope:
@@ -487,6 +507,61 @@ class AccessService:
             role_id=str(role_id),
         )
         return assignment
+
+    async def user_has_organization_role_code(
+        self,
+        user_id: UUID,
+        organization_id: UUID,
+        role_code: str,
+    ) -> bool:
+        """Return whether a user effectively holds an organization-scoped role code."""
+        return await self.assignment_repo.user_has_effective_organization_role(
+            user_id=user_id,
+            organization_id=organization_id,
+            role_code=role_code,
+        )
+
+    async def count_effective_organization_role_holders(
+        self,
+        organization_id: UUID,
+        role_code: str,
+    ) -> int:
+        """Count effective holders of an organization-scoped role code."""
+        return await self.assignment_repo.count_effective_organization_role_holders(
+            organization_id=organization_id,
+            role_code=role_code,
+        )
+
+    async def get_effective_organization_role_codes_for_users(
+        self,
+        actor: ActorContext,
+        user_ids: set[UUID],
+    ) -> dict[UUID, str]:
+        """Return primary organization role codes for users in the actor's tenant."""
+        await self._verify_active_membership(actor)
+        return await self.assignment_repo.get_effective_organization_role_codes_for_users(
+            user_ids=user_ids,
+            organization_id=actor.organization_id,
+        )
+
+    async def revoke_effective_organization_assignments_for_user(
+        self,
+        actor: ActorContext,
+        target_user_id: UUID,
+        exclude_role_ids: set[UUID] | None = None,
+    ) -> int:
+        """Revoke effective organization-scope assignments for a member."""
+        await self._require_actor_permission(
+            actor=actor,
+            required_permission="access.role.assign",
+        )
+
+        return await self.assignment_repo.revoke_effective_organization_assignments_for_user(
+            user_id=target_user_id,
+            organization_id=actor.organization_id,
+            revoked_by=actor.actor_id,
+            exclude_role_ids=exclude_role_ids,
+        )
 
     async def get_role_detail(
         self,

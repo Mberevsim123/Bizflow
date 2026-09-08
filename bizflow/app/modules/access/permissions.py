@@ -51,6 +51,7 @@ class BizFlowModule(str, Enum):
     ACCESS = "access"
     CATALOG = "catalog"
     AUDIT = "audit"
+    ANALYTICS = "analytics"
     ANALYSIS = "analysis"
     INTEGRATION = "integration"
 
@@ -249,9 +250,46 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.CRM, "lead", "read", "View sales leads")
     PermissionRegistry.register(BizFlowModule.CRM, "lead", "update", "Update lead progress")
     PermissionRegistry.register(BizFlowModule.CRM, "lead", "delete", "Delete leads")
+    PermissionRegistry.register(BizFlowModule.CRM, "lead", "convert", "Convert leads to customers")
 
     PermissionRegistry.register(BizFlowModule.CRM, "interaction", "log", "Log customer communications")
     PermissionRegistry.register(BizFlowModule.CRM, "interaction", "read", "View communication history")
+    PermissionRegistry.register(BizFlowModule.CRM, "supplier", "create", "Create supplier records")
+    PermissionRegistry.register(BizFlowModule.CRM, "supplier", "read", "View supplier records")
+    PermissionRegistry.register(BizFlowModule.CRM, "supplier", "update", "Update supplier records")
+    PermissionRegistry.register(BizFlowModule.CRM, "supplier", "delete", "Delete supplier records")
+    PermissionRegistry.register(BizFlowModule.CRM, "contact", "create", "Create CRM contacts")
+    PermissionRegistry.register(BizFlowModule.CRM, "contact", "read", "View CRM contacts")
+    PermissionRegistry.register(BizFlowModule.CRM, "contact", "update", "Update CRM contacts")
+    PermissionRegistry.register(BizFlowModule.CRM, "contact", "delete", "Delete CRM contacts")
+    PermissionRegistry.register(BizFlowModule.CRM, "opportunity", "create", "Create opportunities")
+    PermissionRegistry.register(BizFlowModule.CRM, "opportunity", "read", "View opportunities")
+    PermissionRegistry.register(BizFlowModule.CRM, "opportunity", "update", "Update opportunities")
+    PermissionRegistry.register(BizFlowModule.CRM, "opportunity", "win", "Mark opportunities as won")
+    PermissionRegistry.register(BizFlowModule.CRM, "opportunity", "lose", "Mark opportunities as lost")
+    PermissionRegistry.register(BizFlowModule.CRM, "opportunity", "delete", "Delete opportunities")
+    PermissionRegistry.register(BizFlowModule.CRM, "communication", "create", "Create communications")
+    PermissionRegistry.register(BizFlowModule.CRM, "communication", "read", "View communications")
+    PermissionRegistry.register(BizFlowModule.CRM, "communication", "update", "Update communications")
+    PermissionRegistry.register(BizFlowModule.CRM, "communication", "delete", "Delete communications")
+    PermissionRegistry.register(BizFlowModule.CRM, "activity", "create", "Create activities")
+    PermissionRegistry.register(BizFlowModule.CRM, "activity", "read", "View activities")
+    PermissionRegistry.register(BizFlowModule.CRM, "activity", "update", "Update activities")
+    PermissionRegistry.register(BizFlowModule.CRM, "activity", "complete", "Complete activities")
+    PermissionRegistry.register(BizFlowModule.CRM, "activity", "delete", "Delete activities")
+    PermissionRegistry.register(BizFlowModule.CRM, "note", "create", "Create notes")
+    PermissionRegistry.register(BizFlowModule.CRM, "note", "read", "View notes")
+    PermissionRegistry.register(BizFlowModule.CRM, "note", "update", "Update notes")
+    PermissionRegistry.register(BizFlowModule.CRM, "note", "delete", "Delete notes")
+    PermissionRegistry.register(BizFlowModule.CRM, "group", "create", "Create customer groups")
+    PermissionRegistry.register(BizFlowModule.CRM, "group", "read", "View customer groups")
+    PermissionRegistry.register(BizFlowModule.CRM, "group", "update", "Update customer groups")
+    PermissionRegistry.register(BizFlowModule.CRM, "group", "delete", "Delete customer groups")
+    PermissionRegistry.register(BizFlowModule.CRM, "segment", "create", "Create customer segments")
+    PermissionRegistry.register(BizFlowModule.CRM, "segment", "read", "View customer segments")
+    PermissionRegistry.register(BizFlowModule.CRM, "segment", "update", "Update customer segments")
+    PermissionRegistry.register(BizFlowModule.CRM, "segment", "delete", "Delete customer segments")
+    PermissionRegistry.register(BizFlowModule.CRM, "pipeline", "read", "View CRM pipeline summaries")
 
     # 4. Catalog Module
     PermissionRegistry.register(BizFlowModule.CATALOG, "product", "create", "Create product catalog items")
@@ -259,14 +297,52 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.CATALOG, "product", "update", "Update catalog items")
     PermissionRegistry.register(BizFlowModule.CATALOG, "product", "delete", "Delete catalog items")
 
+    PermissionRegistry.register(BizFlowModule.CATALOG, "category", "create", "Create product categories")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "category", "read", "View product categories")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "category", "update", "Update product categories")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "category", "delete", "Delete product categories")
     PermissionRegistry.register(BizFlowModule.CATALOG, "category", "manage", "Manage product categories")
+
+    PermissionRegistry.register(BizFlowModule.CATALOG, "variant", "create", "Create product variants")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "variant", "read", "View product variants")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "variant", "update", "Update product variants")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "variant", "delete", "Delete product variants")
+
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_list", "create", "Create price lists")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_list", "read", "View price lists")
     PermissionRegistry.register(BizFlowModule.CATALOG, "price_list", "update", "Manage pricing tiers")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_list", "delete", "Delete price lists")
+
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_entry", "create", "Create price list entries")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_entry", "read", "View price list entries")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_entry", "update", "Update price list entries")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price_entry", "delete", "Delete price list entries")
+    PermissionRegistry.register(BizFlowModule.CATALOG, "price", "read", "View product prices")
 
     # 5. Inventory Module
     PermissionRegistry.register(BizFlowModule.INVENTORY, "stock", "read", "View physical stock levels")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "stock", "adjust", "Perform stock level adjustments")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "stock", "transfer", "Transfer stock between facilities")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "stock", "manage", "Full inventory stock management")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "movement", "create", "Create inventory movements")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "movement", "read", "View inventory movements")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "movement", "approve", "Approve inventory movements")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "movement", "reject", "Reject inventory movements")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "create", "Create stock reservations")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "fulfill", "Fulfill stock reservations")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "cancel", "Cancel stock reservations")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "transfer", "create", "Create stock transfers")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "transfer", "read", "View stock transfers")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "transfer", "approve", "Approve stock transfers")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "transfer", "ship", "Ship stock transfers")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "transfer", "receive", "Receive stock transfers")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "count", "create", "Create inventory counts")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "count", "read", "View inventory counts")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "count", "start", "Start inventory counts")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "count", "record", "Record inventory count quantities")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "count", "complete", "Complete inventory counts")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "alert", "read", "View inventory alerts")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "alert", "resolve", "Resolve inventory alerts")
 
     # 6. Sales Module
     PermissionRegistry.register(BizFlowModule.SALES, "order", "create", "Create sales orders")
@@ -278,6 +354,16 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.SALES, "quote", "create", "Generate sales quotes")
     PermissionRegistry.register(BizFlowModule.SALES, "quote", "read", "View sales quotes")
     PermissionRegistry.register(BizFlowModule.SALES, "quote", "convert", "Convert quotes to orders")
+    PermissionRegistry.register(BizFlowModule.SALES, "quotation", "create", "Create sales quotations")
+    PermissionRegistry.register(BizFlowModule.SALES, "quotation", "read", "View sales quotations")
+    PermissionRegistry.register(BizFlowModule.SALES, "quotation", "convert", "Convert sales quotations to orders")
+    PermissionRegistry.register(BizFlowModule.SALES, "invoice", "create", "Create sales invoices")
+    PermissionRegistry.register(BizFlowModule.SALES, "invoice", "read", "View sales invoices")
+    PermissionRegistry.register(BizFlowModule.SALES, "invoice", "payment", "Record sales invoice payments")
+    PermissionRegistry.register(BizFlowModule.SALES, "fulfillment", "create", "Create order fulfillments")
+    PermissionRegistry.register(BizFlowModule.SALES, "fulfillment", "ship", "Ship order fulfillments")
+    PermissionRegistry.register(BizFlowModule.SALES, "fulfillment", "deliver", "Mark order fulfillments delivered")
+    PermissionRegistry.register(BizFlowModule.SALES, "summary", "read", "View sales summaries")
 
     # 7. Purchasing Module
     PermissionRegistry.register(BizFlowModule.PURCHASING, "vendor", "create", "Create vendor profiles")
@@ -288,8 +374,42 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.PURCHASING, "po", "read", "View purchase orders")
     PermissionRegistry.register(BizFlowModule.PURCHASING, "po", "approve", "Approve purchase orders")
     PermissionRegistry.register(BizFlowModule.PURCHASING, "po", "receive", "Receive purchase goods")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "requisition", "create", "Create purchase requisitions")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "requisition", "read", "View purchase requisitions")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "requisition", "update", "Update purchase requisitions")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "requisition", "approve", "Approve purchase requisitions")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "order", "create", "Create purchase orders")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "order", "read", "View purchase orders")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "order", "update", "Update purchase orders")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "order", "approve", "Approve purchase orders")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "order", "cancel", "Cancel purchase orders")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "receipt", "create", "Create goods receipts")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "receipt", "read", "View goods receipts")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "return", "create", "Create purchase returns")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "return", "read", "View purchase returns")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "return", "approve", "Approve purchase returns")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "return", "update", "Update purchase returns")
+    PermissionRegistry.register(BizFlowModule.PURCHASING, "summary", "read", "View purchasing summaries")
 
     # 8. Finance Module
+    PermissionRegistry.register(BizFlowModule.FINANCE, "account", "create", "Create financial accounts")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "account", "read", "View financial accounts")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "account", "update", "Update financial accounts")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "account", "delete", "Delete unused financial accounts")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "period", "create", "Create financial periods")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "period", "read", "View financial periods")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "period", "close", "Close financial periods")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "journal", "create", "Create journal entries")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "journal", "read", "View journal entries")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "journal", "post", "Post journal entries")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "journal", "cancel", "Cancel draft journal entries")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "receivable", "create", "Create receivables")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "receivable", "read", "View receivables")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "receivable", "pay", "Record receivable payments")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "payable", "create", "Create payables")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "payable", "read", "View payables")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "payable", "pay", "Record payable payments")
+    PermissionRegistry.register(BizFlowModule.FINANCE, "report", "read", "View financial reports")
     PermissionRegistry.register(BizFlowModule.FINANCE, "invoice", "create", "Create customer invoices")
     PermissionRegistry.register(BizFlowModule.FINANCE, "invoice", "read", "View financial invoices")
     PermissionRegistry.register(BizFlowModule.FINANCE, "invoice", "approve", "Approve invoices for payment")
@@ -299,7 +419,29 @@ def register_all_permissions() -> None:
 
     PermissionRegistry.register(BizFlowModule.FINANCE, "account", "reconcile", "Reconcile financial accounts")
 
-    # 9. Access Module
+    # 9. Billing Module
+    PermissionRegistry.register(BizFlowModule.BILLING, "plan", "create", "Create subscription plans")
+    PermissionRegistry.register(BizFlowModule.BILLING, "plan", "read", "View subscription plans")
+    PermissionRegistry.register(BizFlowModule.BILLING, "plan", "update", "Update subscription plans")
+    PermissionRegistry.register(BizFlowModule.BILLING, "plan", "delete", "Delete subscription plans")
+    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "create", "Create customer subscriptions")
+    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "read", "View customer subscriptions")
+    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "update", "Update customer subscriptions")
+    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "cancel", "Cancel customer subscriptions")
+    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "pause", "Pause customer subscriptions")
+    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "resume", "Resume customer subscriptions")
+    PermissionRegistry.register(BizFlowModule.BILLING, "usage", "read", "View subscription usage")
+    PermissionRegistry.register(BizFlowModule.BILLING, "usage", "track", "Track subscription usage")
+    PermissionRegistry.register(BizFlowModule.BILLING, "invoice", "create", "Create billing invoices")
+    PermissionRegistry.register(BizFlowModule.BILLING, "invoice", "read", "View billing invoices")
+    PermissionRegistry.register(BizFlowModule.BILLING, "invoice", "send", "Send billing invoices")
+    PermissionRegistry.register(BizFlowModule.BILLING, "payment", "create", "Record billing payments")
+    PermissionRegistry.register(BizFlowModule.BILLING, "payment", "read", "View billing payments")
+    PermissionRegistry.register(BizFlowModule.BILLING, "payment", "refund", "Refund billing payments")
+    PermissionRegistry.register(BizFlowModule.BILLING, "payment_method", "manage", "Manage payment methods")
+    PermissionRegistry.register(BizFlowModule.BILLING, "summary", "read", "View billing summaries")
+
+    # 10. Access Module
     PermissionRegistry.register(BizFlowModule.ACCESS, "role", "create", "Create organization roles")
     PermissionRegistry.register(BizFlowModule.ACCESS, "role", "read", "View organization roles")
     PermissionRegistry.register(BizFlowModule.ACCESS, "role", "update", "Update organization roles")
@@ -309,7 +451,27 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.ACCESS, "permission", "read", "View capability definitions")
     PermissionRegistry.register(BizFlowModule.ACCESS, "permission", "manage", "System permission management")
 
-    # 10. Analysis Module
+    # 10. Analytics Module
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "data", "read", "View tenant analytics data")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "dashboard", "create", "Create analytics dashboards")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "dashboard", "read", "View analytics dashboards")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "dashboard", "update", "Update analytics dashboards")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "dashboard", "delete", "Delete analytics dashboards")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "widget", "create", "Create analytics dashboard widgets")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "widget", "update", "Update analytics dashboard widgets")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "widget", "delete", "Delete analytics dashboard widgets")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "report", "create", "Create analytics reports")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "report", "read", "View analytics reports")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "report", "update", "Update analytics reports")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "report", "delete", "Delete analytics reports")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "report", "generate", "Generate analytics reports")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "report", "export", "Export analytics reports")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "schedule", "create", "Create report schedules")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "schedule", "read", "View report schedules")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "schedule", "update", "Update report schedules")
+    PermissionRegistry.register(BizFlowModule.ANALYTICS, "schedule", "delete", "Delete report schedules")
+
+    # 10b. Legacy Analysis Permission Aliases
     PermissionRegistry.register(BizFlowModule.ANALYSIS, "report", "read", "View business analysis reports")
     PermissionRegistry.register(BizFlowModule.ANALYSIS, "report", "export", "Export analysis reports")
     PermissionRegistry.register(BizFlowModule.ANALYSIS, "dashboard", "configure", "Customize dashboard analytics")
@@ -319,17 +481,33 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.AUDIT, "log", "export", "Export audit trails")
 
     # 12. Integration Module
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "integration", "create", "Create external provider integrations")
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "integration", "read", "View external provider integrations")
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "integration", "update", "Update external provider integrations")
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "integration", "delete", "Delete external provider integrations")
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "config", "read", "View integration configuration")
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "config", "manage", "Manage integration configuration")
+    PermissionRegistry.register(BizFlowModule.INTEGRATION, "health", "read", "View integration health")
+
+    PermissionRegistry.register("integrations", "integration", "create", "Create external provider integrations")
+    PermissionRegistry.register("integrations", "integration", "read", "View external provider integrations")
+    PermissionRegistry.register("integrations", "integration", "update", "Update external provider integrations")
+    PermissionRegistry.register("integrations", "integration", "delete", "Delete external provider integrations")
+    PermissionRegistry.register("integrations", "config", "read", "View integration configuration")
+    PermissionRegistry.register("integrations", "config", "manage", "Manage integration configuration")
+    PermissionRegistry.register("integrations", "webhook", "create", "Create integration webhooks")
+    PermissionRegistry.register("integrations", "webhook", "read", "View integration webhooks")
+    PermissionRegistry.register("integrations", "webhook", "update", "Update integration webhooks")
+    PermissionRegistry.register("integrations", "webhook", "delete", "Delete integration webhooks")
+    PermissionRegistry.register("integrations", "webhook", "trigger", "Trigger integration webhooks")
+    PermissionRegistry.register("integrations", "health", "read", "View integration health")
+
     PermissionRegistry.register(BizFlowModule.INTEGRATION, "webhook", "configure", "Configure outgoing webhooks")
     PermissionRegistry.register(BizFlowModule.INTEGRATION, "api_key", "create", "Generate API keys")
     PermissionRegistry.register(BizFlowModule.INTEGRATION, "api_key", "read", "View active API keys")
     PermissionRegistry.register(BizFlowModule.INTEGRATION, "api_key", "revoke", "Revoke API keys")
 
-    # 13. Billing Module
-    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "read", "View subscription billing status")
-    PermissionRegistry.register(BizFlowModule.BILLING, "subscription", "update", "Change billing subscription plans")
-    PermissionRegistry.register(BizFlowModule.BILLING, "payment_method", "manage", "Manage payment methods")
-
-    # 14. AI Module
+    # 13. AI Module
     PermissionRegistry.register(BizFlowModule.AI, "assistant", "use", "Interact with AI business assistant")
     PermissionRegistry.register(BizFlowModule.AI, "assistant", "configure", "Configure AI model parameters")
 
@@ -343,6 +521,14 @@ def register_all_permissions() -> None:
 
     PermissionRegistry.register(BizFlowModule.AI, "chat", "send", "Send chat messages to AI assistant")
     PermissionRegistry.register(BizFlowModule.AI, "query", "ask", "Ask business queries via AI")
+
+    PermissionRegistry.register(BizFlowModule.AI, "file", "create", "Upload AI knowledge files")
+    PermissionRegistry.register(BizFlowModule.AI, "file", "read", "View AI knowledge files")
+    PermissionRegistry.register(BizFlowModule.AI, "file", "delete", "Delete AI knowledge files")
+    PermissionRegistry.register(BizFlowModule.AI, "knowledge_base", "create", "Create AI knowledge bases")
+    PermissionRegistry.register(BizFlowModule.AI, "knowledge_base", "read", "View AI knowledge bases")
+    PermissionRegistry.register(BizFlowModule.AI, "rag", "read", "Retrieve AI knowledge-base context")
+    PermissionRegistry.register(BizFlowModule.AI, "web_search", "execute", "Execute public web search through AI")
 
     PermissionRegistry.register(BizFlowModule.AI, "tools", "read", "List available AI tools")
     PermissionRegistry.register(BizFlowModule.AI, "tools", "execute", "Execute tools via AI assistant")
@@ -419,18 +605,102 @@ class RoleTemplate:
                 "crm.lead.read",
                 "crm.lead.update",
                 "crm.lead.delete",
+                "crm.lead.convert",
+                "crm.supplier.create",
+                "crm.supplier.read",
+                "crm.supplier.update",
+                "crm.supplier.delete",
+                "crm.contact.create",
+                "crm.contact.read",
+                "crm.contact.update",
+                "crm.contact.delete",
+                "crm.opportunity.create",
+                "crm.opportunity.read",
+                "crm.opportunity.update",
+                "crm.opportunity.win",
+                "crm.opportunity.lose",
+                "crm.opportunity.delete",
+                "crm.communication.create",
+                "crm.communication.read",
+                "crm.communication.update",
+                "crm.communication.delete",
+                "crm.activity.create",
+                "crm.activity.read",
+                "crm.activity.update",
+                "crm.activity.complete",
+                "crm.activity.delete",
+                "crm.note.create",
+                "crm.note.read",
+                "crm.note.update",
+                "crm.note.delete",
+                "crm.group.create",
+                "crm.group.read",
+                "crm.group.update",
+                "crm.group.delete",
+                "crm.segment.create",
+                "crm.segment.read",
+                "crm.segment.update",
+                "crm.segment.delete",
+                "crm.pipeline.read",
                 "catalog.product.create",
                 "catalog.product.read",
                 "catalog.product.update",
                 "catalog.product.delete",
+                "catalog.category.create",
+                "catalog.category.read",
+                "catalog.category.update",
+                "catalog.category.delete",
                 "catalog.category.manage",
+                "catalog.variant.create",
+                "catalog.variant.read",
+                "catalog.variant.update",
+                "catalog.variant.delete",
+                "catalog.price_list.create",
+                "catalog.price_list.read",
                 "catalog.price_list.update",
+                "catalog.price_list.delete",
+                "catalog.price_entry.create",
+                "catalog.price_entry.read",
+                "catalog.price_entry.update",
+                "catalog.price_entry.delete",
+                "catalog.price.read",
                 "inventory.stock.manage",
+                "inventory.stock.read",
+                "inventory.stock.adjust",
+                "inventory.movement.create",
+                "inventory.movement.read",
+                "inventory.movement.approve",
+                "inventory.movement.reject",
+                "inventory.reservation.create",
+                "inventory.reservation.fulfill",
+                "inventory.reservation.cancel",
+                "inventory.transfer.create",
+                "inventory.transfer.read",
+                "inventory.transfer.approve",
+                "inventory.transfer.ship",
+                "inventory.transfer.receive",
+                "inventory.count.create",
+                "inventory.count.read",
+                "inventory.count.start",
+                "inventory.count.record",
+                "inventory.count.complete",
+                "inventory.alert.read",
+                "inventory.alert.resolve",
                 "sales.order.create",
                 "sales.order.read",
                 "sales.order.update",
                 "sales.order.approve",
                 "sales.order.cancel",
+                "sales.quotation.create",
+                "sales.quotation.read",
+                "sales.quotation.convert",
+                "sales.invoice.create",
+                "sales.invoice.read",
+                "sales.invoice.payment",
+                "sales.fulfillment.create",
+                "sales.fulfillment.ship",
+                "sales.fulfillment.deliver",
+                "sales.summary.read",
                 "purchasing.vendor.create",
                 "purchasing.vendor.read",
                 "purchasing.vendor.update",
@@ -438,6 +708,59 @@ class RoleTemplate:
                 "purchasing.po.read",
                 "purchasing.po.approve",
                 "purchasing.po.receive",
+                "purchasing.requisition.create",
+                "purchasing.requisition.read",
+                "purchasing.requisition.update",
+                "purchasing.requisition.approve",
+                "purchasing.order.create",
+                "purchasing.order.read",
+                "purchasing.order.update",
+                "purchasing.order.approve",
+                "purchasing.order.cancel",
+                "purchasing.receipt.create",
+                "purchasing.receipt.read",
+                "purchasing.return.create",
+                "purchasing.return.read",
+                "purchasing.return.approve",
+                "purchasing.return.update",
+                "purchasing.summary.read",
+                "finance.account.create",
+                "finance.account.read",
+                "finance.account.update",
+                "finance.account.delete",
+                "finance.period.create",
+                "finance.period.read",
+                "finance.period.close",
+                "finance.journal.create",
+                "finance.journal.read",
+                "finance.journal.post",
+                "finance.journal.cancel",
+                "finance.receivable.create",
+                "finance.receivable.read",
+                "finance.receivable.pay",
+                "finance.payable.create",
+                "finance.payable.read",
+                "finance.payable.pay",
+                "finance.report.read",
+                "billing.plan.create",
+                "billing.plan.read",
+                "billing.plan.update",
+                "billing.plan.delete",
+                "billing.subscription.create",
+                "billing.subscription.read",
+                "billing.subscription.update",
+                "billing.subscription.cancel",
+                "billing.subscription.pause",
+                "billing.subscription.resume",
+                "billing.usage.read",
+                "billing.usage.track",
+                "billing.invoice.create",
+                "billing.invoice.read",
+                "billing.invoice.send",
+                "billing.payment.create",
+                "billing.payment.read",
+                "billing.payment.refund",
+                "billing.summary.read",
                 "finance.invoice.create",
                 "finance.invoice.read",
                 "finance.invoice.approve",
@@ -449,6 +772,36 @@ class RoleTemplate:
                 "access.role.update",
                 "access.role.delete",
                 "access.role.assign",
+                "analytics.data.read",
+                "analytics.dashboard.create",
+                "analytics.dashboard.read",
+                "analytics.dashboard.update",
+                "analytics.dashboard.delete",
+                "analytics.widget.create",
+                "analytics.widget.update",
+                "analytics.widget.delete",
+                "analytics.report.create",
+                "analytics.report.read",
+                "analytics.report.update",
+                "analytics.report.delete",
+                "analytics.report.generate",
+                "analytics.report.export",
+                "analytics.schedule.create",
+                "analytics.schedule.read",
+                "analytics.schedule.update",
+                "analytics.schedule.delete",
+                "integrations.integration.create",
+                "integrations.integration.read",
+                "integrations.integration.update",
+                "integrations.integration.delete",
+                "integrations.config.read",
+                "integrations.config.manage",
+                "integrations.webhook.create",
+                "integrations.webhook.read",
+                "integrations.webhook.update",
+                "integrations.webhook.delete",
+                "integrations.webhook.trigger",
+                "integrations.health.read",
                 "analysis.report.read",
                 "analysis.report.export",
                 "audit.log.read",
@@ -463,6 +816,13 @@ class RoleTemplate:
                 "ai.conversation.delete",
                 "ai.chat.send",
                 "ai.query.ask",
+                "ai.file.create",
+                "ai.file.read",
+                "ai.file.delete",
+                "ai.knowledge_base.create",
+                "ai.knowledge_base.read",
+                "ai.rag.read",
+                "ai.web_search.execute",
                 "ai.tools.read",
                 "ai.tools.execute",
                 "ai.config.create",
@@ -490,27 +850,185 @@ class RoleTemplate:
                 "crm.customer.create",
                 "crm.customer.read",
                 "crm.customer.update",
+                "crm.supplier.create",
+                "crm.supplier.read",
+                "crm.supplier.update",
+                "crm.contact.create",
+                "crm.contact.read",
+                "crm.contact.update",
+                "crm.lead.create",
+                "crm.lead.read",
+                "crm.lead.update",
+                "crm.lead.convert",
+                "crm.opportunity.create",
+                "crm.opportunity.read",
+                "crm.opportunity.update",
+                "crm.opportunity.win",
+                "crm.opportunity.lose",
+                "crm.communication.create",
+                "crm.communication.read",
+                "crm.communication.update",
+                "crm.activity.create",
+                "crm.activity.read",
+                "crm.activity.update",
+                "crm.activity.complete",
+                "crm.note.create",
+                "crm.note.read",
+                "crm.note.update",
+                "crm.group.create",
+                "crm.group.read",
+                "crm.group.update",
+                "crm.segment.create",
+                "crm.segment.read",
+                "crm.segment.update",
+                "crm.pipeline.read",
                 "catalog.product.create",
                 "catalog.product.read",
                 "catalog.product.update",
+                "catalog.category.create",
+                "catalog.category.read",
+                "catalog.category.update",
+                "catalog.variant.create",
+                "catalog.variant.read",
+                "catalog.variant.update",
+                "catalog.price_list.create",
+                "catalog.price_list.read",
+                "catalog.price_list.update",
+                "catalog.price_entry.create",
+                "catalog.price_entry.read",
+                "catalog.price_entry.update",
+                "catalog.price.read",
                 "inventory.stock.manage",
+                "inventory.stock.read",
+                "inventory.stock.adjust",
+                "inventory.movement.create",
+                "inventory.movement.read",
+                "inventory.movement.approve",
+                "inventory.movement.reject",
+                "inventory.reservation.create",
+                "inventory.reservation.fulfill",
+                "inventory.reservation.cancel",
+                "inventory.transfer.create",
+                "inventory.transfer.read",
+                "inventory.transfer.approve",
+                "inventory.transfer.ship",
+                "inventory.transfer.receive",
+                "inventory.count.create",
+                "inventory.count.read",
+                "inventory.count.start",
+                "inventory.count.record",
+                "inventory.count.complete",
+                "inventory.alert.read",
+                "inventory.alert.resolve",
                 "sales.order.create",
                 "sales.order.read",
                 "sales.order.update",
                 "sales.order.approve",
+                "sales.quotation.create",
+                "sales.quotation.read",
+                "sales.quotation.convert",
+                "sales.invoice.create",
+                "sales.invoice.read",
+                "sales.invoice.payment",
+                "sales.fulfillment.create",
+                "sales.fulfillment.ship",
+                "sales.fulfillment.deliver",
+                "sales.summary.read",
                 "purchasing.po.create",
                 "purchasing.po.read",
                 "purchasing.po.approve",
+                "purchasing.requisition.create",
+                "purchasing.requisition.read",
+                "purchasing.requisition.update",
+                "purchasing.requisition.approve",
+                "purchasing.order.create",
+                "purchasing.order.read",
+                "purchasing.order.update",
+                "purchasing.order.approve",
+                "purchasing.order.cancel",
+                "purchasing.receipt.create",
+                "purchasing.receipt.read",
+                "purchasing.return.create",
+                "purchasing.return.read",
+                "purchasing.return.approve",
+                "purchasing.return.update",
+                "purchasing.summary.read",
+                "finance.account.create",
+                "finance.account.read",
+                "finance.account.update",
+                "finance.period.create",
+                "finance.period.read",
+                "finance.period.close",
+                "finance.journal.create",
+                "finance.journal.read",
+                "finance.journal.post",
+                "finance.journal.cancel",
+                "finance.receivable.create",
+                "finance.receivable.read",
+                "finance.receivable.pay",
+                "finance.payable.create",
+                "finance.payable.read",
+                "finance.payable.pay",
+                "finance.report.read",
+                "billing.plan.create",
+                "billing.plan.read",
+                "billing.plan.update",
+                "billing.subscription.create",
+                "billing.subscription.read",
+                "billing.subscription.update",
+                "billing.subscription.cancel",
+                "billing.subscription.pause",
+                "billing.subscription.resume",
+                "billing.usage.read",
+                "billing.usage.track",
+                "billing.invoice.create",
+                "billing.invoice.read",
+                "billing.invoice.send",
+                "billing.payment.create",
+                "billing.payment.read",
+                "billing.payment.refund",
+                "billing.summary.read",
                 "finance.invoice.create",
                 "finance.invoice.read",
                 "access.role.read",
                 "access.role.assign",
+                "analytics.data.read",
+                "analytics.dashboard.create",
+                "analytics.dashboard.read",
+                "analytics.dashboard.update",
+                "analytics.widget.create",
+                "analytics.widget.update",
+                "analytics.report.create",
+                "analytics.report.read",
+                "analytics.report.update",
+                "analytics.report.generate",
+                "analytics.report.export",
+                "analytics.schedule.create",
+                "analytics.schedule.read",
+                "analytics.schedule.update",
+                "integrations.integration.create",
+                "integrations.integration.read",
+                "integrations.integration.update",
+                "integrations.config.read",
+                "integrations.config.manage",
+                "integrations.webhook.create",
+                "integrations.webhook.read",
+                "integrations.webhook.update",
+                "integrations.webhook.trigger",
+                "integrations.health.read",
                 "analysis.report.read",
                 "ai.assistant.use",
                 "ai.conversation.create",
                 "ai.conversation.read",
                 "ai.chat.send",
                 "ai.query.ask",
+                "ai.file.create",
+                "ai.file.read",
+                "ai.file.delete",
+                "ai.knowledge_base.create",
+                "ai.knowledge_base.read",
+                "ai.rag.read",
+                "ai.web_search.execute",
                 "ai.tools.read",
                 "ai.tools.execute",
                 "ai.config.read",
@@ -523,43 +1041,247 @@ class RoleTemplate:
                 "org.member.read",
                 "crm.customer.read",
                 "crm.customer.update",
+                "crm.supplier.read",
+                "crm.contact.create",
+                "crm.contact.read",
+                "crm.contact.update",
+                "crm.lead.create",
+                "crm.lead.read",
+                "crm.lead.update",
+                "crm.lead.convert",
+                "crm.opportunity.create",
+                "crm.opportunity.read",
+                "crm.opportunity.update",
+                "crm.opportunity.win",
+                "crm.opportunity.lose",
+                "crm.communication.create",
+                "crm.communication.read",
+                "crm.communication.update",
+                "crm.activity.create",
+                "crm.activity.read",
+                "crm.activity.update",
+                "crm.activity.complete",
+                "crm.note.create",
+                "crm.note.read",
+                "crm.note.update",
+                "crm.group.read",
+                "crm.segment.read",
+                "crm.pipeline.read",
                 "catalog.product.read",
+                "catalog.category.read",
+                "catalog.variant.read",
+                "catalog.price_list.read",
+                "catalog.price_entry.read",
+                "catalog.price.read",
                 "inventory.stock.read",
                 "inventory.stock.adjust",
+                "inventory.movement.create",
+                "inventory.movement.read",
+                "inventory.reservation.create",
+                "inventory.reservation.fulfill",
+                "inventory.reservation.cancel",
+                "inventory.transfer.create",
+                "inventory.transfer.read",
+                "inventory.transfer.ship",
+                "inventory.transfer.receive",
+                "inventory.count.create",
+                "inventory.count.read",
+                "inventory.count.start",
+                "inventory.count.record",
+                "inventory.count.complete",
+                "inventory.alert.read",
+                "inventory.alert.resolve",
                 "sales.order.create",
                 "sales.order.read",
                 "sales.order.update",
                 "sales.order.approve",
+                "sales.quotation.create",
+                "sales.quotation.read",
+                "sales.quotation.convert",
+                "sales.invoice.create",
+                "sales.invoice.read",
+                "sales.invoice.payment",
+                "sales.fulfillment.create",
+                "sales.fulfillment.ship",
+                "sales.fulfillment.deliver",
+                "sales.summary.read",
                 "purchasing.po.create",
                 "purchasing.po.read",
+                "purchasing.requisition.create",
+                "purchasing.requisition.read",
+                "purchasing.requisition.update",
+                "purchasing.requisition.approve",
+                "purchasing.order.create",
+                "purchasing.order.read",
+                "purchasing.order.update",
+                "purchasing.order.approve",
+                "purchasing.receipt.create",
+                "purchasing.receipt.read",
+                "purchasing.return.create",
+                "purchasing.return.read",
+                "purchasing.return.approve",
+                "purchasing.return.update",
+                "purchasing.summary.read",
+                "finance.account.read",
+                "finance.period.read",
+                "finance.journal.read",
+                "finance.receivable.read",
+                "finance.receivable.pay",
+                "finance.payable.read",
+                "finance.payable.pay",
+                "finance.report.read",
+                "billing.plan.read",
+                "billing.subscription.create",
+                "billing.subscription.read",
+                "billing.subscription.update",
+                "billing.usage.read",
+                "billing.usage.track",
+                "billing.invoice.create",
+                "billing.invoice.read",
+                "billing.payment.create",
+                "billing.payment.read",
+                "billing.summary.read",
+                "analytics.data.read",
+                "analytics.dashboard.read",
+                "analytics.dashboard.update",
+                "analytics.widget.create",
+                "analytics.widget.update",
+                "analytics.report.create",
+                "analytics.report.read",
+                "analytics.report.generate",
+                "analytics.report.export",
+                "analytics.schedule.create",
+                "analytics.schedule.read",
+                "analytics.schedule.update",
+                "integrations.integration.read",
+                "integrations.config.read",
+                "integrations.webhook.create",
+                "integrations.webhook.read",
+                "integrations.webhook.update",
+                "integrations.webhook.trigger",
+                "integrations.health.read",
                 "analysis.report.read",
                 "ai.assistant.use",
                 "ai.conversation.create",
                 "ai.conversation.read",
                 "ai.chat.send",
                 "ai.query.ask",
+                "ai.file.create",
+                "ai.file.read",
+                "ai.knowledge_base.read",
+                "ai.rag.read",
+                "ai.web_search.execute",
                 "ai.tools.read",
             ],
             "member": [
                 "organization.tenant.read",
                 "org.organization.read",
                 "crm.customer.read",
+                "crm.supplier.read",
+                "crm.contact.read",
+                "crm.lead.read",
+                "crm.opportunity.read",
+                "crm.communication.read",
+                "crm.activity.read",
+                "crm.note.read",
+                "crm.group.read",
+                "crm.segment.read",
+                "crm.pipeline.read",
                 "catalog.product.read",
+                "catalog.category.read",
+                "catalog.variant.read",
+                "catalog.price.read",
                 "inventory.stock.read",
+                "inventory.movement.read",
+                "inventory.transfer.read",
+                "inventory.count.read",
+                "inventory.alert.read",
                 "sales.order.create",
                 "sales.order.read",
+                "sales.quotation.create",
+                "sales.quotation.read",
+                "sales.invoice.read",
+                "sales.summary.read",
+                "purchasing.requisition.read",
+                "purchasing.order.read",
+                "purchasing.receipt.read",
+                "purchasing.return.read",
+                "purchasing.summary.read",
+                "finance.account.read",
+                "finance.period.read",
+                "finance.journal.read",
+                "finance.receivable.read",
+                "finance.payable.read",
+                "finance.report.read",
+                "billing.plan.read",
+                "billing.subscription.read",
+                "billing.usage.read",
+                "billing.invoice.read",
+                "billing.payment.read",
+                "billing.summary.read",
+                "analytics.data.read",
+                "analytics.dashboard.read",
+                "analytics.report.read",
+                "analytics.schedule.read",
+                "integrations.integration.read",
+                "integrations.webhook.read",
+                "integrations.health.read",
                 "ai.assistant.use",
                 "ai.conversation.create",
                 "ai.conversation.read",
                 "ai.chat.send",
+                "ai.file.read",
+                "ai.knowledge_base.read",
+                "ai.rag.read",
             ],
             "viewer": [
                 "organization.tenant.read",
                 "org.organization.read",
                 "crm.customer.read",
+                "crm.supplier.read",
+                "crm.contact.read",
+                "crm.lead.read",
+                "crm.opportunity.read",
+                "crm.communication.read",
+                "crm.activity.read",
+                "crm.note.read",
+                "crm.group.read",
+                "crm.segment.read",
+                "crm.pipeline.read",
                 "catalog.product.read",
                 "inventory.stock.read",
+                "inventory.movement.read",
+                "inventory.transfer.read",
+                "inventory.count.read",
+                "inventory.alert.read",
                 "sales.order.read",
+                "sales.quotation.read",
+                "sales.invoice.read",
+                "sales.summary.read",
+                "purchasing.requisition.read",
+                "purchasing.order.read",
+                "purchasing.receipt.read",
+                "purchasing.return.read",
+                "purchasing.summary.read",
+                "finance.account.read",
+                "finance.period.read",
+                "finance.journal.read",
+                "finance.receivable.read",
+                "finance.payable.read",
+                "finance.report.read",
+                "billing.plan.read",
+                "billing.subscription.read",
+                "billing.usage.read",
+                "billing.invoice.read",
+                "billing.payment.read",
+                "billing.summary.read",
+                "analytics.data.read",
+                "analytics.dashboard.read",
+                "analytics.report.read",
+                "analytics.schedule.read",
+                "integrations.integration.read",
+                "integrations.webhook.read",
+                "integrations.health.read",
                 "analysis.report.read",
             ],
         }

@@ -6,13 +6,13 @@ organization isolation, and conversation file scopes.
 from typing import List, Optional
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.modules.ai.enums import AIFileScope, FileProcessingStatus
-from app.modules.ai.models import AIFile, ConversationFile
+from app.modules.ai.enums import AIFileScope, ConversationStatus, FileProcessingStatus
+from app.modules.ai.models import AIFile, Conversation, ConversationFile
 from app.modules.ai.rag.embeddings import EmbeddingService
 from app.modules.ai.rag.vector_store import PgVectorStore, VectorSearchResult
 
@@ -26,6 +26,19 @@ class AuthAwareRetriever:
         self.db = db
         self.vector_store = PgVectorStore()
         self.embedding_service = EmbeddingService()
+
+    @staticmethod
+    def _normalize_query(query: str) -> str:
+        normalized = " ".join(str(query or "").strip().split())
+        return normalized
+
+    @staticmethod
+    def _normalize_top_k(value: int) -> int:
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = settings.ai_top_k_retrieval
+        return max(1, min(value, 20))
 
     async def _resolve_authorized_file_ids(
         self,
@@ -55,9 +68,20 @@ class AuthAwareRetriever:
         if conversation_id:
             conv_file_subquery = (
                 select(ConversationFile.file_id)
+                .join(Conversation, ConversationFile.conversation_id == Conversation.id)
                 .where(ConversationFile.conversation_id == conversation_id)
+                .where(
+                    Conversation.organization_id == organization_id,
+                    Conversation.user_id == user_id,
+                    Conversation.status == ConversationStatus.ACTIVE,
+                )
             )
-            conditions.append(AIFile.id.in_(conv_file_subquery))
+            conditions.append(
+                and_(
+                    AIFile.scope == AIFileScope.CONVERSATION,
+                    AIFile.id.in_(conv_file_subquery),
+                )
+            )
 
         stmt = stmt.where(or_(*conditions))
         res = await self.db.execute(stmt)
@@ -73,6 +97,11 @@ class AuthAwareRetriever:
         top_k: int = settings.ai_top_k_retrieval,
     ) -> List[VectorSearchResult]:
         """Retrieves authorized document chunks relevant to the input prompt."""
+        query = self._normalize_query(query)
+        if not query:
+            return []
+        top_k = self._normalize_top_k(top_k)
+
         # Step 1: Pre-retrieval Security Authorization
         allowed_file_ids = await self._resolve_authorized_file_ids(
             organization_id=organization_id,

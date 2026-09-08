@@ -52,7 +52,11 @@ class CategoryRepository:
         logger.info("category_created", category_id=str(category.id))
         return category
 
-    async def get_by_id(self, category_id: UUID) -> Optional[Category]:
+    async def get_by_id(
+        self,
+        category_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Category]:
         """Get a category by ID.
 
         Args:
@@ -62,10 +66,16 @@ class CategoryRepository:
             Category instance or None if not found.
         """
         stmt = select(Category).where(Category.id == category_id)
+        if organization_id:
+            stmt = stmt.where(Category.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, category_id: UUID) -> Category:
+    async def get_by_id_or_raise(
+        self,
+        category_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Category:
         """Get a category by ID or raise ResourceNotFoundError.
 
         Args:
@@ -77,7 +87,7 @@ class CategoryRepository:
         Raises:
             ResourceNotFoundError: If category not found.
         """
-        category = await self.get_by_id(category_id)
+        category = await self.get_by_id(category_id, organization_id)
         if category is None:
             raise ResourceNotFoundError("Category", str(category_id))
         return category
@@ -208,18 +218,25 @@ class ProductRepository:
     async def get_by_id(
         self,
         product_id: UUID,
+        organization_id: Optional[UUID] = None,
         include_deleted: bool = False,
     ) -> Optional[Product]:
         """Get a product by ID."""
         stmt = select(Product).where(Product.id == product_id)
+        if organization_id:
+            stmt = stmt.where(Product.organization_id == organization_id)
         if not include_deleted:
             stmt = stmt.where(Product.deleted_at.is_(None))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, product_id: UUID) -> Product:
+    async def get_by_id_or_raise(
+        self,
+        product_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Product:
         """Get a product by ID or raise ResourceNotFoundError."""
-        product = await self.get_by_id(product_id)
+        product = await self.get_by_id(product_id, organization_id)
         if product is None:
             raise ResourceNotFoundError("Product", str(product_id))
         return product
@@ -323,22 +340,38 @@ class ProductVariantRepository:
         logger.info("variant_created", variant_id=str(variant.id))
         return variant
 
-    async def get_by_id(self, variant_id: UUID) -> Optional[ProductVariant]:
+    async def get_by_id(
+        self,
+        variant_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[ProductVariant]:
         """Get a variant by ID."""
         stmt = select(ProductVariant).where(ProductVariant.id == variant_id)
+        if organization_id:
+            stmt = stmt.where(ProductVariant.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, variant_id: UUID) -> ProductVariant:
+    async def get_by_id_or_raise(
+        self,
+        variant_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> ProductVariant:
         """Get a variant by ID or raise ResourceNotFoundError."""
-        variant = await self.get_by_id(variant_id)
+        variant = await self.get_by_id(variant_id, organization_id)
         if variant is None:
             raise ResourceNotFoundError("ProductVariant", str(variant_id))
         return variant
 
-    async def get_by_sku(self, sku: str) -> Optional[ProductVariant]:
+    async def get_by_sku(
+        self,
+        sku: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[ProductVariant]:
         """Get a variant by SKU."""
         stmt = select(ProductVariant).where(ProductVariant.sku == sku)
+        if organization_id:
+            stmt = stmt.where(ProductVariant.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -435,15 +468,25 @@ class PriceListRepository:
         logger.info("price_list_created", price_list_id=str(price_list.id))
         return price_list
 
-    async def get_by_id(self, price_list_id: UUID) -> Optional[PriceList]:
+    async def get_by_id(
+        self,
+        price_list_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[PriceList]:
         """Get a price list by ID."""
         stmt = select(PriceList).where(PriceList.id == price_list_id)
+        if organization_id:
+            stmt = stmt.where(PriceList.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, price_list_id: UUID) -> PriceList:
+    async def get_by_id_or_raise(
+        self,
+        price_list_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> PriceList:
         """Get a price list by ID or raise ResourceNotFoundError."""
-        price_list = await self.get_by_id(price_list_id)
+        price_list = await self.get_by_id(price_list_id, organization_id)
         if price_list is None:
             raise ResourceNotFoundError("PriceList", str(price_list_id))
         return price_list
@@ -523,15 +566,25 @@ class PriceListEntryRepository:
         logger.info("price_list_entry_created", entry_id=str(entry.id))
         return entry
 
-    async def get_by_id(self, entry_id: UUID) -> Optional[PriceListEntry]:
+    async def get_by_id(
+        self,
+        entry_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[PriceListEntry]:
         """Get an entry by ID."""
         stmt = select(PriceListEntry).where(PriceListEntry.id == entry_id)
+        if organization_id:
+            stmt = stmt.join(PriceList).where(PriceList.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, entry_id: UUID) -> PriceListEntry:
+    async def get_by_id_or_raise(
+        self,
+        entry_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> PriceListEntry:
         """Get an entry by ID or raise ResourceNotFoundError."""
-        entry = await self.get_by_id(entry_id)
+        entry = await self.get_by_id(entry_id, organization_id)
         if entry is None:
             raise ResourceNotFoundError("PriceListEntry", str(entry_id))
         return entry

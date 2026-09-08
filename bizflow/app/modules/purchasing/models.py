@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -163,11 +163,13 @@ class PurchaseRequisition(Base):
     __table_args__ = (
         Index("ix_purchase_requisitions_organization_id", "organization_id"),
         Index("ix_purchase_requisitions_requisition_number", "requisition_number"),
+        UniqueConstraint("organization_id", "requisition_number", name="uq_purchase_requisitions_org_number"),
         Index("ix_purchase_requisitions_status", "status"),
         Index("ix_purchase_requisitions_requested_by", "requested_by"),
         Index("ix_purchase_requisitions_priority", "priority"),
         Index("ix_purchase_requisitions_required_date", "required_date"),
         Index("ix_purchase_requisitions_created_at", "created_at"),
+        CheckConstraint("priority IN ('low', 'medium', 'high', 'urgent')", name="ck_purchase_requisitions_priority"),
     )
 
     @classmethod
@@ -283,6 +285,9 @@ class PurchaseRequisitionItem(Base):
         Index("ix_purchase_requisition_items_requisition_id", "requisition_id"),
         Index("ix_purchase_requisition_items_product_id", "product_id"),
         Index("ix_purchase_requisition_items_variant_id", "variant_id"),
+        CheckConstraint("quantity > 0", name="ck_purchase_requisition_items_quantity_positive"),
+        CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="ck_purchase_requisition_items_unit_price_non_negative"),
+        CheckConstraint("total IS NULL OR total >= 0", name="ck_purchase_requisition_items_total_non_negative"),
     )
 
     @classmethod
@@ -491,10 +496,14 @@ class PurchaseOrder(Base):
         Index("ix_purchase_orders_organization_id", "organization_id"),
         Index("ix_purchase_orders_supplier_id", "supplier_id"),
         Index("ix_purchase_orders_order_number", "order_number"),
+        UniqueConstraint("organization_id", "order_number", name="uq_purchase_orders_org_number"),
         Index("ix_purchase_orders_status", "status"),
         Index("ix_purchase_orders_order_date", "order_date"),
         Index("ix_purchase_orders_expected_delivery_date", "expected_delivery_date"),
         Index("ix_purchase_orders_created_at", "created_at"),
+        CheckConstraint("currency ~ '^[A-Z]{3}$'", name="ck_purchase_orders_currency_code"),
+        CheckConstraint("exchange_rate IS NULL OR exchange_rate > 0", name="ck_purchase_orders_exchange_rate_positive"),
+        CheckConstraint("subtotal >= 0 AND tax_total >= 0 AND discount_total >= 0 AND total >= 0", name="ck_purchase_orders_totals_non_negative"),
     )
 
     @classmethod
@@ -675,6 +684,14 @@ class PurchaseOrderItem(Base):
         Index("ix_purchase_order_items_order_id", "order_id"),
         Index("ix_purchase_order_items_product_id", "product_id"),
         Index("ix_purchase_order_items_variant_id", "variant_id"),
+        CheckConstraint("quantity > 0", name="ck_purchase_order_items_quantity_positive"),
+        CheckConstraint("quantity_received >= 0 AND quantity_returned >= 0", name="ck_purchase_order_items_received_returned_non_negative"),
+        CheckConstraint("quantity_returned <= quantity_received AND quantity_received <= quantity", name="ck_purchase_order_items_quantity_progression"),
+        CheckConstraint("unit_price >= 0", name="ck_purchase_order_items_unit_price_non_negative"),
+        CheckConstraint("discount_type IS NULL OR discount_type IN ('percentage', 'fixed')", name="ck_purchase_order_items_discount_type"),
+        CheckConstraint("discount_value IS NULL OR discount_value >= 0", name="ck_purchase_order_items_discount_non_negative"),
+        CheckConstraint("tax_rate IS NULL OR (tax_rate >= 0 AND tax_rate <= 100)", name="ck_purchase_order_items_tax_rate_range"),
+        CheckConstraint("subtotal >= 0 AND discount_amount >= 0 AND tax_amount >= 0 AND total >= 0", name="ck_purchase_order_items_totals_non_negative"),
     )
 
     @classmethod
@@ -813,6 +830,7 @@ class GoodsReceipt(Base):
         Index("ix_goods_receipts_order_id", "order_id"),
         Index("ix_goods_receipts_warehouse_id", "warehouse_id"),
         Index("ix_goods_receipts_receipt_number", "receipt_number"),
+        UniqueConstraint("organization_id", "receipt_number", name="uq_goods_receipts_org_number"),
         Index("ix_goods_receipts_status", "status"),
         Index("ix_goods_receipts_receipt_date", "receipt_date"),
         Index("ix_goods_receipts_created_at", "created_at"),
@@ -922,6 +940,8 @@ class GoodsReceiptItem(Base):
         Index("ix_goods_receipt_items_order_item_id", "order_item_id"),
         Index("ix_goods_receipt_items_product_id", "product_id"),
         Index("ix_goods_receipt_items_variant_id", "variant_id"),
+        CheckConstraint("quantity > 0", name="ck_goods_receipt_items_quantity_positive"),
+        CheckConstraint("unit_price >= 0 AND total >= 0", name="ck_goods_receipt_items_money_non_negative"),
     )
 
     @classmethod
@@ -1061,6 +1081,7 @@ class PurchaseReturn(Base):
         Index("ix_purchase_returns_order_id", "order_id"),
         Index("ix_purchase_returns_supplier_id", "supplier_id"),
         Index("ix_purchase_returns_return_number", "return_number"),
+        UniqueConstraint("organization_id", "return_number", name="uq_purchase_returns_org_number"),
         Index("ix_purchase_returns_status", "status"),
         Index("ix_purchase_returns_return_date", "return_date"),
         Index("ix_purchase_returns_created_at", "created_at"),
@@ -1186,6 +1207,8 @@ class PurchaseReturnItem(Base):
         Index("ix_purchase_return_items_order_item_id", "order_item_id"),
         Index("ix_purchase_return_items_product_id", "product_id"),
         Index("ix_purchase_return_items_variant_id", "variant_id"),
+        CheckConstraint("quantity > 0", name="ck_purchase_return_items_quantity_positive"),
+        CheckConstraint("unit_price >= 0 AND total >= 0", name="ck_purchase_return_items_money_non_negative"),
     )
 
     @classmethod

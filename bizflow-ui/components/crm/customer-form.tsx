@@ -12,11 +12,8 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-  FormDescription,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Select,
   SelectContent,
@@ -27,106 +24,114 @@ import {
 import {
   createCustomerSchema,
   updateCustomerSchema,
-  type CreateCustomerFormValues,
-  type UpdateCustomerFormValues,
+  type CreateCustomer,
+  type UpdateCustomer,
 } from "@/features/crm/schemas"
 import { useCreateCustomer, useUpdateCustomer } from "@/features/crm/hooks"
-import { CUSTOMER_TYPES, CUSTOMER_STATUSES, PAYMENT_TERMS, CRM_ROUTES } from "@/features/crm/constants"
-import type { Customer } from "@/features/crm/types"
+import {
+  CUSTOMER_TYPES,
+  CUSTOMER_STATUSES,
+  PAYMENT_TERMS,
+  CRM_ROUTES,
+} from "@/features/crm/constants"
+import type { Customer } from "@/features/crm/schemas"
 import { cn } from "@/lib/utils"
-import { useOrganizationStore } from "@/stores"
 
 interface CustomerFormProps {
   className?: string
-  initialData?: Customer
+  initialData?: Partial<Customer>
   isEditing?: boolean
+  organizationId?: string
+  onSuccess?: (customerData: CreateCustomer) => void
 }
 
-export function CustomerForm({ className, initialData, isEditing = false }: CustomerFormProps) {
+export function CustomerForm({
+  className,
+  initialData,
+  isEditing = false,
+  onSuccess,
+}: CustomerFormProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreateCustomer()
   const updateMutation = useUpdateCustomer()
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreateCustomerFormValues | UpdateCustomerFormValues>({
+  const form = useForm<CreateCustomer | UpdateCustomer>({
     resolver: zodResolver(isEditing ? updateCustomerSchema : createCustomerSchema),
     defaultValues: {
-      customer_type: initialData?.customer_type || "business",
-      company_name: initialData?.company_name || "",
+      customer_type: initialData?.customer_type || "BUSINESS",
       display_name: initialData?.display_name || "",
-      email: initialData?.email || "",
-      phone: initialData?.phone || "",
-      tax_id: initialData?.tax_id || "",
-      website: initialData?.website || "",
-      industry: initialData?.industry || "",
-      employee_count: initialData?.employee_count || undefined,
-      annual_revenue: initialData?.annual_revenue || undefined,
-      status: initialData?.status || "active",
-      payment_terms: initialData?.payment_terms || undefined,
-      credit_limit: initialData?.credit_limit || undefined,
-      address_line1: initialData?.address_line1 || "",
-      address_line2: initialData?.address_line2 || "",
-      city: initialData?.city || "",
-      state: initialData?.state || "",
-      country: initialData?.country || "",
-      postal_code: initialData?.postal_code || "",
-      billing_address: initialData?.billing_address || {},
-      shipping_address: initialData?.shipping_address || {},
-      metadata: initialData?.metadata || {},
+      company_name: initialData?.company_name || null,
+      email: initialData?.email || null,
+      phone: initialData?.phone || null,
+      website: initialData?.website || null,
+      industry: initialData?.industry || null,
+      employee_count: initialData?.employee_count ?? undefined,
+      annual_revenue: initialData?.annual_revenue ?? undefined,
+      status: initialData?.status || "ACTIVE",
+      payment_terms: initialData?.payment_terms || null,
+      credit_limit: initialData?.credit_limit ?? undefined,
+      address_line1: initialData?.address_line1 || null,
+      address_line2: initialData?.address_line2 || null,
+      city: initialData?.city || null,
+      state: initialData?.state || null,
+      country: initialData?.country || null,
+      postal_code: initialData?.postal_code || null,
+      billing_address: initialData?.billing_address || null,
+      shipping_address: initialData?.shipping_address || null,
+      metadata_: initialData?.metadata_ || null,
     },
   })
 
   useEffect(() => {
     if (initialData) {
       form.reset({
-        customer_type: initialData.customer_type || "business",
-        company_name: initialData.company_name || "",
-        display_name: initialData.display_name,
-        email: initialData.email || "",
-        phone: initialData.phone || "",
-        tax_id: initialData.tax_id || "",
-        website: initialData.website || "",
-        industry: initialData.industry || "",
-        employee_count: initialData.employee_count || undefined,
-        annual_revenue: initialData.annual_revenue || undefined,
-        status: initialData.status || "active",
-        payment_terms: initialData.payment_terms || undefined,
-        credit_limit: initialData.credit_limit || undefined,
-        address_line1: initialData.address_line1 || "",
-        address_line2: initialData.address_line2 || "",
-        city: initialData.city || "",
-        state: initialData.state || "",
-        country: initialData.country || "",
-        postal_code: initialData.postal_code || "",
-        billing_address: initialData.billing_address || {},
-        shipping_address: initialData.shipping_address || {},
-        metadata: initialData.metadata || {},
+        customer_type: initialData.customer_type || "BUSINESS",
+        display_name: initialData.display_name || "",
+        company_name: initialData.company_name || null,
+        email: initialData.email || null,
+        phone: initialData.phone || null,
+        website: initialData.website || null,
+        industry: initialData.industry || null,
+        employee_count: initialData.employee_count ?? undefined,
+        annual_revenue: initialData.annual_revenue ?? undefined,
+        status: initialData.status || "ACTIVE",
+        payment_terms: initialData.payment_terms || null,
+        credit_limit: initialData.credit_limit ?? undefined,
+        address_line1: initialData.address_line1 || null,
+        address_line2: initialData.address_line2 || null,
+        city: initialData.city || null,
+        state: initialData.state || null,
+        country: initialData.country || null,
+        postal_code: initialData.postal_code || null,
+        billing_address: initialData.billing_address || null,
+        shipping_address: initialData.shipping_address || null,
+        metadata_: initialData.metadata_ || null,
       })
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreateCustomerFormValues | UpdateCustomerFormValues) => {
-    const submitData = {
-      ...data,
-      organization_id: currentOrganization?.id,
-    }
-
+  const onSubmit = (data: CreateCustomer | UpdateCustomer) => {
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: submitData as UpdateCustomerFormValues },
+        { id: initialData.id!, data: data as UpdateCustomer },
         {
           onSuccess: () => {
-            router.push(CRM_ROUTES.CUSTOMER_DETAIL(initialData.id))
+            router.push(CRM_ROUTES.CUSTOMER_DETAIL(initialData.id!))
           },
         }
       )
     } else {
-      createMutation.mutate(submitData as CreateCustomerFormValues, {
-        onSuccess: (result) => {
-          router.push(CRM_ROUTES.CUSTOMER_DETAIL(result.id))
-        },
-      })
+      createMutation.mutate(
+        data as CreateCustomer,
+        {
+          onSuccess: (response) => {
+            const customer = response.data
+            onSuccess?.(customer)
+            router.push(CRM_ROUTES.CUSTOMER_DETAIL(customer.id))
+          },
+        }
+      )
     }
   }
 
@@ -142,7 +147,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
               <FormItem>
                 <FormLabel>Display Name *</FormLabel>
                 <FormControl>
-                  <Input placeholder="Enter display name" disabled={isPending} {...field} />
+                  <Input
+                    placeholder="Enter display name"
+                    disabled={isPending}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -156,7 +166,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
               <FormItem>
                 <FormLabel>Company Name</FormLabel>
                 <FormControl>
-                  <Input placeholder="Enter company name" disabled={isPending} {...field} />
+                  <Input
+                    placeholder="Enter company name"
+                    disabled={isPending}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -172,7 +187,13 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
               <FormItem>
                 <FormLabel>Email</FormLabel>
                 <FormControl>
-                  <Input type="email" placeholder="customer@example.com" disabled={isPending} {...field} />
+                  <Input
+                    type="email"
+                    placeholder="customer@example.com"
+                    disabled={isPending}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -186,7 +207,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
               <FormItem>
                 <FormLabel>Phone</FormLabel>
                 <FormControl>
-                  <Input placeholder="+1234567890" disabled={isPending} {...field} />
+                  <Input
+                    placeholder="+1234567890"
+                    disabled={isPending}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -264,7 +290,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
               <FormItem>
                 <FormLabel>Industry</FormLabel>
                 <FormControl>
-                  <Input placeholder="Technology" disabled={isPending} {...field} />
+                  <Input
+                    placeholder="Technology"
+                    disabled={isPending}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -283,7 +314,11 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                     placeholder="0"
                     disabled={isPending}
                     {...field}
-                    onChange={(e) => field.onChange(parseInt(e.target.value, 10) || undefined)}
+                    value={field.value ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      field.onChange(val ? parseInt(val, 10) : undefined)
+                    }}
                   />
                 </FormControl>
                 <FormMessage />
@@ -304,7 +339,11 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                     placeholder="0.00"
                     disabled={isPending}
                     {...field}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || undefined)}
+                    value={field.value ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      field.onChange(val ? parseFloat(val) : undefined)
+                    }}
                   />
                 </FormControl>
                 <FormMessage />
@@ -323,7 +362,7 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormLabel>Payment Terms</FormLabel>
                 <Select
                   onValueChange={field.onChange}
-                  value={field.value || undefined}
+                  value={field.value ?? undefined}
                   disabled={isPending}
                 >
                   <FormControl>
@@ -357,7 +396,11 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                     placeholder="0.00"
                     disabled={isPending}
                     {...field}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || undefined)}
+                    value={field.value ?? ""}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      field.onChange(val ? parseFloat(val) : undefined)
+                    }}
                   />
                 </FormControl>
                 <FormMessage />
@@ -377,7 +420,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormItem>
                   <FormLabel>Address Line 1</FormLabel>
                   <FormControl>
-                    <Input placeholder="123 Main St" disabled={isPending} {...field} />
+                    <Input
+                      placeholder="123 Main St"
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -391,7 +439,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormItem>
                   <FormLabel>Address Line 2</FormLabel>
                   <FormControl>
-                    <Input placeholder="Suite 100" disabled={isPending} {...field} />
+                    <Input
+                      placeholder="Suite 100"
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -407,7 +460,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormItem>
                   <FormLabel>City</FormLabel>
                   <FormControl>
-                    <Input placeholder="New York" disabled={isPending} {...field} />
+                    <Input
+                      placeholder="New York"
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -421,7 +479,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormItem>
                   <FormLabel>State</FormLabel>
                   <FormControl>
-                    <Input placeholder="NY" disabled={isPending} {...field} />
+                    <Input
+                      placeholder="NY"
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -435,7 +498,13 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormItem>
                   <FormLabel>Country</FormLabel>
                   <FormControl>
-                    <Input placeholder="US" maxLength={2} disabled={isPending} {...field} />
+                    <Input
+                      placeholder="US"
+                      maxLength={2}
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -449,7 +518,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
                 <FormItem>
                   <FormLabel>Postal Code</FormLabel>
                   <FormControl>
-                    <Input placeholder="10001" disabled={isPending} {...field} />
+                    <Input
+                      placeholder="10001"
+                      disabled={isPending}
+                      {...field}
+                      value={field.value ?? ""}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -458,22 +532,8 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
           </div>
         </div>
 
-        {/* Tax & Website */}
+        {/* Website */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <FormField
-            control={form.control}
-            name="tax_id"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Tax ID / VAT</FormLabel>
-                <FormControl>
-                  <Input placeholder="TAX-123456" disabled={isPending} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
           <FormField
             control={form.control}
             name="website"
@@ -481,7 +541,12 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
               <FormItem>
                 <FormLabel>Website</FormLabel>
                 <FormControl>
-                  <Input placeholder="https://example.com" disabled={isPending} {...field} />
+                  <Input
+                    placeholder="https://example.com"
+                    disabled={isPending}
+                    {...field}
+                    value={field.value ?? ""}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -489,17 +554,18 @@ export function CustomerForm({ className, initialData, isEditing = false }: Cust
           />
         </div>
 
+        {/* Form Actions */}
         <div className="flex gap-4 pt-2">
           <Button
             type="button"
             variant="outline"
-            onClick={() => router.back()}
+            onClick={() => router.push(CRM_ROUTES.CUSTOMERS)}
             disabled={isPending}
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={isPending} loading={isPending}>
-            {isEditing ? "Update Customer" : "Create Customer"}
+          <Button type="submit" disabled={isPending}>
+            {isPending ? "Saving..." : isEditing ? "Update Customer" : "Create Customer"}
           </Button>
         </div>
 

@@ -4,17 +4,24 @@ import { emailSchema, passwordSchema, phoneSchema } from "@/lib/validations"
 // ===== Helper to transform empty strings to undefined =====
 const optionalEmail = z
   .string()
-  .transform((val) => (val === "" ? undefined : val))
+  .transform((val) => {
+    const trimmed = val.trim().toLowerCase()
+    return trimmed === "" ? undefined : trimmed
+  })
   .pipe(emailSchema.optional())
 
 const optionalPhone = z
   .string()
-  .transform((val) => (val === "" ? undefined : val))
+  .transform((val) => {
+    const cleaned = val.trim().replace(/[\s\-()]/g, "")
+    if (!cleaned) return undefined
+    return cleaned.startsWith("+") ? cleaned : `+${cleaned}`
+  })
   .pipe(phoneSchema.optional())
 
 // ===== Login Schema =====
 export const loginSchema = z.object({
-  identifier: z.string().min(1, "Email or phone number is required"),
+  identifier: z.string().trim().min(1, "Email or phone number is required"),
   password: z.string().min(1, "Password is required"),
 })
 
@@ -26,7 +33,7 @@ export const registerSchema = z
     email: optionalEmail,
     phone_number: optionalPhone,
     password: passwordSchema,
-    full_name: z.string().min(1, "Full name is required"),
+    full_name: z.string().trim().min(1, "Full name is required"),
     confirm_password: z.string().min(1, "Please confirm your password"),
     accept_terms: z.boolean().refine((val) => val === true, {
       message: "You must accept the terms and conditions",
@@ -42,10 +49,11 @@ export const registerSchema = z
   })
 
 export type RegisterFormValues = z.infer<typeof registerSchema>
+export type RegisterFormInput = z.input<typeof registerSchema>
 
 // ===== Forgot Password Schema =====
 export const forgotPasswordSchema = z.object({
-  identifier: z.string().min(1, "Email or phone number is required"),
+  identifier: z.string().trim().min(1, "Email or phone number is required"),
 })
 
 export type ForgotPasswordFormValues = z.infer<typeof forgotPasswordSchema>
@@ -98,7 +106,7 @@ export type ConfirmPhoneFormValues = z.infer<typeof confirmPhoneSchema>
 
 // ===== Verify Email Schema =====
 export const verifyEmailSchema = z.object({
-  token: z.string().min(1, "Verification token is required"),
+  token: z.string().trim().min(1, "Verification token is required"),
 })
 
 export type VerifyEmailFormValues = z.infer<typeof verifyEmailSchema>

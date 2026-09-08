@@ -4,6 +4,7 @@ import { useOrganizationStore } from "@/stores"
 import * as api from "./api"
 import { orgKeys, ORGANIZATION_ROUTES } from "./constants"
 import type {
+  Branch,
   CreateOrganizationRequest,
   UpdateOrganizationRequest,
   CreateBranchRequest,
@@ -13,20 +14,21 @@ import type {
   CreateMembershipRequest,
   UpdateMembershipRequest,
   InviteRequest,
+  Membership,
+  Organization,
+  Warehouse,
 } from "./types"
 import { useToast } from "@/hooks"
 
 // ===== Hooks =====
 
 export function useOrganizations(page: number = 1, pageSize: number = 20) {
-  const setFirstTimeUser = useOrganizationStore((state) => state.setFirstTimeUser)
-
   return useQuery({
     queryKey: orgKeys.list(page, pageSize),
     queryFn: () => api.getOrganizations(page, pageSize),
     // Don't retry on 403 - it's not going to change
-    retry: (failureCount, error: any) => {
-      if (error?.response?.status === 403) return false
+    retry: (failureCount, error: Error & { response?: { status?: number } }) => {
+      if (error.response?.status === 403) return false
       return failureCount < 2
     },
     // Don't throw on error - we handle it in the component
@@ -44,22 +46,25 @@ export function useOrganization(id: string | null) {
 
 export function useBranches(organizationId: string, page: number = 1, pageSize: number = 20) {
   return useQuery({
-    queryKey: orgKeys.branches(organizationId),
+    queryKey: orgKeys.branches(organizationId, page, pageSize),
     queryFn: () => api.getBranches(organizationId, page, pageSize),
+    enabled: Boolean(organizationId),
   })
 }
 
 export function useWarehouses(organizationId: string, page: number = 1, pageSize: number = 20) {
   return useQuery({
-    queryKey: orgKeys.warehouses(organizationId),
+    queryKey: orgKeys.warehouses(organizationId, page, pageSize),
     queryFn: () => api.getWarehouses(organizationId, page, pageSize),
+    enabled: Boolean(organizationId),
   })
 }
 
 export function useMembers(organizationId: string, page: number = 1, pageSize: number = 20) {
   return useQuery({
-    queryKey: orgKeys.members(organizationId),
+    queryKey: orgKeys.members(organizationId, page, pageSize),
     queryFn: () => api.getMembers(organizationId, page, pageSize),
+    enabled: Boolean(organizationId),
   })
 }
 
@@ -73,21 +78,14 @@ export function useCreateOrganization() {
 
   return useMutation<Awaited<ReturnType<typeof api.createOrganization>>, Error, CreateOrganizationRequest>({
     mutationFn: api.createOrganization,
-    onSuccess: (data: any) => {
-      // Safely extract organization object handling potential wrapper responses
-      const org = data?.data || data
-      const orgId = org?.id
-
-      if (org) {
-        setCurrentOrganization(org)
-      }
+    onSuccess: (org: Organization) => {
+      useOrganizationStore.getState().addOrganization(org)
+      setCurrentOrganization(org)
 
       queryClient.invalidateQueries({ queryKey: orgKeys.lists() })
       toast.success("Organization created", "Your organization has been created successfully")
 
-      if (orgId) {
-        router.push(ORGANIZATION_ROUTES.DETAIL(orgId))
-      }
+      router.push(ORGANIZATION_ROUTES.DETAIL(org.id))
     },
     onError: (error: Error) => {
       toast.error("Failed to create organization", error.message)
@@ -106,16 +104,13 @@ export function useUpdateOrganization() {
     { id: string; data: UpdateOrganizationRequest }
   >({
     mutationFn: ({ id, data }) => api.updateOrganization(id, data),
-    onSuccess: (data: any) => {
-      const org = data?.data || data
+    onSuccess: (org: Organization) => {
       if (org) {
         setCurrentOrganization(org)
       }
-      const orgId = org?.id || data?.id
-      if (orgId) {
-        queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
-      }
+      const orgId = org.id
       queryClient.invalidateQueries({ queryKey: orgKeys.lists() })
+      queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       toast.success("Organization updated", "Organization has been updated successfully")
     },
     onError: (error: Error) => {
@@ -132,6 +127,7 @@ export function useDeleteOrganization() {
   return useMutation<void, Error, string>({
     mutationFn: api.deleteOrganization,
     onSuccess: (_, id) => {
+      useOrganizationStore.getState().removeOrganization(id)
       queryClient.invalidateQueries({ queryKey: orgKeys.lists() })
       queryClient.removeQueries({ queryKey: orgKeys.detail(id) })
       toast.success("Organization deleted", "Organization has been deleted successfully")
@@ -154,7 +150,8 @@ export function useCreateBranch() {
   >({
     mutationFn: ({ orgId, data }) => api.createBranch(orgId, data),
     onSuccess: (_, { orgId }) => {
-      queryClient.invalidateQueries({ queryKey: orgKeys.branches(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.branchesPrefix(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       toast.success("Branch created", "Branch has been created successfully")
     },
     onError: (error: Error) => {
@@ -174,11 +171,11 @@ export function useUpdateBranch() {
   >({
     mutationFn: ({ organizationId, branchId, data }) =>
       api.updateBranch(organizationId, branchId, data),
-    onSuccess: (data: any) => {
-      const branch = data?.data || data
-      const orgId = branch?.organization_id || data?.organization_id
+    onSuccess: (branch: Branch) => {
+      const orgId = branch.organization_id
       if (orgId) {
-        queryClient.invalidateQueries({ queryKey: orgKeys.branches(orgId) })
+        queryClient.invalidateQueries({ queryKey: orgKeys.branchesPrefix(orgId) })
+        queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       }
       toast.success("Branch updated", "Branch has been updated successfully")
     },
@@ -199,7 +196,8 @@ export function useCreateWarehouse() {
   >({
     mutationFn: ({ orgId, data }) => api.createWarehouse(orgId, data),
     onSuccess: (_, { orgId }) => {
-      queryClient.invalidateQueries({ queryKey: orgKeys.warehouses(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.warehousesPrefix(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       toast.success("Warehouse created", "Warehouse has been created successfully")
     },
     onError: (error: Error) => {
@@ -219,11 +217,11 @@ export function useUpdateWarehouse() {
   >({
     mutationFn: ({ organizationId, warehouseId, data }) =>
       api.updateWarehouse(organizationId, warehouseId, data),
-    onSuccess: (data: any) => {
-      const warehouse = data?.data || data
-      const orgId = warehouse?.organization_id || data?.organization_id
+    onSuccess: (warehouse: Warehouse) => {
+      const orgId = warehouse.organization_id
       if (orgId) {
-        queryClient.invalidateQueries({ queryKey: orgKeys.warehouses(orgId) })
+        queryClient.invalidateQueries({ queryKey: orgKeys.warehousesPrefix(orgId) })
+        queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       }
       toast.success("Warehouse updated", "Warehouse has been updated successfully")
     },
@@ -244,7 +242,8 @@ export function useAddMember() {
   >({
     mutationFn: ({ orgId, data }) => api.addMember(orgId, data),
     onSuccess: (_, { orgId }) => {
-      queryClient.invalidateQueries({ queryKey: orgKeys.members(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.membersPrefix(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       toast.success("Member added", "Member has been added successfully")
     },
     onError: (error: Error) => {
@@ -264,11 +263,11 @@ export function useUpdateMember() {
   >({
     mutationFn: ({ organizationId, membershipId, data }) =>
       api.updateMember(organizationId, membershipId, data),
-    onSuccess: (data: any) => {
-      const member = data?.data || data
-      const orgId = member?.organization_id || data?.organization_id
+    onSuccess: (member: Membership) => {
+      const orgId = member.organization_id
       if (orgId) {
-        queryClient.invalidateQueries({ queryKey: orgKeys.members(orgId) })
+        queryClient.invalidateQueries({ queryKey: orgKeys.membersPrefix(orgId) })
+        queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       }
       toast.success("Member updated", "Member role has been updated successfully")
     },
@@ -290,7 +289,8 @@ export function useRemoveMember() {
     mutationFn: ({ organizationId, membershipId }) =>
       api.removeMember(organizationId, membershipId),
     onSuccess: (_, { organizationId }) => {
-      queryClient.invalidateQueries({ queryKey: orgKeys.members(organizationId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.membersPrefix(organizationId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.detail(organizationId) })
       toast.success("Member removed", "Member has been removed successfully")
     },
     onError: (error: Error) => {
@@ -310,7 +310,8 @@ export function useInviteMember() {
   >({
     mutationFn: ({ orgId, data }) => api.inviteMember(orgId, data),
     onSuccess: (_, { orgId }) => {
-      queryClient.invalidateQueries({ queryKey: orgKeys.members(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.membersPrefix(orgId) })
+      queryClient.invalidateQueries({ queryKey: orgKeys.detail(orgId) })
       toast.success("Invitation sent", "Invitation has been sent successfully")
     },
     onError: (error: Error) => {

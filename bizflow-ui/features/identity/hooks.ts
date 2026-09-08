@@ -4,7 +4,7 @@ import { useAuthStore } from "@/stores"
 import { setAuthToken, setRefreshToken, clearAuth } from "@/lib/api-client"
 import * as api from "./api"
 import { ROUTES, createUrlWithParams } from "@/lib/constants"
-import type { User } from "@/types/api.types"
+import type { User } from "./types"
 
 // ===== Query Keys =====
 export const authKeys = {

@@ -59,10 +59,9 @@ export function LeadList({ className }: LeadListProps) {
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useLeads({
-    organizationId: currentOrganization?.id || "",
-    page,
-    pageSize,
+  const { data, isLoading, isError } = useLeads(currentOrganization?.id || "", {
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     status: status || undefined,
     source: source || undefined,
     search: debouncedSearch || undefined,
@@ -184,7 +183,7 @@ export function LeadList({ className }: LeadListProps) {
                     <TableRow
                       key={lead.id}
                       className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => router.push(`${CRM_ROUTES.LEADS}/${lead.id}`)}
+                      onClick={() => router.push(CRM_ROUTES.LEAD_DETAIL(lead.id))}
                     >
                       <TableCell className="font-medium">
                         <div>
@@ -223,16 +222,16 @@ export function LeadList({ className }: LeadListProps) {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.LEADS}/${lead.id}`)}>
+                            <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.LEAD_DETAIL(lead.id))}>
                               <Eye className="mr-2 h-4 w-4" />
                               View
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.LEADS}/${lead.id}/edit`)}>
+                            <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.LEAD_EDIT(lead.id))}>
                               <Edit className="mr-2 h-4 w-4" />
                               Edit
                             </DropdownMenuItem>
-                            {lead.status !== "converted" && lead.status !== "lost" && (
-                              <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.LEADS}/${lead.id}/convert`)}>
+                            {lead.status !== "CONVERTED" && lead.status !== "UNQUALIFIED" && (
+                              <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.LEAD_CONVERT(lead.id))}>
                                 <UserPlus className="mr-2 h-4 w-4" />
                                 Convert
                               </DropdownMenuItem>

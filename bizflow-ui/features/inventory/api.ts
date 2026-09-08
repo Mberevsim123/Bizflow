@@ -23,7 +23,7 @@ import type {
   RecordCountItemRequest,
   CompleteCountRequest,
 } from "./types"
-import type { PaginatedResponse } from "@/types/api.types"
+import type { PaginatedResponse } from "@/lib/api-types"
 
 const BASE_PATH = "/inventory"
 

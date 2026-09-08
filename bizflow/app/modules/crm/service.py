@@ -53,6 +53,7 @@ from app.modules.crm.repository import (
     SupplierRepository,
 )
 from app.modules.identity.repository import UserRepository
+from app.modules.organization.repository import MembershipRepository
 
 logger = get_logger(__name__)
 
@@ -74,6 +75,48 @@ class CRMService:
         self._group_repo = CustomerGroupRepository(session)
         self._segment_repo = CustomerSegmentRepository(session)
         self._user_repo = UserRepository(session)
+        self._membership_repo = MembershipRepository(session)
+
+    async def _validate_user_membership(
+        self,
+        organization_id: UUID,
+        user_id: Optional[UUID],
+    ) -> None:
+        """Validate an optional assigned user belongs to the organization."""
+        if user_id is None:
+            return
+        user = await self._user_repo.get_by_id(user_id)
+        if not user:
+            raise ResourceNotFoundError("User", str(user_id))
+        membership = await self._membership_repo.get_by_user_and_org(user_id, organization_id)
+        if membership is None:
+            raise ValidationError("Assigned user does not belong to the organization")
+
+    async def _validate_crm_parent(
+        self,
+        organization_id: UUID,
+        *,
+        customer_id: Optional[UUID] = None,
+        supplier_id: Optional[UUID] = None,
+        lead_id: Optional[UUID] = None,
+        opportunity_id: Optional[UUID] = None,
+        contact_id: Optional[UUID] = None,
+    ) -> None:
+        """Validate related CRM entity IDs are inside the same tenant."""
+        if customer_id:
+            await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
+        if supplier_id:
+            await self._supplier_repo.get_by_id_or_raise(supplier_id, organization_id)
+        if lead_id:
+            await self._lead_repo.get_by_id_or_raise(lead_id, organization_id)
+        if opportunity_id:
+            await self._opportunity_repo.get_by_id_or_raise(opportunity_id, organization_id)
+        if contact_id:
+            contact = await self._contact_repo.get_by_id_or_raise(contact_id, organization_id)
+            if customer_id and contact.customer_id != customer_id:
+                raise ValidationError("Contact does not belong to the customer")
+            if supplier_id and contact.supplier_id != supplier_id:
+                raise ValidationError("Contact does not belong to the supplier")
 
     # ===== Customer Operations =====
 
@@ -103,9 +146,21 @@ class CRMService:
         logger.info("customer_created", customer_id=str(customer.id), actor_id=str(actor_id) if actor_id else None)
         return customer
 
-    async def get_customer(self, customer_id: UUID) -> Customer:
+    async def get_customer(self, customer_id: UUID, organization_id: UUID) -> Customer:
         """Get a customer by ID."""
-        return await self._customer_repo.get_by_id_or_raise(customer_id)
+        return await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
+
+    async def get_customer_detail(self, customer_id: UUID, organization_id: UUID) -> tuple[Customer, list[Contact], list[Communication], list[Opportunity]]:
+        """Get a customer and detail collections within one tenant."""
+        customer = await self.get_customer(customer_id, organization_id)
+        contacts = await self._contact_repo.get_by_customer(customer_id, organization_id)
+        communications = await self._communication_repo.get_by_customer(
+            customer_id,
+            organization_id=organization_id,
+            limit=20,
+        )
+        opportunities = await self._opportunity_repo.get_by_customer(customer_id, organization_id)
+        return customer, contacts, communications, opportunities
 
     async def get_customers(
         self,
@@ -130,16 +185,17 @@ class CRMService:
 
     async def update_customer(
         self,
+        organization_id: UUID,
         customer_id: UUID,
         **kwargs: Any,
     ) -> Customer:
         """Update a customer."""
-        customer = await self._customer_repo.get_by_id_or_raise(customer_id)
+        customer = await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
 
         # Check email uniqueness if changing
         if kwargs.get("email"):
             existing = await self._customer_repo.get_by_email(
-                customer.organization_id,
+                organization_id,
                 kwargs["email"],
             )
             if existing and existing.id != customer_id:
@@ -147,9 +203,9 @@ class CRMService:
 
         return await self._customer_repo.update(customer, **kwargs)
 
-    async def delete_customer(self, customer_id: UUID) -> None:
+    async def delete_customer(self, customer_id: UUID, organization_id: UUID) -> None:
         """Soft delete a customer."""
-        customer = await self._customer_repo.get_by_id_or_raise(customer_id)
+        customer = await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
         await self._customer_repo.soft_delete(customer)
 
     # ===== Supplier Operations =====
@@ -180,9 +236,9 @@ class CRMService:
         logger.info("supplier_created", supplier_id=str(supplier.id), actor_id=str(actor_id) if actor_id else None)
         return supplier
 
-    async def get_supplier(self, supplier_id: UUID) -> Supplier:
+    async def get_supplier(self, supplier_id: UUID, organization_id: UUID) -> Supplier:
         """Get a supplier by ID."""
-        return await self._supplier_repo.get_by_id_or_raise(supplier_id)
+        return await self._supplier_repo.get_by_id_or_raise(supplier_id, organization_id)
 
     async def get_suppliers(
         self,
@@ -205,16 +261,17 @@ class CRMService:
 
     async def update_supplier(
         self,
+        organization_id: UUID,
         supplier_id: UUID,
         **kwargs: Any,
     ) -> Supplier:
         """Update a supplier."""
-        supplier = await self._supplier_repo.get_by_id_or_raise(supplier_id)
+        supplier = await self._supplier_repo.get_by_id_or_raise(supplier_id, organization_id)
 
         # Check email uniqueness if changing
         if kwargs.get("email"):
             existing = await self._supplier_repo.get_by_email(
-                supplier.organization_id,
+                organization_id,
                 kwargs["email"],
             )
             if existing and existing.id != supplier_id:
@@ -222,9 +279,9 @@ class CRMService:
 
         return await self._supplier_repo.update(supplier, **kwargs)
 
-    async def delete_supplier(self, supplier_id: UUID) -> None:
+    async def delete_supplier(self, supplier_id: UUID, organization_id: UUID) -> None:
         """Soft delete a supplier."""
-        supplier = await self._supplier_repo.get_by_id_or_raise(supplier_id)
+        supplier = await self._supplier_repo.get_by_id_or_raise(supplier_id, organization_id)
         await self._supplier_repo.soft_delete(supplier)
 
     # ===== Contact Operations =====
@@ -238,20 +295,15 @@ class CRMService:
         **kwargs: Any,
     ) -> Contact:
         """Create a new contact."""
-        # Validate parent entities if provided
         customer_id = kwargs.get("customer_id")
         supplier_id = kwargs.get("supplier_id")
+        await self._validate_crm_parent(
+            organization_id,
+            customer_id=customer_id,
+            supplier_id=supplier_id,
+        )
 
-        if customer_id:
-            await self._customer_repo.get_by_id_or_raise(customer_id)
-        if supplier_id:
-            await self._supplier_repo.get_by_id_or_raise(supplier_id)
-
-        # If this is primary, clear other primary contacts
-        if kwargs.get("is_primary") and customer_id:
-            existing = await self._contact_repo.get_primary(customer_id)
-            if existing:
-                await self._contact_repo.update(existing, is_primary=False)
+        is_primary = bool(kwargs.pop("is_primary", False))
 
         contact = await self._contact_repo.create(
             organization_id=organization_id,
@@ -259,13 +311,15 @@ class CRMService:
             last_name=last_name,
             **kwargs,
         )
+        if is_primary:
+            contact = await self._contact_repo.set_as_primary(contact)
 
         logger.info("contact_created", contact_id=str(contact.id), actor_id=str(actor_id) if actor_id else None)
         return contact
 
-    async def get_contact(self, contact_id: UUID) -> Contact:
+    async def get_contact(self, contact_id: UUID, organization_id: UUID) -> Contact:
         """Get a contact by ID."""
-        return await self._contact_repo.get_by_id_or_raise(contact_id)
+        return await self._contact_repo.get_by_id_or_raise(contact_id, organization_id)
 
     async def get_contacts(
         self,
@@ -290,23 +344,24 @@ class CRMService:
 
     async def update_contact(
         self,
+        organization_id: UUID,
         contact_id: UUID,
         **kwargs: Any,
     ) -> Contact:
         """Update a contact."""
-        contact = await self._contact_repo.get_by_id_or_raise(contact_id)
+        contact = await self._contact_repo.get_by_id_or_raise(contact_id, organization_id)
 
-        # If setting as primary for a customer, clear other primary contacts
-        if kwargs.get("is_primary") and contact.customer_id:
-            existing = await self._contact_repo.get_primary(contact.customer_id)
-            if existing and existing.id != contact_id:
-                await self._contact_repo.update(existing, is_primary=False)
+        is_primary = kwargs.pop("is_primary", None)
+        if is_primary is True:
+            await self._contact_repo.set_as_primary(contact)
+        elif is_primary is False:
+            contact.is_primary = False
 
         return await self._contact_repo.update(contact, **kwargs)
 
-    async def delete_contact(self, contact_id: UUID) -> None:
+    async def delete_contact(self, contact_id: UUID, organization_id: UUID) -> None:
         """Delete a contact."""
-        contact = await self._contact_repo.get_by_id_or_raise(contact_id)
+        contact = await self._contact_repo.get_by_id_or_raise(contact_id, organization_id)
         await self._contact_repo.delete(contact)
 
     # ===== Lead Operations =====
@@ -329,11 +384,7 @@ class CRMService:
             if existing:
                 raise ConflictError(f"Lead with email '{kwargs['email']}' already exists")
 
-        # Validate assigned user if provided
-        if kwargs.get("assigned_to"):
-            user = await self._user_repo.get_by_id(kwargs["assigned_to"])
-            if not user:
-                raise ResourceNotFoundError("User", str(kwargs["assigned_to"]))
+        await self._validate_user_membership(organization_id, kwargs.get("assigned_to"))
 
         lead = await self._lead_repo.create(
             organization_id=organization_id,
@@ -345,9 +396,9 @@ class CRMService:
         logger.info("lead_created", lead_id=str(lead.id), actor_id=str(actor_id) if actor_id else None)
         return lead
 
-    async def get_lead(self, lead_id: UUID) -> Lead:
+    async def get_lead(self, lead_id: UUID, organization_id: UUID) -> Lead:
         """Get a lead by ID."""
-        return await self._lead_repo.get_by_id_or_raise(lead_id)
+        return await self._lead_repo.get_by_id_or_raise(lead_id, organization_id)
 
     async def get_leads(
         self,
@@ -376,17 +427,14 @@ class CRMService:
 
     async def update_lead(
         self,
+        organization_id: UUID,
         lead_id: UUID,
         **kwargs: Any,
     ) -> Lead:
         """Update a lead."""
-        lead = await self._lead_repo.get_by_id_or_raise(lead_id)
+        lead = await self._lead_repo.get_by_id_or_raise(lead_id, organization_id)
 
-        # Validate assigned user if provided
-        if kwargs.get("assigned_to"):
-            user = await self._user_repo.get_by_id(kwargs["assigned_to"])
-            if not user:
-                raise ResourceNotFoundError("User", str(kwargs["assigned_to"]))
+        await self._validate_user_membership(organization_id, kwargs.get("assigned_to"))
 
         # Defense in depth: LeadUpdateRequest already rejects status=CONVERTED
         # at the schema layer (conversion must go through convert_lead(), which
@@ -396,7 +444,7 @@ class CRMService:
             customer_id = kwargs.get("converted_customer_id")
             if not customer_id:
                 raise ValidationError("Customer ID required for conversion")
-            customer = await self._customer_repo.get_by_id(customer_id)
+            customer = await self._customer_repo.get_by_id(customer_id, organization_id)
             if not customer:
                 raise ResourceNotFoundError("Customer", str(customer_id))
 
@@ -404,12 +452,13 @@ class CRMService:
 
     async def convert_lead(
         self,
+        organization_id: UUID,
         lead_id: UUID,
         customer_data: dict[str, Any],
         actor_id: Optional[UUID] = None,
     ) -> Tuple[Lead, Customer]:
         """Convert a lead to a customer."""
-        lead = await self._lead_repo.get_by_id_or_raise(lead_id)
+        lead = await self._lead_repo.get_by_id_or_raise(lead_id, organization_id)
 
         if lead.status == LeadStatus.CONVERTED:
             raise ConflictError("Lead already converted")
@@ -421,7 +470,7 @@ class CRMService:
         # set an unmapped instance attribute instead of the metadata_
         # column, and the value would never reach the database.
         customer = await self._customer_repo.create(
-            organization_id=lead.organization_id,
+            organization_id=organization_id,
             display_name=customer_data.get("display_name") or lead.company_name,
             customer_type=customer_data.get("customer_type", CustomerType.BUSINESS),
             company_name=lead.company_name,
@@ -445,9 +494,9 @@ class CRMService:
 
         return lead, customer
 
-    async def delete_lead(self, lead_id: UUID) -> None:
+    async def delete_lead(self, lead_id: UUID, organization_id: UUID) -> None:
         """Delete a lead."""
-        lead = await self._lead_repo.get_by_id_or_raise(lead_id)
+        lead = await self._lead_repo.get_by_id_or_raise(lead_id, organization_id)
         await self._lead_repo.delete(lead)
 
     # ===== Opportunity Operations =====
@@ -460,15 +509,11 @@ class CRMService:
         **kwargs: Any,
     ) -> Opportunity:
         """Create a new opportunity."""
-        # Validate customer if provided
-        if kwargs.get("customer_id"):
-            await self._customer_repo.get_by_id_or_raise(kwargs["customer_id"])
-
-        # Validate assigned user if provided
-        if kwargs.get("assigned_to"):
-            user = await self._user_repo.get_by_id(kwargs["assigned_to"])
-            if not user:
-                raise ResourceNotFoundError("User", str(kwargs["assigned_to"]))
+        await self._validate_crm_parent(
+            organization_id,
+            customer_id=kwargs.get("customer_id"),
+        )
+        await self._validate_user_membership(organization_id, kwargs.get("assigned_to"))
 
         opportunity = await self._opportunity_repo.create(
             organization_id=organization_id,
@@ -479,9 +524,9 @@ class CRMService:
         logger.info("opportunity_created", opportunity_id=str(opportunity.id), actor_id=str(actor_id) if actor_id else None)
         return opportunity
 
-    async def get_opportunity(self, opportunity_id: UUID) -> Opportunity:
+    async def get_opportunity(self, opportunity_id: UUID, organization_id: UUID) -> Opportunity:
         """Get an opportunity by ID."""
-        return await self._opportunity_repo.get_by_id_or_raise(opportunity_id)
+        return await self._opportunity_repo.get_by_id_or_raise(opportunity_id, organization_id)
 
     async def get_opportunities(
         self,
@@ -512,21 +557,21 @@ class CRMService:
 
     async def update_opportunity(
         self,
+        organization_id: UUID,
         opportunity_id: UUID,
         **kwargs: Any,
     ) -> Opportunity:
         """Update an opportunity."""
-        opportunity = await self._opportunity_repo.get_by_id_or_raise(opportunity_id)
+        opportunity = await self._opportunity_repo.get_by_id_or_raise(
+            opportunity_id,
+            organization_id,
+        )
 
-        # Validate customer if provided
-        if kwargs.get("customer_id"):
-            await self._customer_repo.get_by_id_or_raise(kwargs["customer_id"])
-
-        # Validate assigned user if provided
-        if kwargs.get("assigned_to"):
-            user = await self._user_repo.get_by_id(kwargs["assigned_to"])
-            if not user:
-                raise ResourceNotFoundError("User", str(kwargs["assigned_to"]))
+        await self._validate_crm_parent(
+            organization_id,
+            customer_id=kwargs.get("customer_id"),
+        )
+        await self._validate_user_membership(organization_id, kwargs.get("assigned_to"))
 
         # Validate stage transition. Guards mirror win_opportunity() /
         # lose_opportunity() so a PATCH that re-sends an already-closed
@@ -548,12 +593,16 @@ class CRMService:
 
     async def win_opportunity(
         self,
+        organization_id: UUID,
         opportunity_id: UUID,
         actual_close_date: Optional[datetime] = None,
         actor_id: Optional[UUID] = None,
     ) -> Opportunity:
         """Mark an opportunity as won."""
-        opportunity = await self._opportunity_repo.get_by_id_or_raise(opportunity_id)
+        opportunity = await self._opportunity_repo.get_by_id_or_raise(
+            opportunity_id,
+            organization_id,
+        )
 
         if opportunity.stage == OpportunityStage.CLOSED_WON:
             raise ConflictError("Opportunity already won")
@@ -568,13 +617,17 @@ class CRMService:
 
     async def lose_opportunity(
         self,
+        organization_id: UUID,
         opportunity_id: UUID,
         loss_reason: str,
         actual_close_date: Optional[datetime] = None,
         actor_id: Optional[UUID] = None,
     ) -> Opportunity:
         """Mark an opportunity as lost."""
-        opportunity = await self._opportunity_repo.get_by_id_or_raise(opportunity_id)
+        opportunity = await self._opportunity_repo.get_by_id_or_raise(
+            opportunity_id,
+            organization_id,
+        )
 
         if opportunity.stage == OpportunityStage.CLOSED_LOST:
             raise ConflictError("Opportunity already lost")
@@ -587,9 +640,12 @@ class CRMService:
         logger.info("opportunity_lost", opportunity_id=str(opportunity.id), actor_id=str(actor_id) if actor_id else None)
         return opportunity
 
-    async def delete_opportunity(self, opportunity_id: UUID) -> None:
+    async def delete_opportunity(self, opportunity_id: UUID, organization_id: UUID) -> None:
         """Delete an opportunity."""
-        opportunity = await self._opportunity_repo.get_by_id_or_raise(opportunity_id)
+        opportunity = await self._opportunity_repo.get_by_id_or_raise(
+            opportunity_id,
+            organization_id,
+        )
         await self._opportunity_repo.delete(opportunity)
 
     # ===== Communication Operations =====
@@ -602,17 +658,14 @@ class CRMService:
         **kwargs: Any,
     ) -> Communication:
         """Create a new communication."""
-        # Validate related entities
-        if kwargs.get("customer_id"):
-            await self._customer_repo.get_by_id_or_raise(kwargs["customer_id"])
-        if kwargs.get("supplier_id"):
-            await self._supplier_repo.get_by_id_or_raise(kwargs["supplier_id"])
-        if kwargs.get("lead_id"):
-            await self._lead_repo.get_by_id_or_raise(kwargs["lead_id"])
-        if kwargs.get("opportunity_id"):
-            await self._opportunity_repo.get_by_id_or_raise(kwargs["opportunity_id"])
-        if kwargs.get("contact_id"):
-            await self._contact_repo.get_by_id_or_raise(kwargs["contact_id"])
+        await self._validate_crm_parent(
+            organization_id,
+            customer_id=kwargs.get("customer_id"),
+            supplier_id=kwargs.get("supplier_id"),
+            lead_id=kwargs.get("lead_id"),
+            opportunity_id=kwargs.get("opportunity_id"),
+            contact_id=kwargs.get("contact_id"),
+        )
 
         communication = await self._communication_repo.create(
             organization_id=organization_id,
@@ -624,9 +677,33 @@ class CRMService:
         logger.info("communication_created", communication_id=str(communication.id), created_by=str(created_by))
         return communication
 
-    async def get_communication(self, communication_id: UUID) -> Communication:
+    async def get_communication(self, communication_id: UUID, organization_id: UUID) -> Communication:
         """Get a communication by ID."""
-        return await self._communication_repo.get_by_id_or_raise(communication_id)
+        return await self._communication_repo.get_by_id_or_raise(
+            communication_id,
+            organization_id,
+        )
+
+    async def update_communication(
+        self,
+        communication_id: UUID,
+        organization_id: UUID,
+        **kwargs: Any,
+    ) -> Communication:
+        """Update a communication within an organization boundary."""
+        communication = await self._communication_repo.get_by_id_or_raise(
+            communication_id,
+            organization_id,
+        )
+        return await self._communication_repo.update(communication, **kwargs)
+
+    async def delete_communication(self, communication_id: UUID, organization_id: UUID) -> None:
+        """Delete a communication within an organization boundary."""
+        communication = await self._communication_repo.get_by_id_or_raise(
+            communication_id,
+            organization_id,
+        )
+        await self._communication_repo.delete(communication)
 
     async def get_communications(
         self,
@@ -664,19 +741,13 @@ class CRMService:
         **kwargs: Any,
     ) -> Activity:
         """Create a new activity."""
-        # Validate related entities
-        if kwargs.get("customer_id"):
-            await self._customer_repo.get_by_id_or_raise(kwargs["customer_id"])
-        if kwargs.get("lead_id"):
-            await self._lead_repo.get_by_id_or_raise(kwargs["lead_id"])
-        if kwargs.get("opportunity_id"):
-            await self._opportunity_repo.get_by_id_or_raise(kwargs["opportunity_id"])
-
-        # Validate assigned user if provided
-        if kwargs.get("assigned_to"):
-            user = await self._user_repo.get_by_id(kwargs["assigned_to"])
-            if not user:
-                raise ResourceNotFoundError("User", str(kwargs["assigned_to"]))
+        await self._validate_crm_parent(
+            organization_id,
+            customer_id=kwargs.get("customer_id"),
+            lead_id=kwargs.get("lead_id"),
+            opportunity_id=kwargs.get("opportunity_id"),
+        )
+        await self._validate_user_membership(organization_id, kwargs.get("assigned_to"))
 
         activity = await self._activity_repo.create(
             organization_id=organization_id,
@@ -689,9 +760,9 @@ class CRMService:
         logger.info("activity_created", activity_id=str(activity.id), created_by=str(created_by))
         return activity
 
-    async def get_activity(self, activity_id: UUID) -> Activity:
+    async def get_activity(self, activity_id: UUID, organization_id: UUID) -> Activity:
         """Get an activity by ID."""
-        return await self._activity_repo.get_by_id_or_raise(activity_id)
+        return await self._activity_repo.get_by_id_or_raise(activity_id, organization_id)
 
     async def get_activities(
         self,
@@ -724,11 +795,13 @@ class CRMService:
 
     async def update_activity(
         self,
+        organization_id: UUID,
         activity_id: UUID,
         **kwargs: Any,
     ) -> Activity:
         """Update an activity."""
-        activity = await self._activity_repo.get_by_id_or_raise(activity_id)
+        activity = await self._activity_repo.get_by_id_or_raise(activity_id, organization_id)
+        await self._validate_user_membership(organization_id, kwargs.get("assigned_to"))
 
         # If completing, transition state
         if kwargs.get("status") == ActivityStatus.COMPLETED:
@@ -739,12 +812,13 @@ class CRMService:
 
     async def complete_activity(
         self,
+        organization_id: UUID,
         activity_id: UUID,
         actor_id: Optional[UUID] = None,
         completed_at: Optional[datetime] = None,
     ) -> Activity:
         """Complete an activity."""
-        activity = await self._activity_repo.get_by_id_or_raise(activity_id)
+        activity = await self._activity_repo.get_by_id_or_raise(activity_id, organization_id)
 
         if activity.status == ActivityStatus.COMPLETED:
             raise ConflictError("Activity already completed")
@@ -757,9 +831,9 @@ class CRMService:
         logger.info("activity_completed", activity_id=str(activity.id), actor_id=str(actor_id) if actor_id else None)
         return activity
 
-    async def delete_activity(self, activity_id: UUID) -> None:
+    async def delete_activity(self, activity_id: UUID, organization_id: UUID) -> None:
         """Delete an activity."""
-        activity = await self._activity_repo.get_by_id_or_raise(activity_id)
+        activity = await self._activity_repo.get_by_id_or_raise(activity_id, organization_id)
         await self._activity_repo.delete(activity)
 
     # ===== Note Operations =====
@@ -772,15 +846,13 @@ class CRMService:
         **kwargs: Any,
     ) -> Note:
         """Create a new note."""
-        # Validate related entities
-        if kwargs.get("customer_id"):
-            await self._customer_repo.get_by_id_or_raise(kwargs["customer_id"])
-        if kwargs.get("lead_id"):
-            await self._lead_repo.get_by_id_or_raise(kwargs["lead_id"])
-        if kwargs.get("opportunity_id"):
-            await self._opportunity_repo.get_by_id_or_raise(kwargs["opportunity_id"])
-        if kwargs.get("contact_id"):
-            await self._contact_repo.get_by_id_or_raise(kwargs["contact_id"])
+        await self._validate_crm_parent(
+            organization_id,
+            customer_id=kwargs.get("customer_id"),
+            lead_id=kwargs.get("lead_id"),
+            opportunity_id=kwargs.get("opportunity_id"),
+            contact_id=kwargs.get("contact_id"),
+        )
 
         note = await self._note_repo.create(
             organization_id=organization_id,
@@ -792,9 +864,9 @@ class CRMService:
         logger.info("note_created", note_id=str(note.id), created_by=str(created_by))
         return note
 
-    async def get_note(self, note_id: UUID, actor_id: UUID) -> Note:
+    async def get_note(self, organization_id: UUID, note_id: UUID, actor_id: UUID) -> Note:
         """Get a note by ID and check private visibility invariant."""
-        note = await self._note_repo.get_by_id_or_raise(note_id)
+        note = await self._note_repo.get_by_id_or_raise(note_id, organization_id)
 
         # Domain Invariant: Private notes are strictly accessible only by creator
         if note.is_private and note.created_by != actor_id:
@@ -835,12 +907,13 @@ class CRMService:
 
     async def update_note(
         self,
+        organization_id: UUID,
         note_id: UUID,
         actor_id: UUID,
         **kwargs: Any,
     ) -> Note:
         """Update a note and verify creator ownership for private notes."""
-        note = await self._note_repo.get_by_id_or_raise(note_id)
+        note = await self._note_repo.get_by_id_or_raise(note_id, organization_id)
 
         # Domain Invariant: Only creator can modify private notes
         if note.is_private and note.created_by != actor_id:
@@ -848,9 +921,11 @@ class CRMService:
 
         return await self._note_repo.update(note, **kwargs)
 
-    async def delete_note(self, note_id: UUID) -> None:
+    async def delete_note(self, note_id: UUID, organization_id: UUID, actor_id: UUID) -> None:
         """Delete a note."""
-        note = await self._note_repo.get_by_id_or_raise(note_id)
+        note = await self._note_repo.get_by_id_or_raise(note_id, organization_id)
+        if note.is_private and note.created_by != actor_id:
+            raise ForbiddenError("You don't have permission to delete this note")
         await self._note_repo.delete(note)
 
     # ===== Customer Group Operations =====
@@ -880,9 +955,9 @@ class CRMService:
         logger.info("customer_group_created", group_id=str(group.id), actor_id=str(actor_id) if actor_id else None)
         return group
 
-    async def get_group(self, group_id: UUID) -> CustomerGroup:
+    async def get_group(self, group_id: UUID, organization_id: UUID) -> CustomerGroup:
         """Get a customer group by ID, with its member count attached."""
-        group = await self._group_repo.get_by_id_or_raise(group_id)
+        group = await self._group_repo.get_by_id_or_raise(group_id, organization_id)
         # `customer_count` isn't a mapped column (see CustomerGroupResponse);
         # attaching it as a plain instance attribute lets model_validate()
         # pick it up via from_attributes without a separate DTO.
@@ -916,46 +991,49 @@ class CRMService:
 
     async def update_group(
         self,
+        organization_id: UUID,
         group_id: UUID,
         **kwargs: Any,
     ) -> CustomerGroup:
         """Update a customer group."""
-        group = await self._group_repo.get_by_id_or_raise(group_id)
+        group = await self._group_repo.get_by_id_or_raise(group_id, organization_id)
 
         # Check name uniqueness if changing
         if kwargs.get("name"):
-            existing = await self._group_repo.get_by_name(group.organization_id, kwargs["name"])
+            existing = await self._group_repo.get_by_name(organization_id, kwargs["name"])
             if existing and existing.id != group_id:
                 raise ConflictError(f"Group with name '{kwargs['name']}' already exists")
 
         return await self._group_repo.update(group, **kwargs)
 
-    async def delete_group(self, group_id: UUID) -> None:
+    async def delete_group(self, group_id: UUID, organization_id: UUID) -> None:
         """Delete a customer group."""
-        group = await self._group_repo.get_by_id_or_raise(group_id)
+        group = await self._group_repo.get_by_id_or_raise(group_id, organization_id)
         await self._group_repo.delete(group)
 
     async def add_customers_to_group(
         self,
+        organization_id: UUID,
         group_id: UUID,
         customer_ids: list[UUID],
     ) -> int:
         """Add customers to a group."""
-        group = await self._group_repo.get_by_id_or_raise(group_id)
+        group = await self._group_repo.get_by_id_or_raise(group_id, organization_id)
 
         # Validate all customers exist
         for customer_id in customer_ids:
-            await self._customer_repo.get_by_id_or_raise(customer_id)
+            await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
 
         return await self._group_repo.add_customers(group.id, customer_ids)
 
     async def remove_customers_from_group(
         self,
+        organization_id: UUID,
         group_id: UUID,
         customer_ids: list[UUID],
     ) -> int:
         """Remove customers from a group."""
-        group = await self._group_repo.get_by_id_or_raise(group_id)
+        group = await self._group_repo.get_by_id_or_raise(group_id, organization_id)
         return await self._group_repo.remove_customers(group.id, customer_ids)
 
     # ===== Customer Segment Operations =====
@@ -984,11 +1062,11 @@ class CRMService:
         logger.info("customer_segment_created", segment_id=str(segment.id), actor_id=str(actor_id) if actor_id else None)
         return segment
 
-    async def get_segment(self, segment_id: UUID) -> CustomerSegment:
+    async def get_segment(self, segment_id: UUID, organization_id: UUID) -> CustomerSegment:
         """Get a customer segment by ID, with its matching-customer count attached."""
-        segment = await self._segment_repo.get_by_id_or_raise(segment_id)
+        segment = await self._segment_repo.get_by_id_or_raise(segment_id, organization_id)
         segment.customer_count = await self._segment_repo.count_matching_customers(
-            segment.organization_id, segment.criteria,
+            organization_id, segment.criteria,
         )
         return segment
 
@@ -1013,26 +1091,27 @@ class CRMService:
 
     async def update_segment(
         self,
+        organization_id: UUID,
         segment_id: UUID,
         **kwargs: Any,
     ) -> CustomerSegment:
         """Update a customer segment."""
-        segment = await self._segment_repo.get_by_id_or_raise(segment_id)
+        segment = await self._segment_repo.get_by_id_or_raise(segment_id, organization_id)
 
         if kwargs.get("name"):
-            existing = await self._segment_repo.get_by_name(segment.organization_id, kwargs["name"])
+            existing = await self._segment_repo.get_by_name(organization_id, kwargs["name"])
             if existing and existing.id != segment_id:
                 raise ConflictError(f"Segment with name '{kwargs['name']}' already exists")
 
         updated = await self._segment_repo.update(segment, **kwargs)
         updated.customer_count = await self._segment_repo.count_matching_customers(
-            updated.organization_id, updated.criteria,
+            organization_id, updated.criteria,
         )
         return updated
 
-    async def delete_segment(self, segment_id: UUID) -> None:
+    async def delete_segment(self, segment_id: UUID, organization_id: UUID) -> None:
         """Delete a customer segment."""
-        segment = await self._segment_repo.get_by_id_or_raise(segment_id)
+        segment = await self._segment_repo.get_by_id_or_raise(segment_id, organization_id)
         await self._segment_repo.delete(segment)
 
     # ===== Pipeline Summary =====

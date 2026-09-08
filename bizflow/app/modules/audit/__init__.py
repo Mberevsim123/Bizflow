@@ -18,7 +18,9 @@ from app.modules.audit.routes import router
 from app.modules.audit.service import AuditService
 from app.modules.audit.repository import AuditLogRepository
 from app.modules.audit.schemas import (
+    AuditChangeCreateRequest,
     AuditLogResponse,
+    AuditLogCreateRequest,
     AuditLogDetailResponse,
     AuditChangeResponse,
     AuditFilterRequest,
@@ -37,7 +39,9 @@ __all__ = [
     # Repositories
     "AuditLogRepository",
     # Schemas
+    "AuditChangeCreateRequest",
     "AuditLogResponse",
+    "AuditLogCreateRequest",
     "AuditLogDetailResponse",
     "AuditChangeResponse",
     "AuditFilterRequest",

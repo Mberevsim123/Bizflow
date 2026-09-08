@@ -109,17 +109,28 @@ class CustomerRepository:
         logger.info("customer_created", customer_id=str(customer.id))
         return customer
 
-    async def get_by_id(self, customer_id: UUID, include_deleted: bool = False) -> Optional[Customer]:
+    async def get_by_id(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_deleted: bool = False,
+    ) -> Optional[Customer]:
         """Get a customer by ID."""
         stmt = select(Customer).where(Customer.id == customer_id)
+        if organization_id:
+            stmt = stmt.where(Customer.organization_id == organization_id)
         if not include_deleted:
             stmt = stmt.where(Customer.deleted_at.is_(None))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, customer_id: UUID) -> Customer:
+    async def get_by_id_or_raise(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Customer:
         """Get a customer by ID or raise ResourceNotFoundError."""
-        customer = await self.get_by_id(customer_id)
+        customer = await self.get_by_id(customer_id, organization_id)
         if customer is None:
             raise ResourceNotFoundError("Customer", str(customer_id))
         return customer
@@ -269,17 +280,28 @@ class SupplierRepository:
         logger.info("supplier_created", supplier_id=str(supplier.id))
         return supplier
 
-    async def get_by_id(self, supplier_id: UUID, include_deleted: bool = False) -> Optional[Supplier]:
+    async def get_by_id(
+        self,
+        supplier_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_deleted: bool = False,
+    ) -> Optional[Supplier]:
         """Get a supplier by ID."""
         stmt = select(Supplier).where(Supplier.id == supplier_id)
+        if organization_id:
+            stmt = stmt.where(Supplier.organization_id == organization_id)
         if not include_deleted:
             stmt = stmt.where(Supplier.deleted_at.is_(None))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, supplier_id: UUID) -> Supplier:
+    async def get_by_id_or_raise(
+        self,
+        supplier_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Supplier:
         """Get a supplier by ID or raise ResourceNotFoundError."""
-        supplier = await self.get_by_id(supplier_id)
+        supplier = await self.get_by_id(supplier_id, organization_id)
         if supplier is None:
             raise ResourceNotFoundError("Supplier", str(supplier_id))
         return supplier
@@ -367,15 +389,25 @@ class ContactRepository:
         logger.info("contact_created", contact_id=str(contact.id))
         return contact
 
-    async def get_by_id(self, contact_id: UUID) -> Optional[Contact]:
+    async def get_by_id(
+        self,
+        contact_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Contact]:
         """Get a contact by ID."""
         stmt = select(Contact).where(Contact.id == contact_id)
+        if organization_id:
+            stmt = stmt.where(Contact.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, contact_id: UUID) -> Contact:
+    async def get_by_id_or_raise(
+        self,
+        contact_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Contact:
         """Get a contact by ID or raise ResourceNotFoundError."""
-        contact = await self.get_by_id(contact_id)
+        contact = await self.get_by_id(contact_id, organization_id)
         if contact is None:
             raise ResourceNotFoundError("Contact", str(contact_id))
         return contact
@@ -415,31 +447,49 @@ class ContactRepository:
         )
         return await _paginate(self._session, stmt, limit, offset)
 
-    async def get_by_customer(self, customer_id: UUID) -> list[Contact]:
+    async def get_by_customer(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[Contact]:
         """Get all active contacts for a customer."""
         stmt = select(Contact).where(
             Contact.customer_id == customer_id,
             Contact.is_active.is_(True),
         ).order_by(Contact.is_primary.desc(), Contact.first_name)
+        if organization_id:
+            stmt = stmt.where(Contact.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_supplier(self, supplier_id: UUID) -> list[Contact]:
+    async def get_by_supplier(
+        self,
+        supplier_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[Contact]:
         """Get all active contacts for a supplier."""
         stmt = select(Contact).where(
             Contact.supplier_id == supplier_id,
             Contact.is_active.is_(True),
         ).order_by(Contact.is_primary.desc(), Contact.first_name)
+        if organization_id:
+            stmt = stmt.where(Contact.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_primary(self, customer_id: UUID) -> Optional[Contact]:
+    async def get_primary(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Contact]:
         """Get the primary contact for a customer."""
         stmt = select(Contact).where(
             Contact.customer_id == customer_id,
             Contact.is_primary.is_(True),
             Contact.is_active.is_(True),
         )
+        if organization_id:
+            stmt = stmt.where(Contact.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -509,15 +559,25 @@ class LeadRepository:
         logger.info("lead_created", lead_id=str(lead.id))
         return lead
 
-    async def get_by_id(self, lead_id: UUID) -> Optional[Lead]:
+    async def get_by_id(
+        self,
+        lead_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Lead]:
         """Get a lead by ID."""
         stmt = select(Lead).where(Lead.id == lead_id)
+        if organization_id:
+            stmt = stmt.where(Lead.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, lead_id: UUID) -> Lead:
+    async def get_by_id_or_raise(
+        self,
+        lead_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Lead:
         """Get a lead by ID or raise ResourceNotFoundError."""
-        lead = await self.get_by_id(lead_id)
+        lead = await self.get_by_id(lead_id, organization_id)
         if lead is None:
             raise ResourceNotFoundError("Lead", str(lead_id))
         return lead
@@ -631,24 +691,40 @@ class OpportunityRepository:
         logger.info("opportunity_created", opportunity_id=str(opportunity.id))
         return opportunity
 
-    async def get_by_id(self, opportunity_id: UUID) -> Optional[Opportunity]:
+    async def get_by_id(
+        self,
+        opportunity_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Opportunity]:
         """Get an opportunity by ID."""
         stmt = select(Opportunity).where(Opportunity.id == opportunity_id)
+        if organization_id:
+            stmt = stmt.where(Opportunity.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, opportunity_id: UUID) -> Opportunity:
+    async def get_by_id_or_raise(
+        self,
+        opportunity_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Opportunity:
         """Get an opportunity by ID or raise ResourceNotFoundError."""
-        opportunity = await self.get_by_id(opportunity_id)
+        opportunity = await self.get_by_id(opportunity_id, organization_id)
         if opportunity is None:
             raise ResourceNotFoundError("Opportunity", str(opportunity_id))
         return opportunity
 
-    async def get_by_customer(self, customer_id: UUID) -> list[Opportunity]:
+    async def get_by_customer(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[Opportunity]:
         """Get all opportunities for a customer."""
         stmt = select(Opportunity).where(
             Opportunity.customer_id == customer_id,
         ).order_by(Opportunity.created_at.desc())
+        if organization_id:
+            stmt = stmt.where(Opportunity.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -754,48 +830,86 @@ class CommunicationRepository:
         logger.info("communication_created", communication_id=str(communication.id))
         return communication
 
-    async def get_by_id(self, communication_id: UUID) -> Optional[Communication]:
+    async def get_by_id(
+        self,
+        communication_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Communication]:
         """Get a communication by ID."""
         stmt = select(Communication).where(Communication.id == communication_id)
+        if organization_id:
+            stmt = stmt.where(Communication.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, communication_id: UUID) -> Communication:
+    async def get_by_id_or_raise(
+        self,
+        communication_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Communication:
         """Get a communication by ID or raise ResourceNotFoundError."""
-        communication = await self.get_by_id(communication_id)
+        communication = await self.get_by_id(communication_id, organization_id)
         if communication is None:
             raise ResourceNotFoundError("Communication", str(communication_id))
         return communication
 
-    async def get_by_customer(self, customer_id: UUID, limit: int = 50) -> list[Communication]:
+    async def get_by_customer(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+        limit: int = 50,
+    ) -> list[Communication]:
         """Get communications for a customer."""
         stmt = select(Communication).where(
             Communication.customer_id == customer_id,
         ).order_by(Communication.occurred_at.desc()).limit(limit)
+        if organization_id:
+            stmt = stmt.where(Communication.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_supplier(self, supplier_id: UUID, limit: int = 50) -> list[Communication]:
+    async def get_by_supplier(
+        self,
+        supplier_id: UUID,
+        organization_id: Optional[UUID] = None,
+        limit: int = 50,
+    ) -> list[Communication]:
         """Get communications for a supplier."""
         stmt = select(Communication).where(
             Communication.supplier_id == supplier_id,
         ).order_by(Communication.occurred_at.desc()).limit(limit)
+        if organization_id:
+            stmt = stmt.where(Communication.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_lead(self, lead_id: UUID, limit: int = 50) -> list[Communication]:
+    async def get_by_lead(
+        self,
+        lead_id: UUID,
+        organization_id: Optional[UUID] = None,
+        limit: int = 50,
+    ) -> list[Communication]:
         """Get communications for a lead."""
         stmt = select(Communication).where(
             Communication.lead_id == lead_id,
         ).order_by(Communication.occurred_at.desc()).limit(limit)
+        if organization_id:
+            stmt = stmt.where(Communication.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_opportunity(self, opportunity_id: UUID, limit: int = 50) -> list[Communication]:
+    async def get_by_opportunity(
+        self,
+        opportunity_id: UUID,
+        organization_id: Optional[UUID] = None,
+        limit: int = 50,
+    ) -> list[Communication]:
         """Get communications for an opportunity."""
         stmt = select(Communication).where(
             Communication.opportunity_id == opportunity_id,
         ).order_by(Communication.occurred_at.desc()).limit(limit)
+        if organization_id:
+            stmt = stmt.where(Communication.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -890,28 +1004,50 @@ class ActivityRepository:
         logger.info("activity_created", activity_id=str(activity.id))
         return activity
 
-    async def get_by_id(self, activity_id: UUID) -> Optional[Activity]:
+    async def get_by_id(
+        self,
+        activity_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Activity]:
         """Get an activity by ID."""
         stmt = select(Activity).where(Activity.id == activity_id)
+        if organization_id:
+            stmt = stmt.where(Activity.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, activity_id: UUID) -> Activity:
+    async def get_by_id_or_raise(
+        self,
+        activity_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Activity:
         """Get an activity by ID or raise ResourceNotFoundError."""
-        activity = await self.get_by_id(activity_id)
+        activity = await self.get_by_id(activity_id, organization_id)
         if activity is None:
             raise ResourceNotFoundError("Activity", str(activity_id))
         return activity
 
-    async def get_by_lead(self, lead_id: UUID) -> list[Activity]:
+    async def get_by_lead(
+        self,
+        lead_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[Activity]:
         """Get all activities for a lead."""
         stmt = select(Activity).where(Activity.lead_id == lead_id).order_by(Activity.due_date)
+        if organization_id:
+            stmt = stmt.where(Activity.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_opportunity(self, opportunity_id: UUID) -> list[Activity]:
+    async def get_by_opportunity(
+        self,
+        opportunity_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[Activity]:
         """Get all activities for an opportunity."""
         stmt = select(Activity).where(Activity.opportunity_id == opportunity_id).order_by(Activity.due_date)
+        if organization_id:
+            stmt = stmt.where(Activity.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -1009,15 +1145,25 @@ class NoteRepository:
         logger.info("note_created", note_id=str(note.id))
         return note
 
-    async def get_by_id(self, note_id: UUID) -> Optional[Note]:
+    async def get_by_id(
+        self,
+        note_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Note]:
         """Get a note by ID."""
         stmt = select(Note).where(Note.id == note_id)
+        if organization_id:
+            stmt = stmt.where(Note.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, note_id: UUID) -> Note:
+    async def get_by_id_or_raise(
+        self,
+        note_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Note:
         """Get a note by ID or raise ResourceNotFoundError."""
-        note = await self.get_by_id(note_id)
+        note = await self.get_by_id(note_id, organization_id)
         if note is None:
             raise ResourceNotFoundError("Note", str(note_id))
         return note
@@ -1072,11 +1218,14 @@ class NoteRepository:
     async def get_by_customer(
         self,
         customer_id: UUID,
+        organization_id: Optional[UUID] = None,
         include_private: bool = False,
         limit: int = 50,
     ) -> list[Note]:
         """Get notes for a customer."""
         conditions = [Note.customer_id == customer_id]
+        if organization_id:
+            conditions.append(Note.organization_id == organization_id)
         if not include_private:
             conditions.append(Note.is_private.is_(False))
 
@@ -1087,9 +1236,17 @@ class NoteRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_lead(self, lead_id: UUID, include_private: bool = False, limit: int = 50) -> list[Note]:
+    async def get_by_lead(
+        self,
+        lead_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_private: bool = False,
+        limit: int = 50,
+    ) -> list[Note]:
         """Get notes for a lead."""
         conditions = [Note.lead_id == lead_id]
+        if organization_id:
+            conditions.append(Note.organization_id == organization_id)
         if not include_private:
             conditions.append(Note.is_private.is_(False))
         stmt = select(Note).where(and_(*conditions)).order_by(
@@ -1098,9 +1255,17 @@ class NoteRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_opportunity(self, opportunity_id: UUID, include_private: bool = False, limit: int = 50) -> list[Note]:
+    async def get_by_opportunity(
+        self,
+        opportunity_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_private: bool = False,
+        limit: int = 50,
+    ) -> list[Note]:
         """Get notes for an opportunity."""
         conditions = [Note.opportunity_id == opportunity_id]
+        if organization_id:
+            conditions.append(Note.organization_id == organization_id)
         if not include_private:
             conditions.append(Note.is_private.is_(False))
         stmt = select(Note).where(and_(*conditions)).order_by(
@@ -1109,9 +1274,17 @@ class NoteRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_by_contact(self, contact_id: UUID, include_private: bool = False, limit: int = 50) -> list[Note]:
+    async def get_by_contact(
+        self,
+        contact_id: UUID,
+        organization_id: Optional[UUID] = None,
+        include_private: bool = False,
+        limit: int = 50,
+    ) -> list[Note]:
         """Get notes for a contact."""
         conditions = [Note.contact_id == contact_id]
+        if organization_id:
+            conditions.append(Note.organization_id == organization_id)
         if not include_private:
             conditions.append(Note.is_private.is_(False))
         stmt = select(Note).where(and_(*conditions)).order_by(
@@ -1151,15 +1324,25 @@ class CustomerGroupRepository:
         logger.info("customer_group_created", group_id=str(group.id))
         return group
 
-    async def get_by_id(self, group_id: UUID) -> Optional[CustomerGroup]:
+    async def get_by_id(
+        self,
+        group_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[CustomerGroup]:
         """Get a group by ID."""
         stmt = select(CustomerGroup).where(CustomerGroup.id == group_id)
+        if organization_id:
+            stmt = stmt.where(CustomerGroup.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, group_id: UUID) -> CustomerGroup:
+    async def get_by_id_or_raise(
+        self,
+        group_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> CustomerGroup:
         """Get a group by ID or raise ResourceNotFoundError."""
-        group = await self.get_by_id(group_id)
+        group = await self.get_by_id(group_id, organization_id)
         if group is None:
             raise ResourceNotFoundError("CustomerGroup", str(group_id))
         return group
@@ -1196,6 +1379,7 @@ class CustomerGroupRepository:
     async def get_customers(
         self,
         group_id: UUID,
+        organization_id: Optional[UUID] = None,
         limit: int = 100,
         offset: int = 0,
     ) -> Tuple[list[Customer], int]:
@@ -1212,6 +1396,8 @@ class CustomerGroupRepository:
             .where(CustomerGroupMembership.group_id == group_id)
             .order_by(Customer.display_name)
         )
+        if organization_id:
+            stmt = stmt.where(Customer.organization_id == organization_id)
         return await _paginate(self._session, stmt, limit, offset)
 
     async def get_customer_count(self, group_id: UUID) -> int:
@@ -1304,15 +1490,25 @@ class CustomerSegmentRepository:
         logger.info("customer_segment_created", segment_id=str(segment.id))
         return segment
 
-    async def get_by_id(self, segment_id: UUID) -> Optional[CustomerSegment]:
+    async def get_by_id(
+        self,
+        segment_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[CustomerSegment]:
         """Get a segment by ID."""
         stmt = select(CustomerSegment).where(CustomerSegment.id == segment_id)
+        if organization_id:
+            stmt = stmt.where(CustomerSegment.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, segment_id: UUID) -> CustomerSegment:
+    async def get_by_id_or_raise(
+        self,
+        segment_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> CustomerSegment:
         """Get a segment by ID or raise ResourceNotFoundError."""
-        segment = await self.get_by_id(segment_id)
+        segment = await self.get_by_id(segment_id, organization_id)
         if segment is None:
             raise ResourceNotFoundError("CustomerSegment", str(segment_id))
         return segment

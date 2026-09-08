@@ -4,13 +4,15 @@ Defines the database schema for analytics, reporting, and dashboards.
 """
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
-from datetime import timedelta 
-from sqlalchemy import Boolean 
+from datetime import timedelta
 
 from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -28,13 +30,12 @@ from app.core.database import Base
 from app.modules.analytics.enums import (
     ReportFormat,
     ReportFrequency,
-    WidgetType,
     ReportStatus,
+    WidgetType,
 )
 
 if TYPE_CHECKING:
     from app.modules.organization.models import Organization
-    from app.modules.identity.models import User
 
 
 class AnalyticsReport(Base):
@@ -128,6 +129,12 @@ class AnalyticsReport(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(name)) > 0", name="ck_analytics_reports_name_not_blank"),
+        CheckConstraint("length(trim(type)) > 0", name="ck_analytics_reports_type_not_blank"),
+        CheckConstraint(
+            "expires_at IS NULL OR generated_at IS NULL OR expires_at > generated_at",
+            name="ck_analytics_reports_expires_after_generated",
+        ),
         Index("ix_analytics_reports_organization_id", "organization_id"),
         Index("ix_analytics_reports_type", "type"),
         Index("ix_analytics_reports_status", "status"),
@@ -159,9 +166,9 @@ class AnalyticsReport(Base):
     def fail(self, error: str) -> None:
         """Mark the report as failed."""
         self.status = ReportStatus.FAILED
-        if self.metadata is None:
-            self.metadata = {}
-        self.metadata["error"] = error
+        if self.metadata_ is None:
+            self.metadata_ = {}
+        self.metadata_["error"] = error
 
     def __repr__(self) -> str:
         return f"<AnalyticsReport(id={self.id}, name={self.name}, type={self.type})>"
@@ -254,6 +261,22 @@ class ReportSchedule(Base):
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "day_of_week IS NULL OR (day_of_week >= 0 AND day_of_week <= 6)",
+            name="ck_report_schedules_day_of_week_range",
+        ),
+        CheckConstraint(
+            "day_of_month IS NULL OR (day_of_month >= 1 AND day_of_month <= 31)",
+            name="ck_report_schedules_day_of_month_range",
+        ),
+        CheckConstraint(
+            "time IS NULL OR length(time) = 5",
+            name="ck_report_schedules_time_length",
+        ),
+        CheckConstraint(
+            "next_run_at IS NULL OR last_run_at IS NULL OR next_run_at > last_run_at",
+            name="ck_report_schedules_next_after_last",
+        ),
         Index("ix_report_schedules_report_id", "report_id"),
         Index("ix_report_schedules_is_active", "is_active"),
         Index("ix_report_schedules_next_run_at", "next_run_at"),
@@ -275,40 +298,45 @@ class ReportSchedule(Base):
 
     def calculate_next_run(self) -> Optional[datetime]:
         """Calculate the next run time."""
-        now = datetime.utcnow()
+        now = utc_now()
+
+        def apply_time(value: datetime) -> datetime:
+            if not self.time:
+                return value.replace(hour=0, minute=0, second=0, microsecond=0)
+            hour, minute = map(int, self.time.split(":"))
+            return value.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+        def add_months(value: datetime, months: int) -> datetime:
+            month = value.month - 1 + months
+            year = value.year + month // 12
+            month = month % 12 + 1
+            day = min(value.day, monthrange(year, month)[1])
+            return value.replace(year=year, month=month, day=day)
 
         if self.frequency == ReportFrequency.DAILY:
-            # Daily at specified time
-            next_run = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-            if self.time:
-                hour, minute = map(int, self.time.split(":"))
-                next_run = next_run.replace(hour=hour, minute=minute)
+            next_run = apply_time(now)
+            if next_run <= now:
+                next_run = next_run + timedelta(days=1)
 
         elif self.frequency == ReportFrequency.WEEKLY:
-            # Weekly on specified day
-            days_ahead = self.day_of_week - now.weekday()
+            day_of_week = self.day_of_week if self.day_of_week is not None else now.weekday()
+            days_ahead = day_of_week - now.weekday()
             if days_ahead <= 0:
                 days_ahead += 7
-            next_run = now + timedelta(days=days_ahead)
-            if self.time:
-                hour, minute = map(int, self.time.split(":"))
-                next_run = next_run.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            next_run = apply_time(now + timedelta(days=days_ahead))
 
         elif self.frequency == ReportFrequency.MONTHLY:
-            # Monthly on specified day
-            if self.day_of_month and self.day_of_month <= 28:
-                next_run = now.replace(day=self.day_of_month, hour=0, minute=0, second=0, microsecond=0)
-                if next_run <= now:
-                    # Add a month
-                    if next_run.month == 12:
-                        next_run = next_run.replace(year=next_run.year + 1, month=1)
-                    else:
-                        next_run = next_run.replace(month=next_run.month + 1)
-                if self.time:
-                    hour, minute = map(int, self.time.split(":"))
-                    next_run = next_run.replace(hour=hour, minute=minute)
-            else:
-                next_run = now + timedelta(days=30)
+            day = self.day_of_month or now.day
+            next_day = min(day, monthrange(now.year, now.month)[1])
+            next_run = apply_time(now.replace(day=next_day))
+            if next_run <= now:
+                next_month = add_months(now, 1)
+                next_day = min(day, monthrange(next_month.year, next_month.month)[1])
+                next_run = apply_time(next_month.replace(day=next_day))
+        elif self.frequency == ReportFrequency.QUARTERLY:
+            next_run = apply_time(add_months(now, 3))
+        elif self.frequency == ReportFrequency.YEARLY:
+            next_run = apply_time(add_months(now, 12))
         else:
             next_run = now + timedelta(days=30)
 
@@ -387,6 +415,9 @@ class ReportExport(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(file_key)) > 0", name="ck_report_exports_file_key_not_blank"),
+        CheckConstraint("file_size IS NULL OR file_size >= 0", name="ck_report_exports_file_size_non_negative"),
+        CheckConstraint("download_count >= 0", name="ck_report_exports_download_count_non_negative"),
         Index("ix_report_exports_report_id", "report_id"),
         Index("ix_report_exports_format", "format"),
         Index("ix_report_exports_created_at", "created_at"),
@@ -489,6 +520,7 @@ class AnalyticsDashboard(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(name)) > 0", name="ck_analytics_dashboards_name_not_blank"),
         Index("ix_analytics_dashboards_organization_id", "organization_id"),
         Index("ix_analytics_dashboards_is_default", "is_default"),
         Index("ix_analytics_dashboards_is_active", "is_active"),
@@ -565,7 +597,7 @@ class DashboardWidget(Base):
     )
     size: Mapped[dict[str, int]] = mapped_column(
         JSON,
-        default={"width": 6, "height": 4},
+        default=lambda: {"width": 6, "height": 4},
         nullable=False,
         doc="Widget size (width, height)",
     )
@@ -601,6 +633,8 @@ class DashboardWidget(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(title)) > 0", name="ck_dashboard_widgets_title_not_blank"),
+        CheckConstraint('"order" >= 0', name="ck_dashboard_widgets_order_non_negative"),
         Index("ix_dashboard_widgets_dashboard_id", "dashboard_id"),
         Index("ix_dashboard_widgets_type", "type"),
         Index("ix_dashboard_widgets_order", "order"),
@@ -624,5 +658,3 @@ class DashboardWidget(Base):
 
     def __repr__(self) -> str:
         return f"<DashboardWidget(id={self.id}, type={self.type}, title={self.title})>"
-
-

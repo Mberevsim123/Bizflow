@@ -1,6 +1,7 @@
 """Finance module Pydantic schemas for request/response validation."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
@@ -22,6 +23,7 @@ _MONEY_KWARGS = {"max_digits": 19, "decimal_places": 4}
 # Shared identifier pattern: no dots (which would corrupt hierarchical
 # account codes joined with "."), no whitespace.
 _CODE_PATTERN = r"^[A-Za-z0-9_-]+$"
+_REFERENCE_TYPE_PATTERN = r"^[a-z][a-z0-9_:-]{1,49}$"
 
 
 def _require_tz_aware(value: datetime) -> datetime:
@@ -41,6 +43,36 @@ def _resolve_callable(value: Any) -> Any:
     return value() if callable(value) else value
 
 
+def _strip_required(value: Any) -> Any:
+    """Trim required text fields and reject whitespace-only input."""
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("value cannot be blank")
+    return cleaned
+
+
+def _strip_optional(value: Any) -> Any:
+    """Trim optional text fields and normalize blank strings to None."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _normalize_code(value: Any) -> Any:
+    """Normalize account codes before service uniqueness checks."""
+    if not isinstance(value, str):
+        return value
+    cleaned = _strip_required(value).upper()
+    if not re.match(_CODE_PATTERN, cleaned):
+        raise ValueError("code may contain only letters, numbers, underscores, and hyphens")
+    return cleaned
+
+
 # ===== Account Schemas =====
 
 class AccountCreateRequest(BaseModel):
@@ -54,6 +86,10 @@ class AccountCreateRequest(BaseModel):
     is_active: bool = Field(True, description="Whether the account is active")
     is_system: bool = Field(False, description="Whether this is a system account")
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+    _normalize_account_code = field_validator("code", mode="before")(_normalize_code)
+    _normalize_name = field_validator("name", mode="before")(_strip_required)
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
 
 
 class AccountUpdateRequest(BaseModel):
@@ -69,6 +105,9 @@ class AccountUpdateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=500, description="Account description")
     is_active: Optional[bool] = Field(None, description="Whether the account is active")
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+    _normalize_name = field_validator("name", mode="before")(_strip_optional)
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
 
 
 class AccountResponse(BaseModel):
@@ -107,6 +146,7 @@ class FinancialPeriodCreateRequest(BaseModel):
     end_date: datetime = Field(..., description="Period end date")
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
 
+    _normalize_name = field_validator("name", mode="before")(_strip_required)
     _validate_start_tz = field_validator("start_date")(_require_tz_aware)
     _validate_end_tz = field_validator("end_date")(_require_tz_aware)
 
@@ -138,9 +178,13 @@ class FinancialPeriodResponse(BaseModel):
 
 
 class FinancialPeriodCloseRequest(BaseModel):
-    """Financial period close request."""
+    """Financial period close request.
 
-    closed_by: UUID = Field(..., description="User closing the period")
+    The authenticated actor is used as closed_by at the route/service boundary;
+    clients must not be able to close a period on behalf of another user.
+    """
+
+    model_config = {"extra": "forbid"}
 
 
 # ===== Journal Entry Schemas =====
@@ -153,6 +197,8 @@ class JournalEntryLineCreateRequest(BaseModel):
     debit: Decimal = Field(0, ge=0, **_MONEY_KWARGS, description="Debit amount")
     credit: Decimal = Field(0, ge=0, **_MONEY_KWARGS, description="Credit amount")
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
 
     @model_validator(mode="after")
     def validate_line(self) -> JournalEntryLineCreateRequest:
@@ -170,12 +216,15 @@ class JournalEntryCreateRequest(BaseModel):
     period_id: UUID = Field(..., description="Financial period ID")
     entry_date: Optional[datetime] = Field(None, description="Entry date")
     description: str = Field(..., min_length=1, max_length=1000, description="Entry description")
-    reference_type: Optional[str] = Field(None, max_length=50, description="Reference type")
+    reference_type: Optional[str] = Field(None, max_length=50, pattern=_REFERENCE_TYPE_PATTERN, description="Reference type")
     reference_id: Optional[UUID] = Field(None, description="Reference document ID")
     lines: list[JournalEntryLineCreateRequest] = Field(
         ..., min_length=2, max_length=200, description="Entry lines"
     )
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+    _normalize_description = field_validator("description", mode="before")(_strip_required)
+    _normalize_reference_type = field_validator("reference_type", mode="before")(_strip_optional)
 
     @field_validator("entry_date")
     @classmethod
@@ -183,8 +232,10 @@ class JournalEntryCreateRequest(BaseModel):
         return _require_tz_aware(value) if value is not None else value
 
     @model_validator(mode="after")
-    def validate_balance(self) -> JournalEntryCreateRequest:
+    def validate_journal_entry(self) -> JournalEntryCreateRequest:
         """Validate that total debits equal total credits."""
+        if (self.reference_type is None) != (self.reference_id is None):
+            raise ValueError("reference_type and reference_id must be provided together")
         total_debits = sum((line.debit for line in self.lines), Decimal(0))
         total_credits = sum((line.credit for line in self.lines), Decimal(0))
         if total_debits != total_credits:
@@ -254,9 +305,13 @@ class JournalEntryDetailResponse(JournalEntryResponse):
 
 
 class JournalEntryPostRequest(BaseModel):
-    """Journal entry post request."""
+    """Journal entry post request.
 
-    posted_by: UUID = Field(..., description="User posting the entry")
+    The authenticated actor is used as posted_by at the route/service boundary;
+    clients must not be able to post journals on behalf of another user.
+    """
+
+    model_config = {"extra": "forbid"}
 
 
 # ===== Receivable Schemas =====
@@ -271,6 +326,9 @@ class ReceivableCreateRequest(BaseModel):
     due_date: Optional[datetime] = Field(None, description="Due date")
     notes: Optional[str] = Field(None, max_length=500, description="Additional notes")
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+    _normalize_reference_number = field_validator("reference_number", mode="before")(_strip_required)
+    _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
 
     @field_validator("due_date")
     @classmethod
@@ -315,6 +373,10 @@ class ReceivablePaymentRequest(BaseModel):
     payment_method: PaymentMethod = Field(PaymentMethod.BANK_TRANSFER, description="Payment method")
     reference_number: Optional[str] = Field(None, max_length=100, description="Reference number")
     notes: Optional[str] = Field(None, max_length=500, description="Additional notes")
+    extra_metadata: Optional[dict[str, Any]] = Field(None, description="Provider-neutral payment metadata")
+
+    _normalize_reference_number = field_validator("reference_number", mode="before")(_strip_optional)
+    _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
 
     @field_validator("payment_date")
     @classmethod
@@ -334,6 +396,9 @@ class PayableCreateRequest(BaseModel):
     due_date: Optional[datetime] = Field(None, description="Due date")
     notes: Optional[str] = Field(None, max_length=500, description="Additional notes")
     extra_metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+    _normalize_reference_number = field_validator("reference_number", mode="before")(_strip_required)
+    _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
 
     @field_validator("due_date")
     @classmethod
@@ -378,6 +443,10 @@ class PayablePaymentRequest(BaseModel):
     payment_method: PaymentMethod = Field(PaymentMethod.BANK_TRANSFER, description="Payment method")
     reference_number: Optional[str] = Field(None, max_length=100, description="Reference number")
     notes: Optional[str] = Field(None, max_length=500, description="Additional notes")
+    extra_metadata: Optional[dict[str, Any]] = Field(None, description="Provider-neutral payment metadata")
+
+    _normalize_reference_number = field_validator("reference_number", mode="before")(_strip_optional)
+    _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
 
     @field_validator("payment_date")
     @classmethod

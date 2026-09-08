@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.enums import ProductStatus
-from app.core.exceptions import ConflictError, ResourceNotFoundError, ValidationError
+from app.core.exceptions import ConflictError, ResourceNotFoundError, TenantIsolationError, ValidationError
 from app.core.logging import get_logger
 from app.modules.catalog.models import Category, PriceList, PriceListEntry, Product, ProductVariant
 from app.modules.catalog.repository import (
@@ -39,6 +39,39 @@ class CatalogService:
         self._price_list_repo = PriceListRepository(session)
         self._price_entry_repo = PriceListEntryRepository(session)
 
+    @staticmethod
+    def _normalize_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+        return {("metadata_" if key == "metadata" else key): value for key, value in kwargs.items()}
+
+    @staticmethod
+    def _ensure_request_organization(
+        request_organization_id: Optional[UUID],
+        organization_id: UUID,
+    ) -> None:
+        if request_organization_id and request_organization_id != organization_id:
+            raise TenantIsolationError(
+                "Request body organization_id must match the active organization context."
+            )
+
+    @staticmethod
+    def _validate_stock_thresholds(
+        min_stock_level: Optional[int] = None,
+        max_stock_level: Optional[int] = None,
+        reorder_point: Optional[int] = None,
+    ) -> None:
+        if (
+            min_stock_level is not None
+            and max_stock_level is not None
+            and min_stock_level > max_stock_level
+        ):
+            raise ValidationError("Minimum stock level cannot exceed maximum stock level.")
+        if (
+            reorder_point is not None
+            and max_stock_level is not None
+            and reorder_point > max_stock_level
+        ):
+            raise ValidationError("Reorder point cannot exceed maximum stock level.")
+
     # ===== Category Operations =====
 
     async def create_category(
@@ -50,6 +83,14 @@ class CatalogService:
         **kwargs: Any,
     ) -> Category:
         """Create a new category."""
+        kwargs = self._normalize_kwargs(kwargs)
+        request_organization_id = kwargs.pop("request_organization_id", None)
+        self._ensure_request_organization(request_organization_id, organization_id)
+
+        parent_id = kwargs.get("parent_id")
+        if parent_id:
+            await self._category_repo.get_by_id_or_raise(parent_id, organization_id)
+
         if slug:
             existing = await self._category_repo.get_by_slug(organization_id, slug)
             if existing:
@@ -86,17 +127,29 @@ class CatalogService:
             parent_id=parent_id,
         )
 
-    async def get_category(self, category_id: UUID) -> Category:
+    async def get_category(self, category_id: UUID, organization_id: UUID) -> Category:
         """Get a category by ID."""
-        return await self._category_repo.get_by_id_or_raise(category_id)
+        return await self._category_repo.get_by_id_or_raise(category_id, organization_id)
 
     async def update_category(
         self,
         category_id: UUID,
+        organization_id: UUID,
         **kwargs: Any,
     ) -> Category:
         """Update a category."""
-        category = await self._category_repo.get_by_id_or_raise(category_id)
+        kwargs = self._normalize_kwargs(kwargs)
+        category = await self._category_repo.get_by_id_or_raise(category_id, organization_id)
+
+        parent_id = kwargs.get("parent_id")
+        if parent_id:
+            if parent_id == category_id:
+                raise ValidationError("A category cannot be its own parent.")
+            parent = await self._category_repo.get_by_id_or_raise(parent_id, organization_id)
+            while parent.parent_id:
+                if parent.parent_id == category_id:
+                    raise ValidationError("Category parent would create a cycle.")
+                parent = await self._category_repo.get_by_id_or_raise(parent.parent_id, organization_id)
 
         if "slug" in kwargs and kwargs.get("slug"):
             existing = await self._category_repo.get_by_slug(
@@ -108,9 +161,9 @@ class CatalogService:
 
         return await self._category_repo.update(category, **kwargs)
 
-    async def delete_category(self, category_id: UUID) -> None:
+    async def delete_category(self, category_id: UUID, organization_id: UUID) -> None:
         """Delete a category."""
-        category = await self._category_repo.get_by_id_or_raise(category_id)
+        category = await self._category_repo.get_by_id_or_raise(category_id, organization_id)
 
         # Domain Invariant Check: Cannot delete category with active subcategories
         children, _ = await self._category_repo.get_by_organization(
@@ -144,6 +197,19 @@ class CatalogService:
         **kwargs: Any,
     ) -> Product:
         """Create a new product."""
+        kwargs = self._normalize_kwargs(kwargs)
+        request_organization_id = kwargs.pop("request_organization_id", None)
+        self._ensure_request_organization(request_organization_id, organization_id)
+        self._validate_stock_thresholds(
+            kwargs.get("min_stock_level"),
+            kwargs.get("max_stock_level"),
+            kwargs.get("reorder_point"),
+        )
+
+        category_id = kwargs.get("category_id")
+        if category_id:
+            await self._category_repo.get_by_id_or_raise(category_id, organization_id)
+
         # Check SKU uniqueness
         existing = await self._product_repo.get_by_sku(organization_id, sku)
         if existing:
@@ -165,9 +231,9 @@ class CatalogService:
         logger.info("product_created", product_id=str(product.id), actor_id=str(actor_id) if actor_id else None)
         return product
 
-    async def get_product(self, product_id: UUID) -> Product:
+    async def get_product(self, product_id: UUID, organization_id: UUID) -> Product:
         """Get a product by ID."""
-        return await self._product_repo.get_by_id_or_raise(product_id)
+        return await self._product_repo.get_by_id_or_raise(product_id, organization_id)
 
     async def list_products(
         self,
@@ -188,13 +254,41 @@ class CatalogService:
             search=search,
         )
 
+    async def search_products(
+        self,
+        organization_id: UUID,
+        query: str,
+        limit: int = 10,
+        category_id: Optional[UUID] = None,
+    ) -> list[Product]:
+        """Search active tenant products for tool and internal read contracts."""
+        products, _ = await self._product_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=0,
+            category_id=category_id,
+            search=query.strip(),
+        )
+        return products
+
     async def update_product(
         self,
         product_id: UUID,
+        organization_id: UUID,
         **kwargs: Any,
     ) -> Product:
         """Update a product."""
-        product = await self._product_repo.get_by_id_or_raise(product_id)
+        kwargs = self._normalize_kwargs(kwargs)
+        product = await self._product_repo.get_by_id_or_raise(product_id, organization_id)
+        self._validate_stock_thresholds(
+            kwargs.get("min_stock_level", product.min_stock_level),
+            kwargs.get("max_stock_level", product.max_stock_level),
+            kwargs.get("reorder_point", product.reorder_point),
+        )
+
+        category_id = kwargs.get("category_id")
+        if category_id:
+            await self._category_repo.get_by_id_or_raise(category_id, organization_id)
 
         if "sku" in kwargs and kwargs.get("sku"):
             existing = await self._product_repo.get_by_sku(
@@ -214,15 +308,16 @@ class CatalogService:
 
         return await self._product_repo.update(product, **kwargs)
 
-    async def delete_product(self, product_id: UUID) -> None:
+    async def delete_product(self, product_id: UUID, organization_id: UUID) -> None:
         """Soft delete a product."""
-        product = await self._product_repo.get_by_id_or_raise(product_id)
+        product = await self._product_repo.get_by_id_or_raise(product_id, organization_id)
         await self._product_repo.soft_delete(product)
 
     # ===== Variant Operations =====
 
     async def create_variant(
         self,
+        organization_id: UUID,
         product_id: UUID,
         sku: str,
         name: str,
@@ -231,14 +326,18 @@ class CatalogService:
         **kwargs: Any,
     ) -> ProductVariant:
         """Create a new product variant."""
-        await self._product_repo.get_by_id_or_raise(product_id)
+        kwargs = self._normalize_kwargs(kwargs)
+        product = await self._product_repo.get_by_id_or_raise(product_id, organization_id)
+        if kwargs.get("reserved_quantity", 0) > kwargs.get("stock_quantity", 0):
+            raise ValidationError("Reserved quantity cannot exceed stock quantity.")
 
-        existing = await self._variant_repo.get_by_sku(sku)
+        existing = await self._variant_repo.get_by_sku(sku, product.organization_id)
         if existing:
             raise ConflictError(f"Variant with SKU '{sku}' already exists")
 
         variant = await self._variant_repo.create(
             product_id=product_id,
+            organization_id=organization_id,
             sku=sku,
             name=name,
             attributes=attributes,
@@ -248,33 +347,39 @@ class CatalogService:
         logger.info("variant_created", variant_id=str(variant.id), actor_id=str(actor_id) if actor_id else None)
         return variant
 
-    async def get_variant(self, variant_id: UUID) -> ProductVariant:
+    async def get_variant(self, variant_id: UUID, organization_id: UUID) -> ProductVariant:
         """Get a variant by ID."""
-        return await self._variant_repo.get_by_id_or_raise(variant_id)
+        return await self._variant_repo.get_by_id_or_raise(variant_id, organization_id)
 
-    async def list_variants(self, product_id: UUID) -> list[ProductVariant]:
+    async def list_variants(self, product_id: UUID, organization_id: UUID) -> list[ProductVariant]:
         """List variants for a product."""
-        await self._product_repo.get_by_id_or_raise(product_id)
+        await self._product_repo.get_by_id_or_raise(product_id, organization_id)
         return await self._variant_repo.get_by_product(product_id)
 
     async def update_variant(
         self,
         variant_id: UUID,
+        organization_id: UUID,
         **kwargs: Any,
     ) -> ProductVariant:
         """Update a product variant."""
-        variant = await self._variant_repo.get_by_id_or_raise(variant_id)
+        kwargs = self._normalize_kwargs(kwargs)
+        variant = await self._variant_repo.get_by_id_or_raise(variant_id, organization_id)
+        new_stock = kwargs.get("stock_quantity", variant.stock_quantity)
+        new_reserved = kwargs.get("reserved_quantity", variant.reserved_quantity)
+        if new_reserved > new_stock:
+            raise ValidationError("Reserved quantity cannot exceed stock quantity.")
 
         if "sku" in kwargs and kwargs.get("sku"):
-            existing = await self._variant_repo.get_by_sku(kwargs["sku"])
+            existing = await self._variant_repo.get_by_sku(kwargs["sku"], organization_id)
             if existing and existing.id != variant_id:
                 raise ConflictError(f"Variant with SKU '{kwargs['sku']}' already exists")
 
         return await self._variant_repo.update(variant, **kwargs)
 
-    async def delete_variant(self, variant_id: UUID) -> None:
+    async def delete_variant(self, variant_id: UUID, organization_id: UUID) -> None:
         """Delete a variant."""
-        variant = await self._variant_repo.get_by_id_or_raise(variant_id)
+        variant = await self._variant_repo.get_by_id_or_raise(variant_id, organization_id)
         await self._variant_repo.delete(variant)
 
     # ===== Price List Operations =====
@@ -288,6 +393,10 @@ class CatalogService:
         **kwargs: Any,
     ) -> PriceList:
         """Create a new price list."""
+        kwargs = self._normalize_kwargs(kwargs)
+        request_organization_id = kwargs.pop("request_organization_id", None)
+        self._ensure_request_organization(request_organization_id, organization_id)
+
         if slug:
             existing = await self._price_list_repo.get_by_slug(organization_id, slug)
             if existing:
@@ -308,9 +417,9 @@ class CatalogService:
         logger.info("price_list_created", price_list_id=str(price_list.id), actor_id=str(actor_id) if actor_id else None)
         return price_list
 
-    async def get_price_list(self, price_list_id: UUID) -> PriceList:
+    async def get_price_list(self, price_list_id: UUID, organization_id: UUID) -> PriceList:
         """Get a price list by ID."""
-        return await self._price_list_repo.get_by_id_or_raise(price_list_id)
+        return await self._price_list_repo.get_by_id_or_raise(price_list_id, organization_id)
 
     async def list_price_lists(
         self,
@@ -330,10 +439,15 @@ class CatalogService:
     async def update_price_list(
         self,
         price_list_id: UUID,
+        organization_id: UUID,
         **kwargs: Any,
     ) -> PriceList:
         """Update a price list."""
-        price_list = await self._price_list_repo.get_by_id_or_raise(price_list_id)
+        kwargs = self._normalize_kwargs(kwargs)
+        price_list = await self._price_list_repo.get_by_id_or_raise(
+            price_list_id,
+            organization_id,
+        )
 
         if kwargs.get("is_default"):
             default = await self._price_list_repo.get_default(price_list.organization_id)
@@ -350,9 +464,12 @@ class CatalogService:
 
         return await self._price_list_repo.update(price_list, **kwargs)
 
-    async def delete_price_list(self, price_list_id: UUID) -> None:
+    async def delete_price_list(self, price_list_id: UUID, organization_id: UUID) -> None:
         """Delete a price list."""
-        price_list = await self._price_list_repo.get_by_id_or_raise(price_list_id)
+        price_list = await self._price_list_repo.get_by_id_or_raise(
+            price_list_id,
+            organization_id,
+        )
 
         # Domain Invariant Check: Cannot delete default price list
         if price_list.is_default:
@@ -362,8 +479,26 @@ class CatalogService:
 
     # ===== Price List Entry Operations =====
 
+    async def list_price_list_entries(
+        self,
+        price_list_id: UUID,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        include_inactive: bool = False,
+    ) -> Tuple[list[PriceListEntry], int]:
+        """List price list entries with tenant-scoped price list access."""
+        await self._price_list_repo.get_by_id_or_raise(price_list_id, organization_id)
+        return await self._price_entry_repo.get_by_price_list(
+            price_list_id=price_list_id,
+            limit=limit,
+            offset=offset,
+            include_inactive=include_inactive,
+        )
+
     async def add_price_list_entry(
         self,
+        organization_id: UUID,
         price_list_id: UUID,
         product_id: UUID,
         price: float,
@@ -371,9 +506,13 @@ class CatalogService:
         **kwargs: Any,
     ) -> PriceListEntry:
         """Add a product to a price list."""
-        price_list = await self._price_list_repo.get_by_id_or_raise(price_list_id)
+        kwargs = self._normalize_kwargs(kwargs)
+        price_list = await self._price_list_repo.get_by_id_or_raise(
+            price_list_id,
+            organization_id,
+        )
 
-        product = await self._product_repo.get_by_id(product_id)
+        product = await self._product_repo.get_by_id(product_id, organization_id)
         if not product:
             raise ResourceNotFoundError("Product", str(product_id))
 
@@ -383,6 +522,9 @@ class CatalogService:
 
         variant_id = kwargs.get("variant_id")
         if variant_id:
+            variant = await self._variant_repo.get_by_id_or_raise(variant_id, organization_id)
+            if variant.product_id != product_id:
+                raise ValidationError("Variant does not belong to the selected product.")
             existing = await self._price_entry_repo.get_by_variant(price_list_id, variant_id)
         else:
             existing = await self._price_entry_repo.get_by_product(price_list_id, product_id)
@@ -403,15 +545,24 @@ class CatalogService:
     async def update_price_list_entry(
         self,
         entry_id: UUID,
+        organization_id: UUID,
         **kwargs: Any,
     ) -> PriceListEntry:
         """Update a price list entry."""
-        entry = await self._price_entry_repo.get_by_id_or_raise(entry_id)
+        entry = await self._price_entry_repo.get_by_id_or_raise(entry_id, organization_id)
+        if (
+            kwargs.get("min_quantity", entry.min_quantity) is not None
+            and kwargs.get("max_quantity", entry.max_quantity) is not None
+            and kwargs.get("min_quantity", entry.min_quantity)
+            > kwargs.get("max_quantity", entry.max_quantity)
+        ):
+            raise ValidationError("min_quantity must be less than or equal to max_quantity")
+        kwargs = self._normalize_kwargs(kwargs)
         return await self._price_entry_repo.update(entry, **kwargs)
 
-    async def delete_price_list_entry(self, entry_id: UUID) -> None:
+    async def delete_price_list_entry(self, entry_id: UUID, organization_id: UUID) -> None:
         """Delete a price list entry."""
-        entry = await self._price_entry_repo.get_by_id_or_raise(entry_id)
+        entry = await self._price_entry_repo.get_by_id_or_raise(entry_id, organization_id)
         await self._price_entry_repo.delete(entry)
 
     async def get_product_prices(
@@ -421,12 +572,12 @@ class CatalogService:
         variant_id: Optional[UUID] = None,
     ) -> list[dict[str, Any]]:
         """Get all prices for a product/variant."""
-        product = await self._product_repo.get_by_id(product_id)
-        if not product or product.organization_id != organization_id:
+        product = await self._product_repo.get_by_id(product_id, organization_id)
+        if not product:
             raise ResourceNotFoundError("Product", str(product_id))
 
         if variant_id:
-            variant = await self._variant_repo.get_by_id(variant_id)
+            variant = await self._variant_repo.get_by_id(variant_id, organization_id)
             if not variant or variant.product_id != product_id:
                 raise ResourceNotFoundError("ProductVariant", str(variant_id))
 
@@ -444,8 +595,8 @@ class CatalogService:
         price_list_id: Optional[UUID] = None,
     ) -> Optional[dict[str, Any]]:
         """Get the price for a product/variant from a specific or default price list."""
-        product = await self._product_repo.get_by_id(product_id)
-        if not product or product.organization_id != organization_id:
+        product = await self._product_repo.get_by_id(product_id, organization_id)
+        if not product:
             raise ResourceNotFoundError("Product", str(product_id))
 
         if not price_list_id:
@@ -453,8 +604,15 @@ class CatalogService:
             if not default:
                 return None
             price_list_id = default.id
+        else:
+            price_list = await self._price_list_repo.get_by_id(price_list_id, organization_id)
+            if not price_list:
+                raise ResourceNotFoundError("PriceList", str(price_list_id))
 
         if variant_id:
+            variant = await self._variant_repo.get_by_id(variant_id, organization_id)
+            if not variant or variant.product_id != product_id:
+                raise ResourceNotFoundError("ProductVariant", str(variant_id))
             entry = await self._price_entry_repo.get_by_variant(price_list_id, variant_id)
         else:
             entry = await self._price_entry_repo.get_by_product(price_list_id, product_id)
@@ -462,7 +620,7 @@ class CatalogService:
         if not entry or not entry.is_active:
             return None
 
-        price_list = await self._price_list_repo.get_by_id(price_list_id)
+        price_list = await self._price_list_repo.get_by_id(price_list_id, organization_id)
         if not price_list:
             return None
 

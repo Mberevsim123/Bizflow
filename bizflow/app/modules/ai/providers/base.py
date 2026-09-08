@@ -1,14 +1,23 @@
 """AI Provider Abstract Base Contract & Common Schemas."""
 from abc import ABC, abstractmethod
 from typing import Any, AsyncGenerator, Dict, List, Optional
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ToolCallPayload(BaseModel):
     """Structured tool execution request returned by LLM models."""
-    id: str = Field(description="Unique tool call execution identifier")
-    name: str = Field(description="Name of target domain tool")
+    id: str = Field(min_length=1, max_length=255, description="Unique tool call execution identifier")
+    name: str = Field(min_length=1, max_length=100, description="Name of target domain tool")
     arguments: Dict[str, Any] = Field(default_factory=dict, description="Parsed input arguments")
+
+    @field_validator("id", "name")
+    @classmethod
+    def normalize_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Value cannot be blank")
+        return value
 
 
 class LLMResponse(BaseModel):
@@ -17,10 +26,17 @@ class LLMResponse(BaseModel):
     role: str = Field(default="assistant", description="Response role")
     tool_calls: Optional[List[ToolCallPayload]] = Field(default=None, description="Requested tool invocations")
     finish_reason: str = Field(default="stop", description="Stop condition: stop, tool_calls, max_tokens, safety")
-    input_tokens: int = Field(default=0, description="Input prompt token count")
-    output_tokens: int = Field(default=0, description="Generated output token count")
-    total_tokens: int = Field(default=0, description="Total tokens consumed")
+    input_tokens: int = Field(default=0, ge=0, description="Input prompt token count")
+    output_tokens: int = Field(default=0, ge=0, description="Generated output token count")
+    total_tokens: int = Field(default=0, ge=0, description="Total tokens consumed")
     raw_response: Optional[Any] = Field(default=None, exclude=True, description="Raw underlying vendor response")
+
+    @model_validator(mode="after")
+    def align_total_tokens(self) -> "LLMResponse":
+        expected_total = self.input_tokens + self.output_tokens
+        if self.total_tokens == 0 and expected_total > 0:
+            self.total_tokens = expected_total
+        return self
 
 
 class AIProvider(ABC):

@@ -4,13 +4,14 @@ Defines the database schema for subscription management and billing.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -37,8 +38,6 @@ from app.modules.billing.enums import (
 )
 if TYPE_CHECKING:
     from app.modules.organization.models import Organization
-    from app.modules.identity.models import User
-    from app.modules.integrations.models import Integration
     from app.modules.crm.models import Customer
 
 class SubscriptionPlan(Base):
@@ -156,6 +155,8 @@ class SubscriptionPlan(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("price >= 0", name="ck_subscription_plans_price_non_negative"),
+        CheckConstraint("trial_days >= 0", name="ck_subscription_plans_trial_days_non_negative"),
         Index("ix_subscription_plans_organization_id", "organization_id"),
         Index("ix_subscription_plans_slug", "slug"),
         Index("ix_subscription_plans_is_active", "is_active"),
@@ -321,6 +322,12 @@ class Subscription(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("billing_day >= 1 AND billing_day <= 28", name="ck_subscriptions_billing_day_range"),
+        CheckConstraint("discount >= 0 AND discount <= 100", name="ck_subscriptions_discount_range"),
+        CheckConstraint("char_length(currency) = 3", name="ck_subscriptions_currency_length"),
+        CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_subscriptions_end_after_start"),
+        CheckConstraint("trial_end_date IS NULL OR trial_end_date >= start_date", name="ck_subscriptions_trial_after_start"),
+        CheckConstraint("cancelled_at IS NULL OR status = 'CANCELLED'", name="ck_subscriptions_cancelled_at_status"),
         Index("ix_subscriptions_organization_id", "organization_id"),
         Index("ix_subscriptions_plan_id", "plan_id"),
         Index("ix_subscriptions_customer_id", "customer_id"),
@@ -488,6 +495,10 @@ class SubscriptionUsage(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("value >= 0", name="ck_subscription_usage_value_non_negative"),
+        CheckConstraint("\"limit\" IS NULL OR \"limit\" >= 0", name="ck_subscription_usage_limit_non_negative"),
+        CheckConstraint("period_end > period_start", name="ck_subscription_usage_period_valid"),
+        CheckConstraint("char_length(metric) > 0", name="ck_subscription_usage_metric_not_blank"),
         Index("ix_subscription_usage_subscription_id", "subscription_id"),
         Index("ix_subscription_usage_metric", "metric"),
         Index("ix_subscription_usage_period_start", "period_start"),
@@ -678,6 +689,15 @@ class BillingInvoice(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "invoice_number", name="uq_billing_invoices_org_number"),
+        CheckConstraint("char_length(currency) = 3", name="ck_billing_invoices_currency_length"),
+        CheckConstraint("subtotal >= 0", name="ck_billing_invoices_subtotal_non_negative"),
+        CheckConstraint("tax >= 0", name="ck_billing_invoices_tax_non_negative"),
+        CheckConstraint("discount >= 0", name="ck_billing_invoices_discount_non_negative"),
+        CheckConstraint("total >= 0", name="ck_billing_invoices_total_non_negative"),
+        CheckConstraint("paid_amount >= 0", name="ck_billing_invoices_paid_amount_non_negative"),
+        CheckConstraint("balance_due >= 0", name="ck_billing_invoices_balance_due_non_negative"),
+        CheckConstraint("paid_amount <= total", name="ck_billing_invoices_paid_not_above_total"),
         Index("ix_billing_invoices_organization_id", "organization_id"),
         Index("ix_billing_invoices_subscription_id", "subscription_id"),
         Index("ix_billing_invoices_customer_id", "customer_id"),
@@ -812,6 +832,12 @@ class BillingInvoiceItem(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_billing_invoice_items_quantity_positive"),
+        CheckConstraint("unit_price >= 0", name="ck_billing_invoice_items_unit_price_non_negative"),
+        CheckConstraint("subtotal >= 0", name="ck_billing_invoice_items_subtotal_non_negative"),
+        CheckConstraint("tax >= 0", name="ck_billing_invoice_items_tax_non_negative"),
+        CheckConstraint("discount >= 0", name="ck_billing_invoice_items_discount_non_negative"),
+        CheckConstraint("total >= 0", name="ck_billing_invoice_items_total_non_negative"),
         Index("ix_billing_invoice_items_invoice_id", "invoice_id"),
     )
 
@@ -947,6 +973,8 @@ class Payment(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "payment_number", name="uq_billing_payments_org_number"),
+        CheckConstraint("amount > 0", name="ck_billing_payments_amount_positive"),
         Index("ix_billing_payments_organization_id", "organization_id"),
         Index("ix_billing_payments_subscription_id", "subscription_id"),
         Index("ix_billing_payments_invoice_id", "invoice_id"),
@@ -1064,6 +1092,8 @@ class PlanFeature(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("char_length(name) > 0", name="ck_plan_features_name_not_blank"),
+        CheckConstraint("limit_value IS NULL OR limit_value >= 0", name="ck_plan_features_limit_value_non_negative"),
         Index("ix_plan_features_plan_id", "plan_id"),
         Index("ix_plan_features_name", "name"),
     )

@@ -6,12 +6,12 @@ movements, reservations, transfers, and counts.
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -36,7 +37,7 @@ from app.common.utils import utc_now
 from app.core.database import Base
 
 if TYPE_CHECKING:
-    from app.modules.organization.models import Organization, Warehouse, Branch
+    from app.modules.organization.models import Organization, Warehouse
     from app.modules.catalog.models import Product, ProductVariant
     from app.modules.identity.models import User
 
@@ -162,6 +163,14 @@ class StockBalance(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("quantity_on_hand >= 0", name="ck_stock_balances_on_hand_non_negative"),
+        CheckConstraint("quantity_reserved >= 0", name="ck_stock_balances_reserved_non_negative"),
+        CheckConstraint("quantity_ordered >= 0", name="ck_stock_balances_ordered_non_negative"),
+        CheckConstraint("quantity_available >= 0", name="ck_stock_balances_available_non_negative"),
+        CheckConstraint(
+            "quantity_available = quantity_on_hand - quantity_reserved",
+            name="ck_stock_balances_available_matches_reserved",
+        ),
         Index("ix_stock_balances_organization_id", "organization_id"),
         Index("ix_stock_balances_warehouse_id", "warehouse_id"),
         Index("ix_stock_balances_product_id", "product_id"),
@@ -170,6 +179,13 @@ class StockBalance(Base):
         Index("ix_stock_balances_quantity_available", "quantity_available"),
         Index("ix_stock_balances_quantity_ordered", "quantity_ordered"),
         Index("ix_stock_balances_last_movement_at", "last_movement_at"),
+        Index(
+            "uix_stock_balances_base_product",
+            "warehouse_id",
+            "product_id",
+            unique=True,
+            postgresql_where=text("variant_id IS NULL"),
+        ),
         UniqueConstraint(
             "warehouse_id",
             "product_id",
@@ -191,6 +207,15 @@ class StockBalance(Base):
         **kwargs: Any,
     ) -> StockBalance:
         """Create a new stock balance instance."""
+        if quantity_on_hand < 0:
+            raise ValueError("On-hand quantity cannot be negative")
+        if quantity_reserved < 0:
+            raise ValueError("Reserved quantity cannot be negative")
+        if quantity_ordered < 0:
+            raise ValueError("Ordered quantity cannot be negative")
+        if quantity_reserved > quantity_on_hand:
+            raise ValueError("Reserved quantity cannot exceed on-hand quantity")
+
         return cls(
             organization_id=organization_id,
             warehouse_id=warehouse_id,
@@ -209,20 +234,26 @@ class StockBalance(Base):
 
     def add_stock(self, quantity: int) -> None:
         """Add stock to on-hand quantity."""
+        if quantity <= 0:
+            raise ValueError("Quantity must be positive")
         self.quantity_on_hand += quantity
         self.update_quantities()
         self.last_movement_at = utc_now()
 
     def remove_stock(self, quantity: int) -> None:
         """Remove stock from on-hand quantity."""
-        if quantity > self.quantity_on_hand:
-            raise ValueError(f"Insufficient stock: {self.quantity_on_hand} available")
+        if quantity <= 0:
+            raise ValueError("Quantity must be positive")
+        if quantity > self.quantity_available:
+            raise ValueError(f"Insufficient available stock: {self.quantity_available}")
         self.quantity_on_hand -= quantity
         self.update_quantities()
         self.last_movement_at = utc_now()
 
     def reserve_stock(self, quantity: int) -> None:
         """Reserve stock for an order."""
+        if quantity <= 0:
+            raise ValueError("Quantity must be positive")
         available = self.quantity_available
         if quantity > available:
             raise ValueError(f"Insufficient available stock: {available}")
@@ -231,6 +262,8 @@ class StockBalance(Base):
 
     def release_reservation(self, quantity: int) -> None:
         """Release reserved stock."""
+        if quantity <= 0:
+            raise ValueError("Quantity must be positive")
         if quantity > self.quantity_reserved:
             raise ValueError(f"Insufficient reserved stock: {self.quantity_reserved}")
         self.quantity_reserved -= quantity
@@ -695,6 +728,8 @@ class StockReservation(Base):
         **kwargs: Any,
     ) -> StockReservation:
         """Create a new stock reservation instance."""
+        quantity_fulfilled = kwargs.pop("quantity_fulfilled", 0)
+        status = kwargs.pop("status", StockReservationStatus.PENDING)
         return cls(
             organization_id=organization_id,
             warehouse_id=warehouse_id,
@@ -702,6 +737,8 @@ class StockReservation(Base):
             reference_type=reference_type,
             reference_id=reference_id,
             quantity=quantity,
+            quantity_fulfilled=quantity_fulfilled,
+            status=status,
             **kwargs,
         )
 
@@ -713,6 +750,8 @@ class StockReservation(Base):
         self.quantity_fulfilled += quantity
         if self.quantity_fulfilled >= self.quantity:
             self.status = StockReservationStatus.FULFILLED
+        elif self.quantity_fulfilled > 0:
+            self.status = StockReservationStatus.PARTIALLY_FULFILLED
 
     def cancel(self) -> None:
         """Cancel the reservation."""
@@ -1042,6 +1081,11 @@ class StockTransferItem(Base):
         if qty > self.quantity_shipped - self.quantity_received:
             raise ValueError("Cannot receive more than shipped")
         self.quantity_received += qty
+
+    def calculate_totals(self) -> None:
+        """Calculate total cost from unit cost and requested quantity."""
+        if self.unit_cost is not None:
+            self.total_cost = self.unit_cost * self.quantity_requested
 
     def remaining_to_ship(self) -> int:
         """Get remaining quantity to ship."""

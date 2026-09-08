@@ -47,11 +47,53 @@ class GetBusinessMetricsReportTool(BaseBizFlowTool):
         metric_type = arguments["metric_type"]
         period = arguments.get("period", "this_month")
 
-        report_data = await analytics_service.generate_report(
-            organization_id=ctx.organization_id,
-            metric_type=metric_type,
-            period=period,
-        )
+        period_map = {
+            "this_month": "month",
+            "last_month": "last_month",
+            "this_quarter": "quarter",
+            "this_year": "year",
+        }
+        normalized_period = period_map.get(period, "month")
+
+        if metric_type == "revenue":
+            report_data = await analytics_service.get_sales_analytics(
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                period=normalized_period,
+            )
+        elif metric_type == "customer_growth":
+            report_data = await analytics_service.get_customer_analytics(
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                period=normalized_period,
+            )
+        elif metric_type == "inventory_turnover":
+            report_data = await analytics_service.get_inventory_analytics(
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+            )
+        else:
+            report_data = {
+                "sales": await analytics_service.get_sales_analytics(
+                    organization_id=ctx.organization_id,
+                    user_id=ctx.user_id,
+                    period=normalized_period,
+                ),
+                "customers": await analytics_service.get_customer_analytics(
+                    organization_id=ctx.organization_id,
+                    user_id=ctx.user_id,
+                    period=normalized_period,
+                ),
+                "inventory": await analytics_service.get_inventory_analytics(
+                    organization_id=ctx.organization_id,
+                    user_id=ctx.user_id,
+                ),
+                "finance": await analytics_service.get_financial_analytics(
+                    organization_id=ctx.organization_id,
+                    user_id=ctx.user_id,
+                    period=normalized_period,
+                ),
+            }
         return {
             "metric_type": metric_type,
             "period": period,

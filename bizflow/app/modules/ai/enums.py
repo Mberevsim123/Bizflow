@@ -68,6 +68,7 @@ class ToolExecutionStatus(str, Enum):
     UNAUTHORIZED = "unauthorized"
     CONFIRMATION_REQUIRED = "confirmation_required"
     CONFIRMATION_PENDING = "confirmation_pending"
+    CANCELLED = "cancelled"
 
 
 # Alias for backward compatibility with models.py imports

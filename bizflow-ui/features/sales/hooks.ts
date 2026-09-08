@@ -121,7 +121,6 @@ export const useCreateQuotation = (
   return useMutation({
     mutationFn: salesApi.quotations.create,
     onSuccess: (...args) => {
-      const [data, variables, , context] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.quotations.lists(),
       });
@@ -144,7 +143,6 @@ export const useConvertQuotation = (
     mutationFn: ({ quotationId, data }) =>
       salesApi.quotations.convert(quotationId, data),
     onSuccess: (...args) => {
-      const [data, variables] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.quotations.lists(),
       });
@@ -174,10 +172,6 @@ export const useQuotation = (
   });
 };
 
-// NOTE: no delete mutation exists anywhere else in this file to mirror —
-// every other mutation here is create/update/convert/ship/deliver/record.
-// Assumes salesApi.quotations.delete(id) exists with this signature.
-// Verify against the real API client before relying on this.
 export const useDeleteQuotation = (
   options?: UseMutationOptions<void, Error, string>
 ) => {
@@ -240,7 +234,6 @@ export const useCreateOrder = (
   return useMutation({
     mutationFn: salesApi.orders.create,
     onSuccess: (...args) => {
-      const [data, variables] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.orders.lists(),
       });
@@ -266,7 +259,7 @@ export const useUpdateOrderStatus = (
     mutationFn: ({ orderId, data }) =>
       salesApi.orders.updateStatus(orderId, data),
     onSuccess: (...args) => {
-      const [data, variables] = args;
+      const [, variables] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.orders.detail(variables.orderId),
       });
@@ -276,6 +269,21 @@ export const useUpdateOrderStatus = (
       queryClient.invalidateQueries({
         queryKey: salesKeys.orders.summary(),
       });
+      callOnSuccess(options?.onSuccess, ...args);
+    },
+    ...options,
+  });
+};
+
+export const useDeleteOrder = (
+  options?: UseMutationOptions<void, Error, string>
+) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (orderId: string) => salesApi.orders.delete(orderId),
+    onSuccess: (...args) => {
+      queryClient.invalidateQueries({ queryKey: salesKeys.orders.lists() });
+      queryClient.invalidateQueries({ queryKey: salesKeys.orders.summary() });
       callOnSuccess(options?.onSuccess, ...args);
     },
     ...options,
@@ -341,7 +349,7 @@ export const useCreateInvoice = (
   return useMutation({
     mutationFn: salesApi.invoices.createFromOrder,
     onSuccess: (...args) => {
-      const [data, variables] = args;
+      const [, variables] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.invoices.lists(),
       });
@@ -367,7 +375,7 @@ export const useUpdateInvoice = (
     mutationFn: ({ invoiceId, data }) =>
       salesApi.invoices.update(invoiceId, data),
     onSuccess: (...args) => {
-      const [data, variables] = args;
+      const [, variables] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.invoices.detail(variables.invoiceId),
       });
@@ -413,12 +421,26 @@ export const useRecordInvoicePayment = (
 
 // ============================================================================
 // Fulfillment Hooks
-//
-// NOTE: there is no useFulfillments list hook here. The compiler confirms
-// salesApi.fulfillments only exposes create/ship/deliver — no getList (or
-// equivalent) method exists on the client as currently typed. Add it back
-// once the real method name/shape is known, rather than guessing again.
 // ============================================================================
+
+export const useFulfillments = (
+  params?: FulfillmentQueryParams,
+  options?: Omit<UseQueryOptions<PaginatedResponse<OrderFulfillmentResponse>, Error>, "queryKey" | "queryFn">
+) => useQuery({
+  queryKey: salesKeys.fulfillments.list(params),
+  queryFn: () => salesApi.fulfillments.getList(params),
+  ...options,
+});
+
+export const useFulfillment = (
+  fulfillmentId: string,
+  options?: Omit<UseQueryOptions<OrderFulfillmentResponse, Error>, "queryKey" | "queryFn" | "enabled">
+) => useQuery({
+  queryKey: [...salesKeys.fulfillments.all(), "detail", fulfillmentId],
+  queryFn: () => salesApi.fulfillments.getById(fulfillmentId),
+  enabled: !!fulfillmentId,
+  ...options,
+});
 
 export const useCreateFulfillment = (
   options?: UseMutationOptions<
@@ -433,7 +455,7 @@ export const useCreateFulfillment = (
     mutationFn: ({ orderId, data }) =>
       salesApi.fulfillments.create(orderId, data),
     onSuccess: (...args) => {
-      const [data, variables] = args;
+      const [, variables] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.orders.detail(variables.orderId),
       });
@@ -459,7 +481,7 @@ export const useShipFulfillment = (
     mutationFn: ({ fulfillmentId, trackingNumber }) =>
       salesApi.fulfillments.ship(fulfillmentId, trackingNumber),
     onSuccess: (...args) => {
-      const [data, variables] = args;
+      const [data] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.orders.detail(data.order_id),
       });
@@ -485,7 +507,7 @@ export const useDeliverFulfillment = (
     mutationFn: ({ fulfillmentId }) =>
       salesApi.fulfillments.deliver(fulfillmentId),
     onSuccess: (...args) => {
-      const [data, variables] = args;
+      const [data] = args;
       queryClient.invalidateQueries({
         queryKey: salesKeys.orders.detail(data.order_id),
       });

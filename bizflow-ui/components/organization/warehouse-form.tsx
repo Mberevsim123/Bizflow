@@ -1,11 +1,16 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
+import { useForm, type Resolver } from "react-hook-form"
 import { z } from "zod"
-import { Save, X } from "lucide-react"
+import { Save, WarehouseIcon, X } from "lucide-react"
 import { useCreateWarehouse, useUpdateWarehouse, useBranches } from "@/features/organization/hooks"
 import { WAREHOUSE_TYPES } from "@/features/organization/constants"
+import {
+  createWarehouseSchema,
+  type CreateWarehouseFormValues,
+  type UpdateWarehouseFormValues,
+} from "@/features/organization/schemas"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
@@ -15,39 +20,17 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import type { Warehouse } from "@/features/organization/types"
 
-// Schema with all fields
-const warehouseFormSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters").max(255),
-  code: z.string().min(2, "Code must be at least 2 characters").max(20),
-  branch_id: z.string().optional(),
-  type: z.string().default("physical"),
-  address_line1: z.string().optional(),
-  address_line2: z.string().optional(),
-  city: z.string().optional(),
-  state: z.string().optional(),
-  country: z.string().max(2, "Country code must be 2 characters").optional(),
-  postal_code: z.string().optional(),
-  is_default: z.boolean().default(false),
+const NO_BRANCH = "__none__"
+const warehouseFormSchema = createWarehouseSchema.extend({
   is_active: z.boolean().default(true),
-  metadata_: z.record(z.unknown()).optional(),
 })
+type WarehouseType = (typeof WAREHOUSE_TYPES)[number]["value"]
 
-// Explicit type for form values
-type FormValues = {
-  name: string
-  code: string
-  branch_id?: string
-  type?: string
-  address_line1?: string
-  address_line2?: string
-  city?: string
-  state?: string
-  country?: string
-  postal_code?: string
-  is_default?: boolean
-  is_active?: boolean
-  metadata_?: Record<string, unknown>
-}
+type FormValues = CreateWarehouseFormValues &
+  UpdateWarehouseFormValues &
+  z.infer<typeof warehouseFormSchema> & {
+    type: WarehouseType
+  }
 
 interface WarehouseFormProps {
   organizationId: string
@@ -72,15 +55,18 @@ export function WarehouseForm({
   const updateWarehouse = useUpdateWarehouse()
   const { data: branchesData } = useBranches(organizationId)
   const branches = branchesData?.items || []
+  const initialWarehouseType: WarehouseType = WAREHOUSE_TYPES.some((type) => type.value === initialData?.type)
+    ? (initialData?.type as WarehouseType)
+    : "physical"
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(warehouseFormSchema),
+  const form = useForm<FormValues, unknown, FormValues>({
+    resolver: zodResolver(warehouseFormSchema) as Resolver<FormValues>,
     defaultValues: isEdit && initialData
       ? {
           name: initialData.name,
           code: initialData.code,
           branch_id: initialData.branch_id || "",
-          type: initialData.type || "physical",
+          type: initialWarehouseType,
           address_line1: initialData.address_line1 || "",
           address_line2: initialData.address_line2 || "",
           city: initialData.city || "",
@@ -111,15 +97,19 @@ export function WarehouseForm({
   const isLoading = createWarehouse.isPending || updateWarehouse.isPending
 
   const onSubmit = (values: FormValues) => {
+    const payload = {
+      ...values,
+      branch_id: values.branch_id || undefined,
+    }
     const mutation = isEdit && initialData
       ? updateWarehouse.mutateAsync({
           organizationId,
           warehouseId: initialData.id,
-          data: values,
+          data: payload,
         })
       : createWarehouse.mutateAsync({
           orgId: organizationId,
-          data: values,
+          data: payload,
         })
 
     mutation.then(() => {
@@ -130,9 +120,14 @@ export function WarehouseForm({
   }
 
   return (
-    <Card className={cn("max-w-2xl", className)}>
+    <Card className={cn("max-w-3xl", className)}>
       <CardHeader>
-        <CardTitle>{isEdit ? "Edit Warehouse" : "Create Warehouse"}</CardTitle>
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md border bg-muted">
+            <WarehouseIcon className="h-5 w-5 text-muted-foreground" />
+          </div>
+          <CardTitle>{isEdit ? "Edit Warehouse" : "Create Warehouse"}</CardTitle>
+        </div>
       </CardHeader>
 
       <Form {...form}>
@@ -146,7 +141,7 @@ export function WarehouseForm({
                   <FormItem>
                     <FormLabel>Name *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Warehouse name" {...field} />
+                      <Input placeholder="Main Warehouse" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -163,6 +158,7 @@ export function WarehouseForm({
                       <Input
                         placeholder="Warehouse code"
                         {...field}
+                        disabled={isLoading}
                         onChange={(e) => field.onChange(e.target.value.toUpperCase())}
                       />
                     </FormControl>
@@ -179,7 +175,7 @@ export function WarehouseForm({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Type</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select onValueChange={field.onChange} value={field.value} disabled={isLoading}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select type" />
@@ -204,14 +200,18 @@ export function WarehouseForm({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Branch</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select
+                      onValueChange={(value) => field.onChange(value === NO_BRANCH ? "" : value)}
+                      value={field.value || NO_BRANCH}
+                      disabled={isLoading}
+                    >
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="Select branch (optional)" />
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
-                        <SelectItem value="">None</SelectItem>
+                        <SelectItem value={NO_BRANCH}>None</SelectItem>
                         {branches.map((branch) => (
                           <SelectItem key={branch.id} value={branch.id}>
                             {branch.name}
@@ -232,7 +232,7 @@ export function WarehouseForm({
                 <FormItem>
                   <FormLabel>Address Line 1</FormLabel>
                   <FormControl>
-                    <Input placeholder="Street address" {...field} />
+                    <Input placeholder="Street address" {...field} disabled={isLoading} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -246,7 +246,7 @@ export function WarehouseForm({
                 <FormItem>
                   <FormLabel>Address Line 2</FormLabel>
                   <FormControl>
-                    <Input placeholder="Apartment, suite, etc." {...field} />
+                    <Input placeholder="Apartment, suite, etc." {...field} disabled={isLoading} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -261,7 +261,7 @@ export function WarehouseForm({
                   <FormItem>
                     <FormLabel>City</FormLabel>
                     <FormControl>
-                      <Input placeholder="City" {...field} />
+                      <Input placeholder="City" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -275,7 +275,7 @@ export function WarehouseForm({
                   <FormItem>
                     <FormLabel>State / Province</FormLabel>
                     <FormControl>
-                      <Input placeholder="State" {...field} />
+                      <Input placeholder="State" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -294,6 +294,7 @@ export function WarehouseForm({
                       <Input
                         placeholder="US"
                         {...field}
+                        disabled={isLoading}
                         onChange={(e) => field.onChange(e.target.value.toUpperCase())}
                         maxLength={2}
                       />
@@ -310,7 +311,7 @@ export function WarehouseForm({
                   <FormItem>
                     <FormLabel>Postal Code</FormLabel>
                     <FormControl>
-                      <Input placeholder="Postal code" {...field} />
+                      <Input placeholder="Postal code" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

@@ -18,6 +18,7 @@ from app.common.enums import (
     StockTransferStatus,
     InventoryCountStatus,
 )
+from app.common.utils import utc_now
 from app.core.exceptions import (
     ResourceNotFoundError,
     ValidationError,
@@ -73,11 +74,12 @@ class InventoryService:
         warehouse_id: UUID,
     ) -> None:
         """Validate warehouse exists, belongs to the organization, and is active."""
-        warehouse = await self._warehouse_repo.get_by_id(warehouse_id)
+        warehouse = await self._warehouse_repo.get_by_id_and_org(
+            warehouse_id,
+            organization_id,
+        )
         if warehouse is None:
             raise ResourceNotFoundError("Warehouse", str(warehouse_id))
-        if warehouse.organization_id != organization_id:
-            raise ValidationError("Warehouse does not belong to the organization")
         if not warehouse.is_active:
             raise ValidationError("Warehouse is not active")
 
@@ -87,20 +89,41 @@ class InventoryService:
         product_id: UUID,
     ) -> None:
         """Validate product exists and belongs to the organization."""
-        product = await self._product_repo.get_by_id(product_id)
+        product = await self._product_repo.get_by_id(product_id, organization_id)
         if product is None:
             raise ResourceNotFoundError("Product", str(product_id))
-        if product.organization_id != organization_id:
-            raise ValidationError("Product does not belong to the organization")
+
+    async def _validate_product_variant(
+        self,
+        organization_id: UUID,
+        product_id: UUID,
+        variant_id: Optional[UUID],
+    ) -> None:
+        """Validate product and optional variant ownership within a tenant."""
+        await self._validate_product(organization_id, product_id)
+        if variant_id is None:
+            return
+
+        variant = await self._variant_repo.get_by_id(variant_id, organization_id)
+        if variant is None:
+            raise ResourceNotFoundError("ProductVariant", str(variant_id))
+        if variant.product_id != product_id:
+            raise ValidationError("Variant does not belong to the product")
+
+    @staticmethod
+    def _metadata_kwargs(metadata: Optional[dict[str, Any]]) -> dict[str, Any]:
+        """Map public API metadata to the ORM-safe metadata_ attribute."""
+        return {"metadata_": metadata} if metadata is not None else {}
 
     # ===== Stock Balance Operations =====
 
     async def get_stock_balance(
         self,
         balance_id: UUID,
+        organization_id: UUID,
     ) -> StockBalance:
         """Get a stock balance by ID."""
-        return await self._balance_repo.get_by_id_or_raise(balance_id)
+        return await self._balance_repo.get_by_id_or_raise(balance_id, organization_id)
 
     async def get_stock_balances(
         self,
@@ -109,24 +132,24 @@ class InventoryService:
         offset: int = 0,
         warehouse_id: Optional[UUID] = None,
         product_id: Optional[UUID] = None,
+        search: Optional[str] = None,
         low_stock_only: bool = False,
     ) -> Tuple[list[StockBalance], int]:
         """Get stock balances with filters."""
         if warehouse_id:
             await self._validate_warehouse(organization_id, warehouse_id)
-            balances, total = await self._balance_repo.get_by_warehouse(
-                warehouse_id=warehouse_id,
-                limit=limit,
-                offset=offset,
-            )
-        else:
-            balances, total = await self._balance_repo.get_by_organization(
-                organization_id=organization_id,
-                limit=limit,
-                offset=offset,
-                product_id=product_id,
-                low_stock_only=low_stock_only,
-            )
+        if product_id:
+            await self._validate_product(organization_id, product_id)
+
+        balances, total = await self._balance_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            warehouse_id=warehouse_id,
+            product_id=product_id,
+            search=search,
+            low_stock_only=low_stock_only,
+        )
 
         return balances, total
 
@@ -145,7 +168,7 @@ class InventoryService:
     ) -> tuple[StockBalance, InventoryMovement]:
         """Adjust stock quantity (positive for increase, negative for decrease)."""
         await self._validate_warehouse(organization_id, warehouse_id)
-        await self._validate_product(organization_id, product_id)
+        await self._validate_product_variant(organization_id, product_id, variant_id)
 
         # Get or create stock balance
         balance = await self._balance_repo.get_or_create(
@@ -181,7 +204,7 @@ class InventoryService:
             reference_type=reference_type,
             reference_id=reference_id,
             status=InventoryMovementStatus.COMPLETED,
-            metadata=metadata,
+            **self._metadata_kwargs(metadata),
         )
 
         # Create movement item
@@ -280,9 +303,13 @@ class InventoryService:
         """Create an inventory movement."""
         await self._validate_warehouse(organization_id, warehouse_id)
 
-        # Validate all products
+        # Validate all products and variants
         for item in items:
-            await self._validate_product(organization_id, item["product_id"])
+            await self._validate_product_variant(
+                organization_id,
+                item["product_id"],
+                item.get("variant_id"),
+            )
 
         # Create movement
         movement = await self._movement_repo.create(
@@ -293,8 +320,8 @@ class InventoryService:
             description=description,
             reference_type=reference_type,
             reference_id=reference_id,
-            movement_date=movement_date or datetime.utcnow(),
-            metadata=metadata,
+            movement_date=movement_date or utc_now(),
+            **self._metadata_kwargs(metadata),
         )
 
         # Create movement items and update balances
@@ -345,6 +372,7 @@ class InventoryService:
                 quantity_before=before_quantity,
                 quantity_after=balance.quantity_on_hand,
                 unit_cost=item_data.get("unit_cost"),
+                **self._metadata_kwargs(item_data.get("metadata")),
             )
             movement_item.calculate_totals()
             self._session.add(movement_item)
@@ -357,6 +385,7 @@ class InventoryService:
                 warehouse_id=warehouse_id,
                 product_id=item["product_id"],
                 variant_id=item.get("variant_id"),
+                organization_id=organization_id,
             )
             if balance:
                 await self._check_low_stock_alert(balance)
@@ -373,11 +402,15 @@ class InventoryService:
 
     async def approve_movement(
         self,
+        organization_id: UUID,
         movement_id: UUID,
         approved_by: UUID,
     ) -> InventoryMovement:
         """Approve an inventory movement."""
-        movement = await self._movement_repo.get_by_id_or_raise(movement_id)
+        movement = await self._movement_repo.get_by_id_or_raise(
+            movement_id,
+            organization_id,
+        )
 
         if movement.status != InventoryMovementStatus.PENDING:
             raise ValidationError(f"Cannot approve movement with status {movement.status}")
@@ -389,6 +422,33 @@ class InventoryService:
             "inventory_movement_approved",
             movement_id=str(movement.id),
             approved_by=str(approved_by),
+        )
+
+        return movement
+
+    async def reject_movement(
+        self,
+        organization_id: UUID,
+        movement_id: UUID,
+        rejected_by: UUID,
+        reason: str,
+    ) -> InventoryMovement:
+        """Reject a pending inventory movement."""
+        movement = await self._movement_repo.get_by_id_or_raise(
+            movement_id,
+            organization_id,
+        )
+
+        if movement.status != InventoryMovementStatus.PENDING:
+            raise ValidationError(f"Cannot reject movement with status {movement.status}")
+
+        movement.reject(reason)
+        await self._session.flush()
+
+        logger.info(
+            "inventory_movement_rejected",
+            movement_id=str(movement.id),
+            rejected_by=str(rejected_by),
         )
 
         return movement
@@ -434,7 +494,7 @@ class InventoryService:
     ) -> StockReservation:
         """Create a stock reservation."""
         await self._validate_warehouse(organization_id, warehouse_id)
-        await self._validate_product(organization_id, product_id)
+        await self._validate_product_variant(organization_id, product_id, variant_id)
 
         # Get balance
         balance = await self._balance_repo.get_or_create(
@@ -461,8 +521,8 @@ class InventoryService:
             reference_item_id=reference_item_id,
             quantity=quantity,
             status=StockReservationStatus.CONFIRMED,
-            expires_at=expires_at or (datetime.utcnow() + timedelta(days=7)),
-            metadata=metadata,
+            expires_at=expires_at or (utc_now() + timedelta(days=7)),
+            **self._metadata_kwargs(metadata),
         )
 
         await self._session.flush()
@@ -479,12 +539,16 @@ class InventoryService:
 
     async def fulfill_reservation(
         self,
+        organization_id: UUID,
         reservation_id: UUID,
         actor_id: UUID,
         quantity: int,
     ) -> StockReservation:
         """Fulfill a stock reservation."""
-        reservation = await self._reservation_repo.get_by_id_or_raise(reservation_id)
+        reservation = await self._reservation_repo.get_by_id_or_raise(
+            reservation_id,
+            organization_id,
+        )
 
         if reservation.status not in [
             StockReservationStatus.PENDING,
@@ -505,9 +569,15 @@ class InventoryService:
             warehouse_id=reservation.warehouse_id,
             product_id=reservation.product_id,
             variant_id=reservation.variant_id,
+            organization_id=organization_id,
+            for_update=True,
         )
         if balance:
             balance.release_reservation(quantity)
+            try:
+                balance.remove_stock(quantity)
+            except ValueError as e:
+                raise InsufficientInventoryError(str(e))
 
         await self._session.flush()
 
@@ -522,11 +592,15 @@ class InventoryService:
 
     async def cancel_reservation(
         self,
+        organization_id: UUID,
         reservation_id: UUID,
         actor_id: UUID,
     ) -> StockReservation:
         """Cancel a stock reservation."""
-        reservation = await self._reservation_repo.get_by_id_or_raise(reservation_id)
+        reservation = await self._reservation_repo.get_by_id_or_raise(
+            reservation_id,
+            organization_id,
+        )
 
         if reservation.status in [
             StockReservationStatus.FULFILLED,
@@ -544,6 +618,8 @@ class InventoryService:
                 warehouse_id=reservation.warehouse_id,
                 product_id=reservation.product_id,
                 variant_id=reservation.variant_id,
+                organization_id=organization_id,
+                for_update=True,
             )
             if balance:
                 balance.release_reservation(remaining)
@@ -581,11 +657,16 @@ class InventoryService:
 
         # Validate products and check stock
         for item in items:
-            await self._validate_product(organization_id, item["product_id"])
+            await self._validate_product_variant(
+                organization_id,
+                item["product_id"],
+                item.get("variant_id"),
+            )
             balance = await self._balance_repo.get_by_warehouse_product(
                 warehouse_id=source_warehouse_id,
                 product_id=item["product_id"],
                 variant_id=item.get("variant_id"),
+                organization_id=organization_id,
             )
             if balance is None or balance.quantity_available < item["quantity_requested"]:
                 raise InsufficientInventoryError(
@@ -593,7 +674,7 @@ class InventoryService:
                 )
 
         # Generate transfer number
-        transfer_number = f"TRF-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        transfer_number = f"TRF-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
         # Create transfer
         transfer = await self._transfer_repo.create(
@@ -604,7 +685,7 @@ class InventoryService:
             requested_by=requested_by,
             description=description,
             expected_delivery_date=expected_delivery_date,
-            metadata=metadata,
+            **self._metadata_kwargs(metadata),
         )
 
         # Create transfer items
@@ -615,7 +696,9 @@ class InventoryService:
                 variant_id=item_data.get("variant_id"),
                 quantity_requested=item_data["quantity_requested"],
                 unit_cost=item_data.get("unit_cost"),
+                **self._metadata_kwargs(item_data.get("metadata")),
             )
+            transfer_item.calculate_totals()
             self._session.add(transfer_item)
 
         await self._session.flush()
@@ -632,11 +715,15 @@ class InventoryService:
 
     async def approve_transfer(
         self,
+        organization_id: UUID,
         transfer_id: UUID,
         approved_by: UUID,
     ) -> StockTransfer:
         """Approve a stock transfer."""
-        transfer = await self._transfer_repo.get_by_id_or_raise(transfer_id)
+        transfer = await self._transfer_repo.get_by_id_or_raise(
+            transfer_id,
+            organization_id,
+        )
 
         if transfer.status != StockTransferStatus.PENDING:
             raise ValidationError(
@@ -654,34 +741,86 @@ class InventoryService:
 
         return transfer
 
+    async def get_transfers(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[str] = None,
+        source_warehouse_id: Optional[UUID] = None,
+        destination_warehouse_id: Optional[UUID] = None,
+    ) -> Tuple[list[StockTransfer], int]:
+        """Get stock transfers for an organization."""
+        if source_warehouse_id:
+            await self._validate_warehouse(organization_id, source_warehouse_id)
+        if destination_warehouse_id:
+            await self._validate_warehouse(organization_id, destination_warehouse_id)
+        return await self._transfer_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+            source_warehouse_id=source_warehouse_id,
+            destination_warehouse_id=destination_warehouse_id,
+        )
+
     async def ship_transfer(
         self,
+        organization_id: UUID,
         transfer_id: UUID,
         shipped_by: UUID,
         items: Optional[list[dict[str, Any]]] = None,
     ) -> StockTransfer:
         """Ship a stock transfer."""
-        transfer = await self._transfer_repo.get_by_id_or_raise(transfer_id)
+        transfer = await self._transfer_repo.get_by_id_or_raise(
+            transfer_id,
+            organization_id,
+        )
 
         if transfer.status != StockTransferStatus.APPROVED:
             raise ValidationError(
                 f"Cannot ship transfer with status {transfer.status}"
             )
 
-        # Process items
+        shipment_by_item_id = {
+            str(item_data.get("item_id")): item_data
+            for item_data in items or []
+            if item_data.get("item_id") is not None
+        }
+
+        # Process items and deduct shipped stock from source.
         for item in transfer.items:
             if items:
-                # Find matching item in shipment
-                shipment = next(
-                    (i for i in items if i.get("item_id") == str(item.id)),
-                    None,
-                )
-                if shipment:
-                    item.ship(shipment.get("quantity"))
-                else:
-                    item.ship()
+                shipment = shipment_by_item_id.get(str(item.id))
+                if shipment is None:
+                    continue
+                quantity_to_ship = shipment.get("quantity")
             else:
-                item.ship()
+                quantity_to_ship = None
+
+            before_shipped = item.quantity_shipped
+            try:
+                item.ship(quantity_to_ship)
+            except ValueError as e:
+                raise ValidationError(str(e))
+
+            shipped_quantity = item.quantity_shipped - before_shipped
+            if shipped_quantity <= 0:
+                continue
+
+            source_balance = await self._balance_repo.get_by_warehouse_product(
+                warehouse_id=transfer.source_warehouse_id,
+                product_id=item.product_id,
+                variant_id=item.variant_id,
+                organization_id=organization_id,
+                for_update=True,
+            )
+            if source_balance is None:
+                raise ResourceNotFoundError("StockBalance", str(item.product_id))
+            try:
+                source_balance.remove_stock(shipped_quantity)
+            except ValueError as e:
+                raise InsufficientInventoryError(str(e))
 
         transfer.ship()
         await self._session.flush()
@@ -696,45 +835,47 @@ class InventoryService:
 
     async def receive_transfer(
         self,
+        organization_id: UUID,
         transfer_id: UUID,
         received_by: UUID,
         items: Optional[list[dict[str, Any]]] = None,
     ) -> StockTransfer:
         """Receive a stock transfer."""
-        transfer = await self._transfer_repo.get_by_id_or_raise(transfer_id)
+        transfer = await self._transfer_repo.get_by_id_or_raise(
+            transfer_id,
+            organization_id,
+        )
 
-        if transfer.status not in [
-            StockTransferStatus.SHIPPED,
-            StockTransferStatus.APPROVED,
-        ]:
+        if transfer.status != StockTransferStatus.SHIPPED:
             raise ValidationError(
                 f"Cannot receive transfer with status {transfer.status}"
             )
 
+        receipt_by_item_id = {
+            str(item_data.get("item_id")): item_data
+            for item_data in items or []
+            if item_data.get("item_id") is not None
+        }
+
         # Process receiving items
         for item in transfer.items:
             if items:
-                receipt = next(
-                    (i for i in items if i.get("item_id") == str(item.id)),
-                    None,
-                )
-                if receipt:
-                    item.receive(receipt.get("quantity"))
-                else:
-                    item.receive()
+                receipt = receipt_by_item_id.get(str(item.id))
+                if receipt is None:
+                    continue
+                quantity_to_receive = receipt.get("quantity")
             else:
-                item.receive()
+                quantity_to_receive = None
 
-            # Update stock balances
-            # Remove from source warehouse if not already removed
-            if transfer.status == StockTransferStatus.SHIPPED:
-                source_balance = await self._balance_repo.get_by_warehouse_product(
-                    warehouse_id=transfer.source_warehouse_id,
-                    product_id=item.product_id,
-                    variant_id=item.variant_id,
-                )
-                if source_balance:
-                    source_balance.remove_stock(item.quantity_shipped)
+            before_received = item.quantity_received
+            try:
+                item.receive(quantity_to_receive)
+            except ValueError as e:
+                raise ValidationError(str(e))
+
+            received_quantity = item.quantity_received - before_received
+            if received_quantity <= 0:
+                continue
 
             # Add to destination warehouse
             dest_balance = await self._balance_repo.get_or_create(
@@ -743,7 +884,7 @@ class InventoryService:
                 product_id=item.product_id,
                 variant_id=item.variant_id,
             )
-            dest_balance.add_stock(item.quantity_received)
+            dest_balance.add_stock(received_quantity)
 
         transfer.receive()
         await self._session.flush()
@@ -771,9 +912,15 @@ class InventoryService:
     ) -> InventoryCount:
         """Create an inventory count."""
         await self._validate_warehouse(organization_id, warehouse_id)
+        for item_data in items:
+            await self._validate_product_variant(
+                organization_id,
+                item_data["product_id"],
+                item_data.get("variant_id"),
+            )
 
         # Generate count number
-        count_number = f"CNT-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        count_number = f"CNT-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
         # Create count
         count = await self._count_repo.create(
@@ -784,7 +931,7 @@ class InventoryService:
             count_type=count_type,
             description=description,
             scheduled_date=scheduled_date,
-            metadata=metadata,
+            **self._metadata_kwargs(metadata),
         )
 
         # Create count items
@@ -794,6 +941,7 @@ class InventoryService:
                 warehouse_id=warehouse_id,
                 product_id=item_data["product_id"],
                 variant_id=item_data.get("variant_id"),
+                organization_id=organization_id,
             )
             system_quantity = balance.quantity_on_hand if balance else 0
 
@@ -803,6 +951,7 @@ class InventoryService:
                 variant_id=item_data.get("variant_id"),
                 system_quantity=system_quantity,
                 notes=item_data.get("notes"),
+                **self._metadata_kwargs(item_data.get("metadata")),
             )
             self._session.add(count_item)
 
@@ -817,13 +966,33 @@ class InventoryService:
 
         return count
 
+    async def get_counts(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[str] = None,
+        warehouse_id: Optional[UUID] = None,
+    ) -> Tuple[list[InventoryCount], int]:
+        """Get inventory counts for an organization."""
+        if warehouse_id:
+            await self._validate_warehouse(organization_id, warehouse_id)
+        return await self._count_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+            warehouse_id=warehouse_id,
+        )
+
     async def start_count(
         self,
+        organization_id: UUID,
         count_id: UUID,
         started_by: UUID,
     ) -> InventoryCount:
         """Start an inventory count."""
-        count = await self._count_repo.get_by_id_or_raise(count_id)
+        count = await self._count_repo.get_by_id_or_raise(count_id, organization_id)
 
         if count.status != InventoryCountStatus.PENDING:
             raise ValidationError(f"Cannot start count with status {count.status}")
@@ -841,18 +1010,24 @@ class InventoryService:
 
     async def record_count_items(
         self,
+        organization_id: UUID,
         count_id: UUID,
         counted_by: UUID,
         items: list[dict[str, Any]],
     ) -> InventoryCount:
         """Record counted quantities."""
-        count = await self._count_repo.get_by_id_or_raise(count_id)
+        count = await self._count_repo.get_by_id_or_raise(count_id, organization_id)
 
         if count.status != InventoryCountStatus.IN_PROGRESS:
             raise ValidationError(f"Cannot record items for count with status {count.status}")
 
         # Find and update count items
         for item_data in items:
+            await self._validate_product_variant(
+                organization_id,
+                item_data["product_id"],
+                item_data.get("variant_id"),
+            )
             count_item = next(
                 (
                     i for i in count.items
@@ -861,12 +1036,16 @@ class InventoryService:
                 ),
                 None,
             )
-            if count_item:
-                count_item.record_count(
-                    counted_quantity=item_data["counted_quantity"],
-                    counted_by=counted_by,
+            if count_item is None:
+                raise ValidationError(
+                    f"Product {item_data['product_id']} is not part of this count"
                 )
-                count_item.notes = item_data.get("notes", count_item.notes)
+
+            count_item.record_count(
+                counted_quantity=item_data["counted_quantity"],
+                counted_by=counted_by,
+            )
+            count_item.notes = item_data.get("notes", count_item.notes)
 
         await self._session.flush()
 
@@ -881,15 +1060,42 @@ class InventoryService:
 
     async def complete_count(
         self,
+        organization_id: UUID,
         count_id: UUID,
         completed_by: UUID,
         apply_adjustments: bool = True,
+        items: Optional[list[dict[str, Any]]] = None,
     ) -> InventoryCount:
         """Complete an inventory count."""
-        count = await self._count_repo.get_by_id_or_raise(count_id)
+        count = await self._count_repo.get_by_id_or_raise(count_id, organization_id)
 
         if count.status != InventoryCountStatus.IN_PROGRESS:
             raise ValidationError(f"Cannot complete count with status {count.status}")
+
+        if items:
+            for item_data in items:
+                await self._validate_product_variant(
+                    organization_id,
+                    item_data["product_id"],
+                    item_data.get("variant_id"),
+                )
+                count_item = next(
+                    (
+                        i for i in count.items
+                        if i.product_id == item_data["product_id"]
+                        and i.variant_id == item_data.get("variant_id")
+                    ),
+                    None,
+                )
+                if count_item is None:
+                    raise ValidationError(
+                        f"Product {item_data['product_id']} is not part of this count"
+                    )
+                count_item.record_count(
+                    counted_quantity=item_data["counted_quantity"],
+                    counted_by=completed_by,
+                )
+                count_item.notes = item_data.get("notes", count_item.notes)
 
         # Verify all items have been counted
         uncounted = [i for i in count.items if i.counted_quantity is None]
@@ -912,12 +1118,23 @@ class InventoryService:
                             warehouse_id=count.warehouse_id,
                             product_id=item.product_id,
                             variant_id=item.variant_id,
+                            organization_id=organization_id,
+                            for_update=True,
                         )
-                        if balance:
-                            if adjustment > 0:
-                                balance.add_stock(adjustment)
-                            else:
+                        if balance is None:
+                            balance = await self._balance_repo.get_or_create(
+                                organization_id=organization_id,
+                                warehouse_id=count.warehouse_id,
+                                product_id=item.product_id,
+                                variant_id=item.variant_id,
+                            )
+                        if adjustment > 0:
+                            balance.add_stock(adjustment)
+                        else:
+                            try:
                                 balance.remove_stock(abs(adjustment))
+                            except ValueError as e:
+                                raise InsufficientInventoryError(str(e))
 
                         # Create adjustment movement
                         movement = await self._movement_repo.create(
@@ -965,27 +1182,21 @@ class InventoryService:
         unresolved_only: bool = True,
     ) -> Tuple[list[LowStockAlert], int]:
         """Get low stock alerts."""
-        if unresolved_only:
-            return await self._alert_repo.get_unresolved(
-                organization_id=organization_id,
-                limit=limit,
-                offset=offset,
-            )
-
-        alerts, total = await self._alert_repo.get_unresolved(
+        return await self._alert_repo.get_by_organization(
             organization_id=organization_id,
             limit=limit,
             offset=offset,
+            unresolved_only=unresolved_only,
         )
-        return alerts, total
 
     async def resolve_alert(
         self,
+        organization_id: UUID,
         alert_id: UUID,
         resolved_by: UUID,
     ) -> LowStockAlert:
         """Resolve a low stock alert."""
-        alert = await self._alert_repo.get_by_id(alert_id)
+        alert = await self._alert_repo.get_by_id(alert_id, organization_id)
         if alert is None:
             raise ResourceNotFoundError("LowStockAlert", str(alert_id))
 

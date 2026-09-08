@@ -5,20 +5,14 @@ inventory integration, and financial calculations.
 """
 from __future__ import annotations
 
-from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional, Tuple
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.enums import (
-    DiscountType,
-    FulfillmentStatus,
-    InvoiceStatus,
-    SalesOrderStatus,
-    SalesQuotationStatus,
-)
+from app.common.enums import FulfillmentStatus, InvoiceStatus, SalesOrderStatus, SalesQuotationStatus
+from app.common.utils import utc_now
 from app.core.exceptions import (
     ConflictError,
     InsufficientInventoryError,
@@ -72,19 +66,19 @@ class SalesService:
 
     def _generate_quotation_number(self, organization_id: UUID) -> str:
         """Generate a unique quotation number."""
-        return f"QT-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"QT-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     def _generate_order_number(self, organization_id: UUID) -> str:
         """Generate a unique order number."""
-        return f"SO-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"SO-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     def _generate_invoice_number(self, organization_id: UUID) -> str:
         """Generate a unique invoice number."""
-        return f"INV-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"INV-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     def _generate_fulfillment_number(self, organization_id: UUID) -> str:
         """Generate a unique fulfillment number."""
-        return f"FUL-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"FUL-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     # ===== Quotation Operations =====
 
@@ -97,16 +91,14 @@ class SalesService:
         **kwargs: Any,
     ) -> SalesQuotation:
         """Create a new sales quotation."""
-        # Validate customer
-        customer = await self._customer_repo.get_by_id(customer_id)
-        if not customer:
-            raise ResourceNotFoundError("Customer", str(customer_id))
-
-        # Validate products
+        await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
+        self._validate_unique_item_lines(items)
         for item in items:
-            product = await self._product_repo.get_by_id(item["product_id"])
-            if not product:
-                raise ResourceNotFoundError("Product", str(item["product_id"]))
+            await self._validate_catalog_item(
+                organization_id=organization_id,
+                product_id=item["product_id"],
+                variant_id=item.get("variant_id"),
+            )
 
         # Generate quotation number
         quotation_number = self._generate_quotation_number(organization_id)
@@ -131,6 +123,7 @@ class SalesService:
                 discount_type=item_data.get("discount_type"),
                 discount_value=item_data.get("discount_value"),
                 tax_rate=item_data.get("tax_rate"),
+                metadata_=item_data.get("metadata_"),
             )
             item.calculate_totals()
             self._session.add(item)
@@ -148,9 +141,9 @@ class SalesService:
 
         return quotation
 
-    async def get_quotation(self, quotation_id: UUID) -> SalesQuotation:
-        """Get a quotation by ID."""
-        return await self._quotation_repo.get_by_id_or_raise(quotation_id)
+    async def get_quotation(self, quotation_id: UUID, organization_id: UUID) -> SalesQuotation:
+        """Get a quotation by ID within tenant boundaries."""
+        return await self._quotation_repo.get_by_id_or_raise(quotation_id, organization_id)
 
     async def get_quotations(
         self,
@@ -170,11 +163,12 @@ class SalesService:
     async def convert_quotation_to_order(
         self,
         quotation_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
         **order_data: Any,
     ) -> Tuple[SalesQuotation, SalesOrder]:
         """Convert a quotation to a sales order."""
-        quotation = await self._quotation_repo.get_by_id_or_raise(quotation_id)
+        quotation = await self._quotation_repo.get_by_id_or_raise(quotation_id, organization_id)
 
         if quotation.status in [SalesQuotationStatus.CONVERTED, SalesQuotationStatus.CANCELLED]:
             raise ConflictError(f"Quotation cannot be converted (status: {quotation.status})")
@@ -211,6 +205,7 @@ class SalesService:
                 discount_type=q_item.discount_type,
                 discount_value=q_item.discount_value,
                 tax_rate=q_item.tax_rate,
+                metadata_=q_item.metadata_,
             )
             order_item.calculate_totals()
             self._session.add(order_item)
@@ -243,16 +238,14 @@ class SalesService:
         **kwargs: Any,
     ) -> SalesOrder:
         """Create a new sales order."""
-        # Validate customer
-        customer = await self._customer_repo.get_by_id(customer_id)
-        if not customer:
-            raise ResourceNotFoundError("Customer", str(customer_id))
-
-        # Validate products
+        await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
+        self._validate_unique_item_lines(items)
         for item in items:
-            product = await self._product_repo.get_by_id(item["product_id"])
-            if not product:
-                raise ResourceNotFoundError("Product", str(item["product_id"]))
+            await self._validate_catalog_item(
+                organization_id=organization_id,
+                product_id=item["product_id"],
+                variant_id=item.get("variant_id"),
+            )
 
         # Generate order number
         order_number = self._generate_order_number(organization_id)
@@ -277,6 +270,7 @@ class SalesService:
                 discount_type=item_data.get("discount_type"),
                 discount_value=item_data.get("discount_value"),
                 tax_rate=item_data.get("tax_rate"),
+                metadata_=item_data.get("metadata_"),
             )
             item.calculate_totals()
             self._session.add(item)
@@ -294,9 +288,9 @@ class SalesService:
 
         return order
 
-    async def get_order(self, order_id: UUID) -> SalesOrder:
-        """Get an order by ID."""
-        return await self._order_repo.get_by_id_or_raise(order_id)
+    async def get_order(self, order_id: UUID, organization_id: UUID) -> SalesOrder:
+        """Get an order by ID within tenant boundaries."""
+        return await self._order_repo.get_by_id_or_raise(order_id, organization_id)
 
     async def get_orders(
         self,
@@ -316,12 +310,13 @@ class SalesService:
     async def update_order_status(
         self,
         order_id: UUID,
+        organization_id: UUID,
         status: SalesOrderStatus,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> SalesOrder:
         """Update order status."""
-        order = await self._order_repo.get_by_id_or_raise(order_id)
+        order = await self._order_repo.get_by_id_or_raise(order_id, organization_id)
 
         # Validate status transition
         allowed_transitions = {
@@ -363,14 +358,19 @@ class SalesService:
     async def create_invoice_from_order(
         self,
         order_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> Invoice:
         """Create an invoice from a sales order."""
-        order = await self._order_repo.get_by_id_or_raise(order_id)
+        order = await self._order_repo.get_by_id_or_raise(order_id, organization_id)
 
         if order.status == SalesOrderStatus.CANCELLED:
             raise ValidationError("Cannot invoice a cancelled order")
+
+        invoiceable_items = [item for item in order.items if item.remaining_to_invoice() > 0]
+        if not invoiceable_items:
+            raise ValidationError("Order has no remaining quantity to invoice")
 
         # Generate invoice number
         invoice_number = self._generate_invoice_number(order.organization_id)
@@ -389,16 +389,17 @@ class SalesService:
         )
 
         # Copy items from order to invoice
-        for o_item in order.items:
+        for o_item in invoiceable_items:
             invoice_item = InvoiceItem.create(
                 invoice_id=invoice.id,
                 product_id=o_item.product_id,
                 variant_id=o_item.variant_id,
-                quantity=o_item.quantity - o_item.quantity_invoiced,
+                quantity=o_item.remaining_to_invoice(),
                 unit_price=o_item.unit_price,
                 discount_type=o_item.discount_type,
                 discount_value=o_item.discount_value,
                 tax_rate=o_item.tax_rate,
+                metadata_=o_item.metadata_,
             )
             invoice_item.calculate_totals()
             self._session.add(invoice_item)
@@ -411,7 +412,11 @@ class SalesService:
         await self._session.flush()
 
         # Update order status
-        order.status = SalesOrderStatus.INVOICED
+        order.status = (
+            SalesOrderStatus.INVOICED
+            if all(item.remaining_to_invoice() == 0 for item in order.items)
+            else SalesOrderStatus.PARTIALLY_INVOICED
+        )
         await self._session.flush()
 
         logger.info(
@@ -423,9 +428,9 @@ class SalesService:
 
         return invoice
 
-    async def get_invoice(self, invoice_id: UUID) -> Invoice:
-        """Get an invoice by ID."""
-        return await self._invoice_repo.get_by_id_or_raise(invoice_id)
+    async def get_invoice(self, invoice_id: UUID, organization_id: UUID) -> Invoice:
+        """Get an invoice by ID within tenant boundaries."""
+        return await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
 
     async def get_invoices(
         self,
@@ -445,11 +450,12 @@ class SalesService:
     async def record_invoice_payment(
         self,
         invoice_id: UUID,
+        organization_id: UUID,
         amount: Decimal,
         actor_id: Optional[UUID] = None,
     ) -> Invoice:
         """Record a payment against an invoice."""
-        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id)
+        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
 
         if invoice.status == InvoiceStatus.PAID:
             raise ConflictError("Invoice is already paid")
@@ -464,7 +470,7 @@ class SalesService:
 
         # If invoice is for an order, update order payment status
         if invoice.order_id:
-            order = await self._order_repo.get_by_id(invoice.order_id)
+            order = await self._order_repo.get_by_id(invoice.order_id, organization_id)
             if order:
                 order.record_payment(amount)
 
@@ -484,21 +490,17 @@ class SalesService:
     async def create_fulfillment(
         self,
         order_id: UUID,
+        organization_id: UUID,
         warehouse_id: UUID,
         items: list[dict[str, Any]],
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> OrderFulfillment:
         """Create an order fulfillment."""
-        order = await self._order_repo.get_by_id_or_raise(order_id)
+        order = await self._order_repo.get_by_id_or_raise(order_id, organization_id)
 
-        # Validate warehouse
-        warehouse = await self._warehouse_repo.get_by_id(warehouse_id)
-        if not warehouse:
-            raise ResourceNotFoundError("Warehouse", str(warehouse_id))
-
-        if warehouse.organization_id != order.organization_id:
-            raise ValidationError("Warehouse does not belong to the organization")
+        await self._warehouse_repo.get_by_id_and_org_or_raise(warehouse_id, organization_id)
+        self._validate_unique_fulfillment_lines(items)
 
         # Validate items and check stock
         for item_data in items:
@@ -519,6 +521,8 @@ class SalesService:
                 warehouse_id=warehouse_id,
                 product_id=order_item.product_id,
                 variant_id=order_item.variant_id,
+                organization_id=organization_id,
+                for_update=True,
             )
             if not balance or balance.quantity_available < item_data["quantity"]:
                 raise InsufficientInventoryError(
@@ -537,6 +541,7 @@ class SalesService:
             created_by=actor_id,
             shipping_method=kwargs.get("shipping_method"),
             notes=kwargs.get("notes"),
+            metadata_=kwargs.get("metadata_"),
         )
 
         # Create fulfillment items and update stock
@@ -553,6 +558,7 @@ class SalesService:
                     product_id=order_item.product_id,
                     variant_id=order_item.variant_id,
                     quantity=item_data["quantity"],
+                    metadata_=item_data.get("metadata_"),
                 )
                 self._session.add(f_item)
 
@@ -564,6 +570,8 @@ class SalesService:
                     warehouse_id=warehouse_id,
                     product_id=order_item.product_id,
                     variant_id=order_item.variant_id,
+                    organization_id=organization_id,
+                    for_update=True,
                 )
                 if balance:
                     balance.reserve_stock(item_data["quantity"])
@@ -590,11 +598,12 @@ class SalesService:
     async def ship_fulfillment(
         self,
         fulfillment_id: UUID,
+        organization_id: UUID,
         tracking_number: Optional[str] = None,
         actor_id: Optional[UUID] = None,
     ) -> OrderFulfillment:
         """Ship an order fulfillment."""
-        fulfillment = await self._fulfillment_repo.get_by_id_or_raise(fulfillment_id)
+        fulfillment = await self._fulfillment_repo.get_by_id_or_raise(fulfillment_id, organization_id)
 
         if fulfillment.status == FulfillmentStatus.CANCELLED:
             raise ValidationError("Cannot ship a cancelled fulfillment")
@@ -606,7 +615,7 @@ class SalesService:
         fulfillment.ship(tracking_number)
 
         # Update order status
-        order = await self._order_repo.get_by_id(fulfillment.order_id)
+        order = await self._order_repo.get_by_id(fulfillment.order_id, organization_id)
         if order:
             if order.is_fully_shipped():
                 order.status = SalesOrderStatus.SHIPPED
@@ -626,10 +635,11 @@ class SalesService:
     async def receive_fulfillment(
         self,
         fulfillment_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> OrderFulfillment:
         """Mark an order fulfillment as delivered."""
-        fulfillment = await self._fulfillment_repo.get_by_id_or_raise(fulfillment_id)
+        fulfillment = await self._fulfillment_repo.get_by_id_or_raise(fulfillment_id, organization_id)
 
         if fulfillment.status != FulfillmentStatus.SHIPPED:
             raise ValidationError(f"Cannot deliver fulfillment with status {fulfillment.status}")
@@ -637,7 +647,7 @@ class SalesService:
         fulfillment.deliver()
 
         # Update order status
-        order = await self._order_repo.get_by_id(fulfillment.order_id)
+        order = await self._order_repo.get_by_id(fulfillment.order_id, organization_id)
         if order:
             order.status = SalesOrderStatus.DELIVERED
 
@@ -647,6 +657,8 @@ class SalesService:
                 warehouse_id=fulfillment.warehouse_id,
                 product_id=item.product_id,
                 variant_id=item.variant_id,
+                organization_id=organization_id,
+                for_update=True,
             )
             if balance:
                 balance.release_reservation(item.quantity)
@@ -661,3 +673,40 @@ class SalesService:
         )
 
         return fulfillment
+
+    async def get_order_summary(self, organization_id: UUID) -> dict[str, Any]:
+        """Get sales order summary metrics scoped to organization."""
+        return await self._order_repo.get_order_summary(organization_id)
+
+    async def _validate_catalog_item(
+        self,
+        organization_id: UUID,
+        product_id: UUID,
+        variant_id: UUID | None = None,
+    ) -> None:
+        """Validate product and optional variant ownership inside the seller tenant."""
+        await self._product_repo.get_by_id_or_raise(product_id, organization_id)
+        if variant_id is None:
+            return
+
+        variant = await self._variant_repo.get_by_id_or_raise(variant_id, organization_id)
+        if variant.product_id != product_id:
+            raise ValidationError("Product variant does not belong to the specified product")
+
+    def _validate_unique_item_lines(self, items: list[dict[str, Any]]) -> None:
+        """Avoid duplicate product/variant lines with ambiguous pricing and quantities."""
+        seen: set[tuple[UUID, UUID | None]] = set()
+        for item in items:
+            key = (item["product_id"], item.get("variant_id"))
+            if key in seen:
+                raise ValidationError("Duplicate product/variant lines are not allowed")
+            seen.add(key)
+
+    def _validate_unique_fulfillment_lines(self, items: list[dict[str, Any]]) -> None:
+        """Avoid applying duplicate fulfillment quantities to the same order item."""
+        seen: set[UUID] = set()
+        for item in items:
+            order_item_id = item["order_item_id"]
+            if order_item_id in seen:
+                raise ValidationError("Duplicate fulfillment lines are not allowed")
+            seen.add(order_item_id)

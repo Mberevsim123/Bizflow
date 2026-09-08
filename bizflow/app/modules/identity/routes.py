@@ -256,13 +256,8 @@ async def request_password_reset(
 ) -> APIResponse[PasswordResetResponse]:
     """Request a password reset. Uniform response prevents account enumeration."""
     service = IdentityService(session)
-    user = await service.get_user_by_identifier(request_data.identifier)
     method = "email" if "@" in request_data.identifier else "phone"
-
-    if user is not None:
-        logger.info("password_reset_requested", user_id=str(user.id), method=method)
-
-    reset_token = "dev-reset-token-12345" if settings.is_development and user else None
+    reset_token = await service.create_password_reset_token(request_data.identifier)
 
     return APIResponse(
         data=PasswordResetResponse(
@@ -283,14 +278,11 @@ async def confirm_password_reset(
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """Confirm password reset using token and update password."""
-    # Note: Dedicated password reset token verification logic can be handled via service layer
     service = IdentityService(session)
-    # Delegates confirmation to service boundary
-    await service.change_password(
-        user_id=UUID(request_data.token),  # Reused token logic mapping
-        current_password="",
+    await service.reset_password_with_token(
+        token=request_data.token,
         new_password=request_data.new_password,
-    ) if settings.is_development else None
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

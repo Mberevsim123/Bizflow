@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { UserPlus, User, Mail, Trash2 } from "lucide-react"
+import { Mail, RotateCw, ShieldCheck, Trash2, User, UserPlus } from "lucide-react"
 import { useMembers, useRemoveMember } from "@/features/organization/hooks"
 import { MEMBERSHIP_ROLES } from "@/features/organization/constants"
 import { PermissionGuard } from "@/components/access/permission-guard"
@@ -37,6 +37,7 @@ export function MembershipList({ organizationId, className }: MembershipListProp
   const removeMember = useRemoveMember()
 
   const members = data?.items || []
+  const total = data?.total ?? members.length
 
   const getInitials = (name?: string | null) => {
     if (!name) return "U"
@@ -76,8 +77,13 @@ export function MembershipList({ organizationId, className }: MembershipListProp
 
   if (error) {
     return (
-      <Card className="p-8 text-center">
-        <p className="text-destructive">Failed to load members</p>
+      <Card className={cn("p-8 text-center", className)}>
+        <User className="mx-auto h-10 w-10 text-muted-foreground/50" />
+        <p className="mt-3 font-medium text-destructive">Failed to load members</p>
+        <Button variant="outline" size="sm" onClick={() => refetch()} className="mt-4 gap-2">
+          <RotateCw className="h-4 w-4" />
+          Retry
+        </Button>
       </Card>
     )
   }
@@ -97,13 +103,17 @@ export function MembershipList({ organizationId, className }: MembershipListProp
 
   return (
     <div className={cn("space-y-4", className)}>
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-lg font-semibold">Members</h3>
-          <p className="text-sm text-muted-foreground">Manage organization members</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <User className="h-4 w-4 text-muted-foreground" />
+            <h3 className="text-base font-semibold">Members</h3>
+            <Badge variant="outline">{total}</Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">Tenant users and their organization roles.</p>
         </div>
         <PermissionGuard permission="org.member.manage">
-          <Button onClick={() => setShowInviteForm(true)} className="gap-2" size="sm">
+          <Button onClick={() => setShowInviteForm(true)} className="w-full gap-2 sm:w-auto" size="sm">
             <UserPlus className="h-4 w-4" />
             Add Member
           </Button>
@@ -112,8 +122,11 @@ export function MembershipList({ organizationId, className }: MembershipListProp
 
       {members.length === 0 ? (
         <Card className="p-8 text-center">
-          <User className="mx-auto h-12 w-12 text-muted-foreground/50" />
-          <p className="mt-4 text-muted-foreground">No members found</p>
+          <User className="mx-auto h-10 w-10 text-muted-foreground/50" />
+          <p className="mt-3 font-medium">No members yet</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+            Add trusted users to operate inside this organization boundary.
+          </p>
           <PermissionGuard permission="org.member.manage">
             <Button onClick={() => setShowInviteForm(true)} className="mt-4 gap-2" variant="outline">
               <UserPlus className="h-4 w-4" />
@@ -122,7 +135,7 @@ export function MembershipList({ organizationId, className }: MembershipListProp
           </PermissionGuard>
         </Card>
       ) : (
-        <div className="rounded-md border">
+        <div className="overflow-hidden rounded-md border bg-background">
           <Table>
             <TableHeader>
               <TableRow>
@@ -142,21 +155,26 @@ export function MembershipList({ organizationId, className }: MembershipListProp
                         <AvatarFallback>{getInitials(member.user_full_name)}</AvatarFallback>
                       </Avatar>
                       <div>
-                        <p className="font-medium">{member.user_full_name || "Unknown User"}</p>
+                        <p className="font-medium leading-none">{member.user_full_name || "Unknown User"}</p>
                         <p className="text-xs text-muted-foreground">{member.user_id.slice(0, 8)}...</p>
                       </div>
                     </div>
                   </TableCell>
                   <TableCell>
-                    {member.user_email && (
+                    {member.user_email ? (
                       <div className="flex items-center gap-1 text-sm">
                         <Mail className="h-3 w-3 text-muted-foreground" />
                         <span>{member.user_email}</span>
                       </div>
+                    ) : (
+                      <span className="text-sm text-muted-foreground">Not available</span>
                     )}
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline">{getRoleLabel(member.role)}</Badge>
+                    <Badge variant="outline" className="gap-1">
+                      <ShieldCheck className="h-3 w-3" />
+                      {getRoleLabel(member.role)}
+                    </Badge>
                   </TableCell>
                   <TableCell>
                     <Badge variant={member.is_active ? "default" : "secondary"}>
@@ -170,6 +188,7 @@ export function MembershipList({ organizationId, className }: MembershipListProp
                         size="icon"
                         className="text-destructive hover:text-destructive"
                         onClick={() => setRemoveTarget(member.id)}
+                        aria-label={`Remove ${member.user_full_name || member.user_id}`}
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>

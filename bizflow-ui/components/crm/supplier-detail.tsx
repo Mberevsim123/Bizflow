@@ -4,7 +4,6 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import {
-  Building2,
   Mail,
   Phone,
   MapPin,
@@ -32,7 +31,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { useSupplier, useDeleteSupplier } from "@/features/crm/hooks"
 import { CUSTOMER_STATUS_COLORS, CRM_ROUTES } from "@/features/crm/constants"
-import { cn, formatDate, formatCurrency } from "@/lib/utils"
+import { cn, formatDate } from "@/lib/utils"
 
 interface SupplierDetailProps {
   id: string
@@ -120,7 +119,7 @@ export function SupplierDetail({ id }: SupplierDetailProps) {
         </div>
         <div className="flex gap-2">
           <Button variant="outline" asChild>
-            <Link href={`${CRM_ROUTES.SUPPLIERS}/${supplier.id}/edit`}>
+            <Link href={CRM_ROUTES.SUPPLIER_EDIT(supplier.id)}>
               <Edit className="mr-2 h-4 w-4" />
               Edit
             </Link>
@@ -235,12 +234,6 @@ export function SupplierDetail({ id }: SupplierDetailProps) {
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">No address provided</p>
-            )}
-            {supplier.tax_id && (
-              <div>
-                <p className="text-sm font-medium">Tax ID / VAT</p>
-                <p className="text-sm text-muted-foreground">{supplier.tax_id}</p>
-              </div>
             )}
           </CardContent>
         </Card>

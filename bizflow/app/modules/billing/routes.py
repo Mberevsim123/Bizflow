@@ -6,7 +6,7 @@ and canonical Access authorization.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -18,11 +18,11 @@ from app.core.dependencies import (
     get_db,
     require_permission,
 )
-from app.common.enums import InvoiceStatus, PaymentMethod, PaymentStatus, SubscriptionStatus
 from app.common.pagination import PaginationParams
 from app.common.responses import APIResponse
 from app.core.logging import get_logger
 from app.modules.access.service import ActorContext
+from app.modules.billing.enums import InvoiceStatus, PaymentStatus, SubscriptionStatus
 from app.modules.billing.schemas import (
     BillingInvoiceCreateRequest,
     BillingInvoiceDetailResponse,
@@ -79,7 +79,7 @@ async def create_plan(
         features=request_data.features,
         limits=request_data.limits,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -90,7 +90,7 @@ async def create_plan(
 
 @router.get(
     "/plans",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List subscription plans",
     dependencies=[Depends(require_permission("billing.plan.read"))],
 )
@@ -99,7 +99,7 @@ async def get_plans(
     pagination: Annotated[PaginationParams, Depends()],
     include_inactive: bool = Query(False, description="Include inactive plans"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List subscription plans."""
     service = BillingService(session)
 
@@ -132,12 +132,13 @@ async def get_plans(
 )
 async def get_plan(
     plan_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionPlanDetailResponse]:
     """Get subscription plan details."""
     service = BillingService(session)
 
-    plan = await service.get_plan(plan_id)
+    plan = await service.get_plan(plan_id, organization_id)
 
     return APIResponse(
         data=SubscriptionPlanDetailResponse.model_validate(plan),
@@ -155,6 +156,7 @@ async def update_plan(
     plan_id: UUID,
     request_data: SubscriptionPlanUpdateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionPlanResponse]:
     """Update a subscription plan."""
@@ -162,6 +164,7 @@ async def update_plan(
 
     plan = await service.update_plan(
         plan_id=plan_id,
+        organization_id=organization_id,
         actor_id=actor.actor_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -182,11 +185,12 @@ async def update_plan(
 async def delete_plan(
     plan_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a subscription plan."""
     service = BillingService(session)
-    await service.delete_plan(plan_id, actor_id=actor.actor_id)
+    await service.delete_plan(plan_id, organization_id=organization_id, actor_id=actor.actor_id)
 
 
 # ===== Subscription Endpoints =====
@@ -218,7 +222,7 @@ async def create_subscription(
         currency=request_data.currency,
         discount=request_data.discount,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -229,7 +233,7 @@ async def create_subscription(
 
 @router.get(
     "/subscriptions",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List subscriptions",
     dependencies=[Depends(require_permission("billing.subscription.read"))],
 )
@@ -240,7 +244,7 @@ async def get_subscriptions(
     customer_id: Optional[UUID] = Query(None, description="Filter by customer"),
     plan_id: Optional[UUID] = Query(None, description="Filter by plan"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List subscriptions with filters."""
     service = BillingService(session)
 
@@ -275,14 +279,15 @@ async def get_subscriptions(
 )
 async def get_subscription(
     subscription_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionDetailResponse]:
     """Get subscription details with usage and invoices."""
     service = BillingService(session)
 
-    subscription = await service.get_subscription(subscription_id)
+    subscription = await service.get_subscription(subscription_id, organization_id)
 
-    usage, _ = await service.get_usage(subscription_id)
+    usage, _ = await service.get_usage(subscription_id, organization_id)
     invoices, _ = await service.get_invoices(
         organization_id=subscription.organization_id,
         subscription_id=subscription_id,
@@ -311,6 +316,7 @@ async def update_subscription(
     subscription_id: UUID,
     request_data: SubscriptionUpdateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionResponse]:
     """Update a subscription."""
@@ -318,6 +324,7 @@ async def update_subscription(
 
     subscription = await service.update_subscription(
         subscription_id=subscription_id,
+        organization_id=organization_id,
         actor_id=actor.actor_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -338,12 +345,13 @@ async def update_subscription(
 async def cancel_subscription(
     subscription_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionResponse]:
     """Cancel a subscription."""
     service = BillingService(session)
 
-    subscription = await service.cancel_subscription(subscription_id, actor_id=actor.actor_id)
+    subscription = await service.cancel_subscription(subscription_id, organization_id=organization_id, actor_id=actor.actor_id)
 
     return APIResponse(
         data=SubscriptionResponse.model_validate(subscription),
@@ -361,12 +369,13 @@ async def cancel_subscription(
 async def pause_subscription(
     subscription_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionResponse]:
     """Pause a subscription."""
     service = BillingService(session)
 
-    subscription = await service.pause_subscription(subscription_id, actor_id=actor.actor_id)
+    subscription = await service.pause_subscription(subscription_id, organization_id=organization_id, actor_id=actor.actor_id)
 
     return APIResponse(
         data=SubscriptionResponse.model_validate(subscription),
@@ -384,12 +393,13 @@ async def pause_subscription(
 async def resume_subscription(
     subscription_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SubscriptionResponse]:
     """Resume a paused subscription."""
     service = BillingService(session)
 
-    subscription = await service.resume_subscription(subscription_id, actor_id=actor.actor_id)
+    subscription = await service.resume_subscription(subscription_id, organization_id=organization_id, actor_id=actor.actor_id)
 
     return APIResponse(
         data=SubscriptionResponse.model_validate(subscription),
@@ -401,20 +411,22 @@ async def resume_subscription(
 
 @router.get(
     "/subscriptions/{subscription_id}/usage",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="Get subscription usage",
     dependencies=[Depends(require_permission("billing.usage.read"))],
 )
 async def get_usage(
     subscription_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """Get usage for a subscription."""
     service = BillingService(session)
 
     usage, total = await service.get_usage(
         subscription_id=subscription_id,
+        organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -441,12 +453,13 @@ async def get_usage(
 )
 async def get_usage_limits(
     subscription_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[list[UsageLimitResponse]]:
     """Get usage limits for a subscription."""
     service = BillingService(session)
 
-    limits = await service.get_usage_limits(subscription_id)
+    limits = await service.get_usage_limits(subscription_id, organization_id)
 
     return APIResponse(
         data=[UsageLimitResponse(**l) for l in limits],
@@ -463,6 +476,7 @@ async def get_usage_limits(
 )
 async def track_usage(
     subscription_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     metric: str = Query(..., description="Usage metric"),
     amount: float = Query(1, gt=0, description="Usage amount"),
     session: AsyncSession = Depends(get_db),
@@ -472,6 +486,7 @@ async def track_usage(
 
     usage = await service.track_usage(
         subscription_id=subscription_id,
+        organization_id=organization_id,
         metric=metric,
         amount=amount,
     )
@@ -509,7 +524,7 @@ async def create_invoice(
         currency=request_data.currency,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -520,7 +535,7 @@ async def create_invoice(
 
 @router.get(
     "/invoices",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List invoices",
     dependencies=[Depends(require_permission("billing.invoice.read"))],
 )
@@ -533,7 +548,7 @@ async def get_invoices(
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List invoices with filters."""
     service = BillingService(session)
 
@@ -570,12 +585,13 @@ async def get_invoices(
 )
 async def get_invoice(
     invoice_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[BillingInvoiceDetailResponse]:
     """Get invoice details with payments."""
     service = BillingService(session)
 
-    invoice = await service.get_invoice(invoice_id)
+    invoice = await service.get_invoice(invoice_id, organization_id)
     payments, _ = await service.get_payments(
         organization_id=invoice.organization_id,
         invoice_id=invoice_id,
@@ -600,12 +616,13 @@ async def get_invoice(
 async def send_invoice(
     invoice_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[BillingInvoiceResponse]:
     """Send an invoice to the customer."""
     service = BillingService(session)
 
-    invoice = await service.send_invoice(invoice_id, actor_id=actor.actor_id)
+    invoice = await service.send_invoice(invoice_id, organization_id=organization_id, actor_id=actor.actor_id)
 
     return APIResponse(
         data=BillingInvoiceResponse.model_validate(invoice),
@@ -625,6 +642,7 @@ async def send_invoice(
 async def record_payment(
     request_data: PaymentRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PaymentResponse]:
     """Record a payment against an invoice."""
@@ -632,13 +650,14 @@ async def record_payment(
 
     payment = await service.record_payment(
         invoice_id=request_data.invoice_id,
+        organization_id=organization_id,
         amount=request_data.amount,
         method=request_data.method,
         transaction_id=request_data.transaction_id,
         payment_date=request_data.payment_date,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -649,7 +668,7 @@ async def record_payment(
 
 @router.get(
     "/payments",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List payments",
     dependencies=[Depends(require_permission("billing.payment.read"))],
 )
@@ -661,7 +680,7 @@ async def get_payments(
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List payments with filters."""
     service = BillingService(session)
 
@@ -699,12 +718,13 @@ async def get_payments(
 async def refund_payment(
     payment_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PaymentResponse]:
     """Refund a payment."""
     service = BillingService(session)
 
-    payment = await service.refund_payment(payment_id, actor_id=actor.actor_id)
+    payment = await service.refund_payment(payment_id, organization_id=organization_id, actor_id=actor.actor_id)
 
     return APIResponse(
         data=PaymentResponse.model_validate(payment),

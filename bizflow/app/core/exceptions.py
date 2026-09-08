@@ -151,15 +151,19 @@ class ExternalServiceError(BizFlowError):
         super().__init__(message=message, details=details)
 
 
+# Starlette/FastAPI versions differ on the symbolic name for HTTP 422.
+HTTP_422_UNPROCESSABLE = 422
+
+
 # Mapping of application exceptions to HTTP status codes
 ERROR_STATUS_MAP: dict[type[BizFlowError], int] = {
     ResourceNotFoundError: status.HTTP_404_NOT_FOUND,
     UnauthorizedError: status.HTTP_401_UNAUTHORIZED,
     ForbiddenError: status.HTTP_403_FORBIDDEN,
     ConflictError: status.HTTP_409_CONFLICT,
-    ValidationError: status.HTTP_422_UNPROCESSABLE_ENTITY,
-    InsufficientInventoryError: status.HTTP_422_UNPROCESSABLE_ENTITY,
-    PaymentProcessingError: status.HTTP_422_UNPROCESSABLE_ENTITY,
+    ValidationError: HTTP_422_UNPROCESSABLE,
+    InsufficientInventoryError: HTTP_422_UNPROCESSABLE,
+    PaymentProcessingError: HTTP_422_UNPROCESSABLE,
     RateLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
     TenantIsolationError: status.HTTP_403_FORBIDDEN,
     IdempotencyError: status.HTTP_409_CONFLICT,

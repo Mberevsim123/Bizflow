@@ -1,113 +1,77 @@
-"use client"
+'use client';
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { FileText, ShoppingCart, Package, ArrowLeftRight, Truck } from "lucide-react"
-import Link from "next/link"
-import { Button } from "@/components/ui/button"
-import { PURCHASING_ROUTES } from "@/features/purchasing/constants"
+import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { PurchasingDashboard } from '@/components/purchasing/purchasing-dashboard';
+import { RequisitionList } from '@/components/purchasing/requisition-list';
+import { OrderList } from '@/components/purchasing/order-list';
+import { RequisitionForm } from '@/components/purchasing/requisition-form';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
+import { PURCHASING_ROUTES } from '@/features/purchasing/constants';
+import { Plus } from 'lucide-react';
 
-export default function PurchasingPage() {
-  const stats = [
-    {
-      title: "Requisitions",
-      value: "0",
-      icon: FileText,
-      href: PURCHASING_ROUTES.REQUISITIONS,
-    },
-    {
-      title: "Purchase Orders",
-      value: "0",
-      icon: ShoppingCart,
-      href: PURCHASING_ROUTES.ORDERS,
-    },
-    {
-      title: "Receipts",
-      value: "0",
-      icon: Package,
-      href: PURCHASING_ROUTES.RECEIPTS,
-    },
-    {
-      title: "Returns",
-      value: "0",
-      icon: ArrowLeftRight,
-      href: PURCHASING_ROUTES.RETURNS,
-    },
-  ]
+export default function PurchasingOverviewPage() {
+  const router = useRouter();
+  const [createReqOpen, setCreateReqOpen] = useState(false);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Purchasing</h1>
-        <p className="text-muted-foreground">
-          Manage requisitions, purchase orders, receipts, and returns.
-        </p>
+    <div className="space-y-6 p-6">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Purchasing & Procurement</h1>
+          <p className="text-sm text-muted-foreground">
+            Monitor requisitions, handle purchase orders, and track inbound inventory receipts.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => setCreateReqOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" /> New Requisition
+          </Button>
+          <Button onClick={() => router.push(PURCHASING_ROUTES.ORDER_CREATE)}>
+            <Plus className="mr-2 h-4 w-4" /> New Order
+          </Button>
+        </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {stats.map((stat) => {
-          const Icon = stat.icon
-          return (
-            <Card key={stat.title}>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">
-                  {stat.title}
-                </CardTitle>
-                <Icon className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{stat.value}</div>
-                <Button variant="ghost" size="sm" className="mt-2 px-0" asChild>
-                  <Link href={stat.href}>View Details →</Link>
-                </Button>
-              </CardContent>
-            </Card>
-          )
-        })}
-      </div>
+      {/* Analytics Summary */}
+      <PurchasingDashboard />
 
-      <div className="grid gap-6 md:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle>Requisitions</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Create and manage internal purchase requests.
-            </p>
-            <Button className="mt-4" asChild>
-              <Link href={PURCHASING_ROUTES.REQUISITIONS}>View Requisitions</Link>
-            </Button>
-          </CardContent>
-        </Card>
+      {/* Management Tabs */}
+      <Tabs defaultValue="requisitions" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="requisitions">Recent Requisitions</TabsTrigger>
+          <TabsTrigger value="orders">Recent Purchase Orders</TabsTrigger>
+        </TabsList>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Purchase Orders</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Create and manage supplier orders.
-            </p>
-            <Button className="mt-4" variant="outline" asChild>
-              <Link href={PURCHASING_ROUTES.ORDERS}>View Orders</Link>
-            </Button>
-          </CardContent>
-        </Card>
+        <TabsContent value="requisitions" className="space-y-4">
+          <RequisitionList
+            onSelectRequisition={(req) => router.push(PURCHASING_ROUTES.REQUISITION_DETAIL(req.id))}
+            onCreateClick={() => setCreateReqOpen(true)}
+          />
+        </TabsContent>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Goods Receipt</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Receive items and manage inventory.
-            </p>
-            <Button className="mt-4" variant="outline" asChild>
-              <Link href={PURCHASING_ROUTES.RECEIPTS}>View Receipts</Link>
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+        <TabsContent value="orders" className="space-y-4">
+          <OrderList
+            onSelectOrder={(order) => router.push(PURCHASING_ROUTES.ORDER_DETAIL(order.id))}
+            onCreateClick={() => router.push(PURCHASING_ROUTES.ORDER_CREATE)}
+          />
+        </TabsContent>
+      </Tabs>
+
+      {/* Requisition Creation Modal */}
+      <Dialog open={createReqOpen} onOpenChange={setCreateReqOpen}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Create Purchase Requisition</DialogTitle>
+          </DialogHeader>
+          <RequisitionForm
+            onSuccess={() => setCreateReqOpen(false)}
+            onCancel={() => setCreateReqOpen(false)}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
-  )
+  );
 }

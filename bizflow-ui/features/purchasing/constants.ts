@@ -101,15 +101,16 @@ export const PRIORITY_COLORS: Record<string, string> = {
   urgent: "bg-red-100 text-red-700",
 }
 
-// ===== Routes =====
+import type { Route } from 'next';
+
 export const PURCHASING_ROUTES = {
-  LIST: "/purchasing",
-  REQUISITIONS: "/purchasing/requisitions",
-  REQUISITION_DETAIL: (id: string) => `/purchasing/requisitions/${id}`,
-  REQUISITION_CREATE: "/purchasing/requisitions/create",
-  ORDERS: "/purchasing/orders",
-  ORDER_DETAIL: (id: string) => `/purchasing/orders/${id}`,
-  ORDER_CREATE: "/purchasing/orders/create",
-  RECEIPTS: "/purchasing/receipts",
-  RETURNS: "/purchasing/returns",
-}
+  LIST: '/purchasing' as Route,
+  REQUISITIONS: '/purchasing/requisitions' as Route,
+  REQUISITION_DETAIL: (id: string) => `/purchasing/requisitions/${id}` as Route,
+  REQUISITION_CREATE: '/purchasing/requisitions/create' as Route,
+  ORDERS: '/purchasing/orders' as Route,
+  ORDER_DETAIL: (id: string) => `/purchasing/orders/${id}` as Route,
+  ORDER_CREATE: '/purchasing/orders/create' as Route,
+  RECEIPTS: '/purchasing/receipts' as Route,
+  RETURNS: '/purchasing/returns' as Route,
+} as const;

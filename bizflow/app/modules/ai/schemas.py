@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.ai.enums import (
     AIFileScope,
@@ -18,10 +18,33 @@ from app.modules.ai.enums import (
     ToolRiskLevel,
 )
 
-MetadataField = Annotated[
-    Optional[dict[str, Any]],
-    Field(default=None, alias="metadata_")
-]
+_METADATA_FIELD = Field(
+    default=None,
+    validation_alias=AliasChoices("metadata_", "metadata"),
+    serialization_alias="metadata",
+    description="Additional metadata",
+)
+
+
+def _strip_required(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("Value cannot be blank")
+    return value
+
+
+def _strip_optional(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _normalize_message(value: str) -> str:
+    normalized = " ".join(value.strip().split())
+    if not normalized:
+        raise ValueError("Message cannot be blank")
+    return normalized
 
 
 # ============================================================================
@@ -32,11 +55,32 @@ MetadataField = Annotated[
 class ConversationCreateRequest(BaseModel):
     """Conversation creation request schema."""
 
-    title: Optional[str] = Field("New Conversation", max_length=255, description="Conversation title")
+    title: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=255,
+        description="Optional conversation title",
+    )
     provider: Optional[AIProvider] = Field(None, description="AI provider")
-    model: Optional[str] = Field(None, max_length=100, description="Model name")
-    context: Optional[dict[str, Any]] = Field(None, description="Conversation context")
-    metadata: MetadataField
+    model: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=100,
+        description="Model name",
+    )
+    context: Optional[dict[str, Any]] = Field(
+        None,
+        description="Conversation context",
+    )
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+
+    @field_validator("title", "model")
+    @classmethod
+    def normalize_optional_text(
+        cls,
+        value: Optional[str],
+    ) -> Optional[str]:
+        return _strip_optional(value)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -44,8 +88,13 @@ class ConversationCreateRequest(BaseModel):
 class ConversationUpdateRequest(BaseModel):
     """Conversation update request schema."""
 
-    title: Optional[str] = Field(None, max_length=255, description="Conversation title")
+    title: Optional[str] = Field(None, min_length=1, max_length=255, description="Conversation title")
     status: Optional[ConversationStatus] = Field(None, description="Conversation status")
+
+    @field_validator("title")
+    @classmethod
+    def normalize_title(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
 
 
 class MessageResponse(BaseModel):
@@ -60,7 +109,7 @@ class MessageResponse(BaseModel):
     token_usage: Optional[dict[str, int]] = None
     tool_calls: Optional[List[dict[str, Any]]] = None
     is_summary: bool = False
-    metadata: MetadataField
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -78,35 +127,48 @@ class ConversationResponse(BaseModel):
     model: str
     status: ConversationStatus
     context: Optional[dict[str, Any]] = None
-    metadata: MetadataField
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     message_count: int = 0
     token_usage_total: int = 0
     last_message_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 
-    messages: List[MessageResponse] = Field(default_factory=list)
-
-    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+    model_config = ConfigDict(
+        from_attributes=True,
+        populate_by_name=True,
+    )
 
 
 class ChatRequest(BaseModel):
     """Chat request schema."""
 
-    message: str = Field(..., min_length=1, description="User message")
+    message: str = Field(..., min_length=1, max_length=20000, description="User message")
     conversation_id: Optional[UUID] = Field(None, description="Existing conversation ID")
     title: Optional[str] = Field(None, max_length=255, description="Conversation title")
     provider: Optional[AIProvider] = Field(None, description="AI provider override")
-    model: Optional[str] = Field(None, max_length=100, description="Model name override")
+    model: Optional[str] = Field(None, min_length=1, max_length=100, description="Model name override")
     context: Optional[dict[str, Any]] = Field(None, description="Conversation context")
     file_ids: Optional[List[UUID]] = Field(None, description="File IDs to attach to this interaction")
+    use_rag: bool = Field(True, description="Enable knowledge base retrieval for this turn")
     stream: bool = Field(False, description="Stream the response")
+
+    @field_validator("message")
+    @classmethod
+    def normalize_chat_message(cls, value: str) -> str:
+        return _normalize_message(value)
+
+    @field_validator("title", "model")
+    @classmethod
+    def normalize_chat_optional_text(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
 
 
 class ChatResponse(BaseModel):
     """Chat response schema."""
 
     conversation_id: UUID
+    title: str
     message: MessageResponse
     usage: Optional[AIUsageResponse] = None
     tool_calls: Optional[List[AIToolCallResponse]] = None
@@ -136,7 +198,7 @@ class AIFileResponse(BaseModel):
     checksum: str
     processing_status: FileProcessingStatus
     processing_error: Optional[str] = None
-    metadata: MetadataField
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 
@@ -152,8 +214,18 @@ class AIFileAttachRequest(BaseModel):
 class KnowledgeBaseCreateRequest(BaseModel):
     """Knowledge base creation request schema."""
 
-    name: str = Field(..., max_length=255, description="Knowledge base title")
+    name: str = Field(..., min_length=1, max_length=255, description="Knowledge base title")
     description: Optional[str] = Field(None, description="Knowledge base description")
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        return _strip_required(value)
+
+    @field_validator("description")
+    @classmethod
+    def normalize_description(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
 
 
 class KnowledgeBaseResponse(BaseModel):
@@ -181,21 +253,31 @@ class AIConfigCreateRequest(BaseModel):
     """AI config creation request schema."""
 
     provider: AIProvider = Field(..., description="AI provider")
-    api_key: str = Field(..., description="API key")
-    default_model: str = Field("gemini-3.6-flash", description="Default model")
+    api_key: str = Field(..., min_length=1, max_length=4096, description="API key")
+    default_model: str = Field("gemini-3.6-flash", min_length=1, max_length=100, description="Default model")
     max_tokens: int = Field(4096, ge=1, le=100000, description="Maximum tokens")
     temperature: float = Field(0.7, ge=0, le=2, description="Temperature")
     is_active: bool = Field(True, description="Whether the config is active")
+
+    @field_validator("api_key", "default_model")
+    @classmethod
+    def normalize_config_text(cls, value: str) -> str:
+        return _strip_required(value)
 
 
 class AIConfigUpdateRequest(BaseModel):
     """AI config update request schema."""
 
-    api_key: Optional[str] = Field(None, description="API key")
-    default_model: Optional[str] = Field(None, description="Default model")
+    api_key: Optional[str] = Field(None, min_length=1, max_length=4096, description="API key")
+    default_model: Optional[str] = Field(None, min_length=1, max_length=100, description="Default model")
     max_tokens: Optional[int] = Field(None, ge=1, le=100000, description="Maximum tokens")
     temperature: Optional[float] = Field(None, ge=0, le=2, description="Temperature")
     is_active: Optional[bool] = Field(None, description="Whether the config is active")
+
+    @field_validator("api_key", "default_model")
+    @classmethod
+    def normalize_optional_config_text(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
 
 
 class AIConfigResponse(BaseModel):
@@ -208,7 +290,7 @@ class AIConfigResponse(BaseModel):
     max_tokens: int
     temperature: float
     is_active: bool
-    metadata: MetadataField
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 
@@ -236,7 +318,7 @@ class AIUsageResponse(BaseModel):
     duration_ms: Optional[int] = None
     success: bool
     error: Optional[str] = None
-    metadata: MetadataField
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -271,7 +353,7 @@ class AIToolCallResponse(BaseModel):
     result: Optional[dict[str, Any]] = None
     error: Optional[str] = None
     duration_ms: Optional[int] = None
-    metadata: MetadataField
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -284,9 +366,14 @@ ToolCallResponse = AIToolCallResponse
 class ToolCallRequest(BaseModel):
     """Tool call request schema."""
 
-    tool_name: str = Field(..., description="Name of the tool to call")
+    tool_name: str = Field(..., min_length=1, max_length=100, description="Name of the tool to call")
     arguments: dict[str, Any] = Field(..., description="Tool arguments")
     conversation_id: Optional[UUID] = Field(None, description="Associated conversation ID")
+
+    @field_validator("tool_name")
+    @classmethod
+    def normalize_tool_name(cls, value: str) -> str:
+        return _strip_required(value)
 
 
 class ToolConfirmationRequest(BaseModel):
@@ -315,10 +402,15 @@ class ToolSpecResponse(BaseModel):
 class QueryRequest(BaseModel):
     """Business query request schema."""
 
-    query: str = Field(..., description="Business query")
+    query: str = Field(..., min_length=1, max_length=20000, description="Business query")
     context: Optional[dict[str, Any]] = Field(None, description="Query context")
     conversation_id: Optional[UUID] = Field(None, description="Associated conversation ID")
     use_rag: bool = Field(True, description="Enable knowledge base retrieval")
+
+    @field_validator("query")
+    @classmethod
+    def normalize_query(cls, value: str) -> str:
+        return _normalize_message(value)
 
 
 class QueryResponse(BaseModel):

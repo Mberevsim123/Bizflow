@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Plus, Edit } from "lucide-react"
+import { Edit, GitBranch, MapPin, Plus, RotateCw } from "lucide-react"
 import { useBranches } from "@/features/organization/hooks"
 import { PermissionGuard } from "@/components/access/permission-guard"
 import { Button } from "@/components/ui/button"
@@ -23,6 +23,7 @@ export function BranchList({ organizationId, className }: BranchListProps) {
 
   const { data, isLoading, error, refetch } = useBranches(organizationId)
   const branches = data?.items || []
+  const total = data?.total ?? branches.length
 
   const handleSuccess = () => {
     setShowCreateForm(false)
@@ -42,8 +43,13 @@ export function BranchList({ organizationId, className }: BranchListProps) {
 
   if (error) {
     return (
-      <Card className="p-8 text-center">
-        <p className="text-destructive">Failed to load branches</p>
+      <Card className={cn("p-8 text-center", className)}>
+        <GitBranch className="mx-auto h-10 w-10 text-muted-foreground/50" />
+        <p className="mt-3 font-medium text-destructive">Failed to load branches</p>
+        <Button variant="outline" size="sm" onClick={() => refetch()} className="mt-4 gap-2">
+          <RotateCw className="h-4 w-4" />
+          Retry
+        </Button>
       </Card>
     )
   }
@@ -73,14 +79,18 @@ export function BranchList({ organizationId, className }: BranchListProps) {
   }
 
   return (
-    <div className={cn("space-y-4", className)}>
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-lg font-semibold">Branches</h3>
-          <p className="text-sm text-muted-foreground">Manage your organization branches</p>
+      <div className={cn("space-y-4", className)}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <GitBranch className="h-4 w-4 text-muted-foreground" />
+            <h3 className="text-base font-semibold">Branches</h3>
+            <Badge variant="outline">{total}</Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">Operating locations owned by this organization.</p>
         </div>
         <PermissionGuard permission="org.branch.create">
-          <Button onClick={() => setShowCreateForm(true)} className="gap-2" size="sm">
+          <Button onClick={() => setShowCreateForm(true)} className="w-full gap-2 sm:w-auto" size="sm">
             <Plus className="h-4 w-4" />
             Add Branch
           </Button>
@@ -89,7 +99,11 @@ export function BranchList({ organizationId, className }: BranchListProps) {
 
       {branches.length === 0 ? (
         <Card className="p-8 text-center">
-          <p className="text-muted-foreground">No branches found</p>
+          <GitBranch className="mx-auto h-10 w-10 text-muted-foreground/50" />
+          <p className="mt-3 font-medium">No branches yet</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+            Create branches for offices, shops, service points, or regional operating units.
+          </p>
           <PermissionGuard permission="org.branch.create">
             <Button onClick={() => setShowCreateForm(true)} className="mt-4 gap-2" variant="outline">
               <Plus className="h-4 w-4" />
@@ -98,7 +112,7 @@ export function BranchList({ organizationId, className }: BranchListProps) {
           </PermissionGuard>
         </Card>
       ) : (
-        <div className="rounded-md border">
+        <div className="overflow-hidden rounded-md border bg-background">
           <Table>
             <TableHeader>
               <TableRow>
@@ -114,9 +128,9 @@ export function BranchList({ organizationId, className }: BranchListProps) {
                 <TableRow key={branch.id}>
                   <TableCell>
                     <div>
-                      <p className="font-medium">{branch.name}</p>
+                      <p className="font-medium leading-none">{branch.name}</p>
                       {branch.is_headquarters && (
-                        <Badge variant="outline" className="text-xs">
+                        <Badge variant="outline" className="mt-2 text-xs">
                           HQ
                         </Badge>
                       )}
@@ -126,13 +140,12 @@ export function BranchList({ organizationId, className }: BranchListProps) {
                     <code className="rounded bg-muted px-2 py-1 text-xs">{branch.code}</code>
                   </TableCell>
                   <TableCell>
-                    <div className="space-y-1 text-sm">
-                      {branch.city && branch.state && (
-                        <span>
-                          {branch.city}, {branch.state}
-                        </span>
-                      )}
-                      {branch.country && <span className="text-muted-foreground">{branch.country}</span>}
+                    <div className="flex items-start gap-2 text-sm">
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <div>
+                        <p>{[branch.city, branch.state].filter(Boolean).join(", ") || "Not specified"}</p>
+                        {branch.country && <p className="text-xs text-muted-foreground">{branch.country}</p>}
+                      </div>
                     </div>
                   </TableCell>
                   <TableCell>
@@ -142,7 +155,12 @@ export function BranchList({ organizationId, className }: BranchListProps) {
                   </TableCell>
                   <TableCell className="text-right">
                     <PermissionGuard permission="org.branch.update">
-                      <Button variant="ghost" size="icon" onClick={() => setEditingBranchId(branch.id)}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setEditingBranchId(branch.id)}
+                        aria-label={`Edit ${branch.name}`}
+                      >
                         <Edit className="h-4 w-4" />
                       </Button>
                     </PermissionGuard>
@@ -153,6 +171,7 @@ export function BranchList({ organizationId, className }: BranchListProps) {
           </Table>
         </div>
       )}
+
     </div>
   )
 }

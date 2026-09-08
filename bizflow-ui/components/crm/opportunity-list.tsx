@@ -41,7 +41,7 @@ import {
 import { useOpportunities, useDeleteOpportunity, useWinOpportunity, useLoseOpportunity } from "@/features/crm/hooks"
 import { OPPORTUNITY_STAGE_COLORS, OPPORTUNITY_STAGES, CRM_ROUTES } from "@/features/crm/constants"
 import { useOrganizationStore } from "@/stores"
-import { cn, formatDate, formatCurrency, useDebounce } from "@/lib"
+import { cn, formatDate, formatCurrency } from "@/lib"
 
 interface OpportunityListProps {
   className?: string
@@ -54,13 +54,11 @@ export function OpportunityList({ className }: OpportunityListProps) {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [stage, setStage] = useState<string>("")
   const [search, setSearch] = useState("")
-  const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useOpportunities({
-    organizationId: currentOrganization?.id || "",
-    page,
-    pageSize,
+  const { data, isLoading, isError } = useOpportunities(currentOrganization?.id || "", {
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     stage: stage || undefined,
   })
 
@@ -80,11 +78,11 @@ export function OpportunityList({ className }: OpportunityListProps) {
   }
 
   const handleWin = (id: string) => {
-    winMutation.mutate({ id })
+    winMutation.mutate({ id, data: {} })
   }
 
   const handleLose = (id: string) => {
-    loseMutation.mutate({ id, lossReason: "Lost to competitor" })
+    loseMutation.mutate({ id, data: { loss_reason: "Lost to competitor" } })
   }
 
   if (isLoading) {
@@ -194,7 +192,7 @@ export function OpportunityList({ className }: OpportunityListProps) {
                     <TableRow
                       key={opportunity.id}
                       className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => router.push(`${CRM_ROUTES.OPPORTUNITIES}/${opportunity.id}`)}
+                      onClick={() => router.push(CRM_ROUTES.OPPORTUNITY_DETAIL(opportunity.id))}
                     >
                       <TableCell className="font-medium">
                         {opportunity.name}
@@ -220,7 +218,7 @@ export function OpportunityList({ className }: OpportunityListProps) {
                       <TableCell>{opportunity.expected_close_date ? formatDate(opportunity.expected_close_date) : "-"}</TableCell>
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-1">
-                          {opportunity.stage !== "closed_won" && opportunity.stage !== "closed_lost" && (
+                          {opportunity.stage !== "CLOSED_WON" && opportunity.stage !== "CLOSED_LOST" && (
                             <>
                               <Button
                                 variant="ghost"
@@ -247,11 +245,11 @@ export function OpportunityList({ className }: OpportunityListProps) {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.OPPORTUNITIES}/${opportunity.id}`)}>
+                              <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.OPPORTUNITY_DETAIL(opportunity.id))}>
                                 <Eye className="mr-2 h-4 w-4" />
                                 View
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.OPPORTUNITIES}/${opportunity.id}/edit`)}>
+                              <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.OPPORTUNITY_EDIT(opportunity.id))}>
                                 <Edit className="mr-2 h-4 w-4" />
                                 Edit
                               </DropdownMenuItem>

@@ -1,5 +1,3 @@
-import type { User } from "@/types/api.types"
-
 // ===== Request Types =====
 export interface LoginRequest {
   identifier: string
@@ -45,6 +43,22 @@ export interface VerifyEmailRequest {
 }
 
 // ===== Response Types =====
+export interface User {
+  id: string
+  email: string | null
+  phone_number: string | null
+  full_name: string | null
+  avatar_url: string | null
+  status: string
+  role?: string | null
+  is_superuser: boolean
+  email_verified_at: string | null
+  phone_verified_at: string | null
+  phone_verification_status: string
+  last_login_at: string | null
+  created_at: string
+}
+
 export interface LoginResponse {
   access_token: string
   refresh_token: string
@@ -52,6 +66,13 @@ export interface LoginResponse {
   expires_in: number
   login_method?: string | null
   user?: User | null
+}
+
+export interface TokenRefreshResponse {
+  access_token: string
+  refresh_token: string | null
+  token_type: string
+  expires_in: number
 }
 
 export interface RegisterResponse {
@@ -97,5 +118,7 @@ export interface VerifyPhoneResponse {
 
 export interface ConfirmPhoneResponse {
   message: string
+  phone_number: string
+  expires_in_seconds: number
   verified?: boolean
 }

@@ -26,14 +26,13 @@ import {
 import {
   createLeadSchema,
   updateLeadSchema,
-  type CreateLeadFormValues,
-  type UpdateLeadFormValues,
+  type CreateLead,
+  type UpdateLead,
 } from "@/features/crm/schemas"
 import { useCreateLead, useUpdateLead } from "@/features/crm/hooks"
 import { LEAD_STATUSES, LEAD_SOURCES, CRM_ROUTES } from "@/features/crm/constants"
-import type { Lead } from "@/features/crm/types"
+import type { Lead } from "@/features/crm/schemas"
 import { cn } from "@/lib/utils"
-import { useOrganizationStore } from "@/stores"
 
 interface LeadFormProps {
   className?: string
@@ -43,26 +42,25 @@ interface LeadFormProps {
 
 export function LeadForm({ className, initialData, isEditing = false }: LeadFormProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreateLead()
   const updateMutation = useUpdateLead()
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreateLeadFormValues | UpdateLeadFormValues>({
-    resolver: zodResolver(isEditing ? updateLeadSchema : createLeadSchema),
+  const form = useForm<CreateLead | UpdateLead>({
+    resolver: zodResolver((isEditing ? updateLeadSchema : createLeadSchema) as never) as never,
     defaultValues: {
       company_name: initialData?.company_name || "",
       contact_name: initialData?.contact_name || "",
       email: initialData?.email || "",
       phone: initialData?.phone || "",
-      source: initialData?.source || "other",
-      status: initialData?.status || "new",
+      source: initialData?.source || "OTHER",
+      status: initialData?.status || "NEW",
       score: initialData?.score || 0,
       industry: initialData?.industry || "",
       company_size: initialData?.company_size || "",
       notes: initialData?.notes || "",
       assigned_to: initialData?.assigned_to || undefined,
-      metadata: initialData?.metadata || {},
+      metadata_: initialData?.metadata_ || null,
     },
   })
 
@@ -73,37 +71,32 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
         contact_name: initialData.contact_name,
         email: initialData.email || "",
         phone: initialData.phone || "",
-        source: initialData.source || "other",
-        status: initialData.status || "new",
+        source: initialData.source || "OTHER",
+        status: initialData.status || "NEW",
         score: initialData.score || 0,
         industry: initialData.industry || "",
         company_size: initialData.company_size || "",
         notes: initialData.notes || "",
         assigned_to: initialData.assigned_to || undefined,
-        metadata: initialData.metadata || {},
+        metadata_: initialData.metadata_ || null,
       })
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreateLeadFormValues | UpdateLeadFormValues) => {
-    const submitData = {
-      ...data,
-      organization_id: currentOrganization?.id,
-    }
-
+  const onSubmit = (data: CreateLead | UpdateLead) => {
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: submitData as UpdateLeadFormValues },
+        { id: initialData.id, data: data as UpdateLead },
         {
           onSuccess: () => {
-            router.push(`${CRM_ROUTES.LEADS}/${initialData.id}`)
+            router.push(CRM_ROUTES.LEAD_DETAIL(initialData.id))
           },
         }
       )
     } else {
-      createMutation.mutate(submitData as CreateLeadFormValues, {
+      createMutation.mutate(data as CreateLead, {
         onSuccess: (result) => {
-          router.push(`${CRM_ROUTES.LEADS}/${result.id}`)
+          router.push(CRM_ROUTES.LEAD_DETAIL(result.data.id))
         },
       })
     }
@@ -121,7 +114,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Company Name *</FormLabel>
                 <FormControl>
-                  <Input placeholder="Enter company name" disabled={isPending} {...field} />
+                  <Input placeholder="Enter company name" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -135,7 +128,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Contact Name *</FormLabel>
                 <FormControl>
-                  <Input placeholder="Contact person name" disabled={isPending} {...field} />
+                  <Input placeholder="Contact person name" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -152,7 +145,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Email</FormLabel>
                 <FormControl>
-                  <Input type="email" placeholder="lead@example.com" disabled={isPending} {...field} />
+                  <Input type="email" placeholder="lead@example.com" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -166,7 +159,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Phone</FormLabel>
                 <FormControl>
-                  <Input placeholder="+1234567890" disabled={isPending} {...field} />
+                  <Input placeholder="+1234567890" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -269,7 +262,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Industry</FormLabel>
                 <FormControl>
-                  <Input placeholder="Technology" disabled={isPending} {...field} />
+                  <Input placeholder="Technology" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -286,7 +279,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Company Size</FormLabel>
                 <FormControl>
-                  <Input placeholder="1-10, 11-50, 51-200, 201-500, 500+" disabled={isPending} {...field} />
+                  <Input placeholder="1-10, 11-50, 51-200, 201-500, 500+" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -300,7 +293,7 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormItem>
                 <FormLabel>Assigned To</FormLabel>
                 <FormControl>
-                  <Input placeholder="User ID" disabled={isPending} {...field} />
+                  <Input placeholder="User ID" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -317,9 +310,10 @@ export function LeadForm({ className, initialData, isEditing = false }: LeadForm
               <FormControl>
                 <Textarea
                   placeholder="Additional notes about the lead"
-                  className="min-h-[100px]"
+                  className="min-h-24"
                   disabled={isPending}
                   {...field}
+                  value={String(field.value ?? "")}
                 />
               </FormControl>
               <FormMessage />

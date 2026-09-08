@@ -4,10 +4,8 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import {
-  User,
   Mail,
   Phone,
-  Building2,
   MapPin,
   Globe,
   Edit,
@@ -156,7 +154,7 @@ export function CustomerDetail({ id }: CustomerDetailProps) {
         </div>
         <div className="flex gap-2">
           <Button variant="outline" asChild>
-            <Link href={`${CRM_ROUTES.CUSTOMER_DETAIL(customer.id)}/edit`}>
+            <Link href={CRM_ROUTES.CUSTOMER_EDIT(customer.id)}>
               <Edit className="mr-2 h-4 w-4" />
               Edit
             </Link>
@@ -236,9 +234,6 @@ export function CustomerDetail({ id }: CustomerDetailProps) {
                 <MapPin className="mt-0.5 h-4 w-4 text-muted-foreground" />
                 <div>
                   <p className="text-sm">{fullAddress}</p>
-                  {customer.tax_id && (
-                    <p className="text-sm text-muted-foreground">Tax ID: {customer.tax_id}</p>
-                  )}
                 </div>
               </div>
             ) : (

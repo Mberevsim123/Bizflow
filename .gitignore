@@ -48,3 +48,7 @@ uploads/
 .DS_Store
 .vscode/
 .idea/
+
+# Generated artifacts
+.coverage
+*.tsbuildinfo

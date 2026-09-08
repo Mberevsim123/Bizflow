@@ -13,7 +13,8 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.common.enums import SalesOrderStatus, InvoiceStatus
+from app.common.enums import InvoiceStatus, SalesOrderStatus
+from app.common.utils import utc_now
 from app.core.exceptions import ResourceNotFoundError
 from app.core.logging import get_logger
 from app.modules.sales.models import (
@@ -46,24 +47,47 @@ class SalesQuotationRepository:
         logger.info("sales_quotation_created", quotation_id=str(quotation.id))
         return quotation
 
-    async def get_by_id(self, quotation_id: UUID) -> Optional[SalesQuotation]:
-        """Get a quotation by ID."""
+    async def get_by_id(
+        self,
+        quotation_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SalesQuotation]:
+        """Get a quotation by ID with optional tenant scope."""
         stmt = select(SalesQuotation).where(SalesQuotation.id == quotation_id)
+        if organization_id:
+            stmt = stmt.where(SalesQuotation.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(SalesQuotation.customer),
+            selectinload(SalesQuotation.items).selectinload(SalesQuotationItem.product),
+            selectinload(SalesQuotation.items).selectinload(SalesQuotationItem.variant),
+            selectinload(SalesQuotation.created_by_user),
+            selectinload(SalesQuotation.approved_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, quotation_id: UUID) -> SalesQuotation:
+    async def get_by_id_or_raise(
+        self,
+        quotation_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> SalesQuotation:
         """Get a quotation by ID or raise ResourceNotFoundError."""
-        quotation = await self.get_by_id(quotation_id)
+        quotation = await self.get_by_id(quotation_id, organization_id)
         if quotation is None:
             raise ResourceNotFoundError("SalesQuotation", str(quotation_id))
         return quotation
 
-    async def get_by_number(self, quotation_number: str) -> Optional[SalesQuotation]:
-        """Get a quotation by number."""
+    async def get_by_number(
+        self,
+        quotation_number: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SalesQuotation]:
+        """Get a quotation by number with optional tenant scope."""
         stmt = select(SalesQuotation).where(
             SalesQuotation.quotation_number == quotation_number
         )
+        if organization_id:
+            stmt = stmt.where(SalesQuotation.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -146,22 +170,47 @@ class SalesOrderRepository:
         logger.info("sales_order_created", order_id=str(order.id))
         return order
 
-    async def get_by_id(self, order_id: UUID) -> Optional[SalesOrder]:
-        """Get an order by ID."""
+    async def get_by_id(
+        self,
+        order_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SalesOrder]:
+        """Get an order by ID with optional tenant scope."""
         stmt = select(SalesOrder).where(SalesOrder.id == order_id)
+        if organization_id:
+            stmt = stmt.where(SalesOrder.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(SalesOrder.customer),
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.product),
+            selectinload(SalesOrder.items).selectinload(SalesOrderItem.variant),
+            selectinload(SalesOrder.invoices),
+            selectinload(SalesOrder.fulfillments),
+            selectinload(SalesOrder.created_by_user),
+            selectinload(SalesOrder.approved_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, order_id: UUID) -> SalesOrder:
+    async def get_by_id_or_raise(
+        self,
+        order_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> SalesOrder:
         """Get an order by ID or raise ResourceNotFoundError."""
-        order = await self.get_by_id(order_id)
+        order = await self.get_by_id(order_id, organization_id)
         if order is None:
             raise ResourceNotFoundError("SalesOrder", str(order_id))
         return order
 
-    async def get_by_number(self, order_number: str) -> Optional[SalesOrder]:
-        """Get an order by number."""
+    async def get_by_number(
+        self,
+        order_number: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SalesOrder]:
+        """Get an order by number with optional tenant scope."""
         stmt = select(SalesOrder).where(SalesOrder.order_number == order_number)
+        if organization_id:
+            stmt = stmt.where(SalesOrder.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -223,12 +272,14 @@ class SalesOrderRepository:
 
     async def get_by_customer(
         self,
+        organization_id: UUID,
         customer_id: UUID,
         limit: int = 100,
         offset: int = 0,
     ) -> Tuple[list[SalesOrder], int]:
         """Get orders for a customer."""
         conditions = [
+            SalesOrder.organization_id == organization_id,
             SalesOrder.customer_id == customer_id,
             SalesOrder.status != SalesOrderStatus.CANCELLED,
         ]
@@ -318,22 +369,45 @@ class InvoiceRepository:
         logger.info("invoice_created", invoice_id=str(invoice.id))
         return invoice
 
-    async def get_by_id(self, invoice_id: UUID) -> Optional[Invoice]:
-        """Get an invoice by ID."""
+    async def get_by_id(
+        self,
+        invoice_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Invoice]:
+        """Get an invoice by ID with optional tenant scope."""
         stmt = select(Invoice).where(Invoice.id == invoice_id)
+        if organization_id:
+            stmt = stmt.where(Invoice.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(Invoice.customer),
+            selectinload(Invoice.order),
+            selectinload(Invoice.items).selectinload(InvoiceItem.product),
+            selectinload(Invoice.items).selectinload(InvoiceItem.variant),
+            selectinload(Invoice.created_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, invoice_id: UUID) -> Invoice:
+    async def get_by_id_or_raise(
+        self,
+        invoice_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Invoice:
         """Get an invoice by ID or raise ResourceNotFoundError."""
-        invoice = await self.get_by_id(invoice_id)
+        invoice = await self.get_by_id(invoice_id, organization_id)
         if invoice is None:
             raise ResourceNotFoundError("Invoice", str(invoice_id))
         return invoice
 
-    async def get_by_number(self, invoice_number: str) -> Optional[Invoice]:
-        """Get an invoice by number."""
+    async def get_by_number(
+        self,
+        invoice_number: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Invoice]:
+        """Get an invoice by number with optional tenant scope."""
         stmt = select(Invoice).where(Invoice.invoice_number == invoice_number)
+        if organization_id:
+            stmt = stmt.where(Invoice.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -396,13 +470,14 @@ class InvoiceRepository:
 
     async def get_by_customer(
         self,
+        organization_id: UUID,
         customer_id: UUID,
         limit: int = 100,
         offset: int = 0,
         include_paid: bool = False,
     ) -> Tuple[list[Invoice], int]:
         """Get invoices for a customer."""
-        conditions = [Invoice.customer_id == customer_id]
+        conditions = [Invoice.organization_id == organization_id, Invoice.customer_id == customer_id]
         if not include_paid:
             conditions.append(Invoice.status != InvoiceStatus.PAID)
 
@@ -422,7 +497,7 @@ class InvoiceRepository:
 
     async def get_overdue(self, organization_id: UUID) -> list[Invoice]:
         """Get overdue invoices."""
-        now = datetime.utcnow()
+        now = utc_now()
         stmt = select(Invoice).where(
             Invoice.organization_id == organization_id,
             Invoice.due_date < now,
@@ -456,24 +531,48 @@ class OrderFulfillmentRepository:
         logger.info("order_fulfillment_created", fulfillment_id=str(fulfillment.id))
         return fulfillment
 
-    async def get_by_id(self, fulfillment_id: UUID) -> Optional[OrderFulfillment]:
-        """Get a fulfillment by ID."""
+    async def get_by_id(
+        self,
+        fulfillment_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[OrderFulfillment]:
+        """Get a fulfillment by ID with optional tenant scope."""
         stmt = select(OrderFulfillment).where(OrderFulfillment.id == fulfillment_id)
+        if organization_id:
+            stmt = stmt.where(OrderFulfillment.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(OrderFulfillment.order),
+            selectinload(OrderFulfillment.warehouse),
+            selectinload(OrderFulfillment.items).selectinload(FulfillmentItem.product),
+            selectinload(OrderFulfillment.items).selectinload(FulfillmentItem.variant),
+            selectinload(OrderFulfillment.created_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, fulfillment_id: UUID) -> OrderFulfillment:
+    async def get_by_id_or_raise(
+        self,
+        fulfillment_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> OrderFulfillment:
         """Get a fulfillment by ID or raise ResourceNotFoundError."""
-        fulfillment = await self.get_by_id(fulfillment_id)
+        fulfillment = await self.get_by_id(fulfillment_id, organization_id)
         if fulfillment is None:
             raise ResourceNotFoundError("OrderFulfillment", str(fulfillment_id))
         return fulfillment
 
-    async def get_by_order(self, order_id: UUID) -> list[OrderFulfillment]:
-        """Get all fulfillments for an order."""
+    async def get_by_order(
+        self,
+        order_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[OrderFulfillment]:
+        """Get all fulfillments for an order with optional tenant scope."""
         stmt = select(OrderFulfillment).where(
             OrderFulfillment.order_id == order_id,
-        ).order_by(OrderFulfillment.created_at.desc())
+        )
+        if organization_id:
+            stmt = stmt.where(OrderFulfillment.organization_id == organization_id)
+        stmt = stmt.order_by(OrderFulfillment.created_at.desc())
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 

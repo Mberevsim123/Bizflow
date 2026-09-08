@@ -2,9 +2,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import Link from "next/link"
 import {
-  Edit,
   Trash2,
   ArrowLeft,
   Calendar,
@@ -134,12 +132,6 @@ export function QuotationDetail({ id }: QuotationDetailProps) {
               Convert to Order
             </Button>
           )}
-          <Button variant="outline" asChild>
-            <Link href={`${SALES_ROUTES.QUOTATION_DETAIL(quotation.id)}/edit`}>
-              <Edit className="mr-2 h-4 w-4" />
-              Edit
-            </Link>
-          </Button>
           <Button
             variant="destructive"
             onClick={() => setShowDeleteDialog(true)}

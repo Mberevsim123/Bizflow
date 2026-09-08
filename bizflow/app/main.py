@@ -28,7 +28,7 @@ from app.modules.access.routes import register_scope_validator
 from app.modules.access.service import AccessService
 from app.modules.ai.chat_routes import chat_router
 from app.modules.ai.routes import router as ai_system_router
-from app.modules.ai.tools import register_document_tools, register_read_tools
+from app.modules.ai.tools import register_read_tools
 
 logger = get_logger(__name__)
 
@@ -66,7 +66,6 @@ async def lifespan(app: FastAPI):
     # Register AI tools (Domain Read + Document Intelligence RAG Tools)
     try:
         register_read_tools()
-        register_document_tools()
         logger.info("ai_tools_registered")
     except Exception as e:
         logger.warning("Failed to register AI tools", error=str(e))

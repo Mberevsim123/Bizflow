@@ -29,10 +29,25 @@ from app.core.database import Base
 from app.core.security import hash_password, verify_password
 
 if TYPE_CHECKING:
-    from app.modules.organization.models import Organization, OrganizationMembership
+    from app.modules.organization.models import OrganizationMembership
 
 
 E164_REGEX = r"^\+[1-9]\d{6,14}$"
+
+
+def validate_password_strength(password: str) -> str:
+    """Validate BizFlow's baseline password policy."""
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters long")
+    if not re.search(r"[A-Z]", password):
+        raise ValueError("Password must contain at least one uppercase letter")
+    if not re.search(r"[a-z]", password):
+        raise ValueError("Password must contain at least one lowercase letter")
+    if not re.search(r"[0-9]", password):
+        raise ValueError("Password must contain at least one digit")
+    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
+        raise ValueError("Password must contain at least one special character")
+    return password
 
 
 def normalize_email(email: str | None) -> str | None:
@@ -123,8 +138,7 @@ class User(Base):
         if not norm_email and not norm_phone:
             raise ValueError("At least one valid identifier (email or phone) must be provided")
 
-        if not password:
-            raise ValueError("Password cannot be empty")
+        validate_password_strength(password)
 
         return cls(
             email=norm_email,
@@ -215,8 +229,7 @@ class User(Base):
 
     def change_password(self, new_password: str) -> None:
         """Change user password."""
-        if not new_password:
-            raise ValueError("Password cannot be empty")
+        validate_password_strength(new_password)
         self.password_hash = hash_password(new_password)
 
     def _sync_status(self) -> None:

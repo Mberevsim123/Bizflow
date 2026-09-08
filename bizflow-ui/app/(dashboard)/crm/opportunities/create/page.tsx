@@ -8,11 +8,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 export default function CreateOpportunityPage() {
   const { currentOrganization } = useOrganizationStore()
 
-  const { data: customersData, isLoading } = useCustomers({
-    organizationId: currentOrganization?.id || "",
-    page: 1,
-    pageSize: 100,
-  })
+  const { data: customersData, isLoading } = useCustomers(
+    currentOrganization?.id || "",
+    { limit: 100, offset: 0 },
+  )
 
   const customers = customersData?.items || []
 

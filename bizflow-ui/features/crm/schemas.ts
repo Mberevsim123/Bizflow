@@ -1,54 +1,106 @@
-// schemas.ts
+// ============================================================
+// FILE: features/crm/schemas.ts
+// ============================================================
+
 import { z } from "zod";
 
 // ============================================================================
-// Enums (Matching API exactly)
+// Type Definitions for Validation Rules
 // ============================================================================
 
-export const CustomerTypeEnum = z.enum(["business", "individual", "non_profit", "government"]);
-export const CustomerStatusEnum = z.enum(["active", "inactive", "lead", "prospect", "churned"]);
+/** Common validation messages */
+const VALIDATION_MESSAGES = {
+  required: (field: string) => `${field} is required`,
+  invalidEmail: "Invalid email address format",
+  invalidUrl: "Invalid URL format",
+  invalidUuid: "Invalid ID format",
+  positive: "Must be a positive number",
+  min: (field: string, min: number) => `${field} must be at least ${min}`,
+  max: (field: string, max: number) => `${field} must be at most ${max}`,
+  minLength: (field: string, min: number) => `${field} must be at least ${min} characters`,
+  maxLength: (field: string, max: number) => `${field} must be at most ${max} characters`,
+};
+
+// ============================================================================
+// Enums (Matching Backend EXACTLY - UPPERCASE)
+// ============================================================================
+
+export const CustomerTypeEnum = z.enum(["BUSINESS", "INDIVIDUAL"]);
+
+export const CustomerStatusEnum = z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]);
+
 export const PaymentTermsEnum = z.enum([
-  "net_15", "net_30", "net_45", "net_60", 
-  "due_on_receipt", "cod", "prepaid", "letter_of_credit"
+  "NET_15", "NET_30", "NET_45", "NET_60", "NET_90", "COD", "PREPAID"
 ]);
-export const LeadStatusEnum = z.enum(["new", "contacted", "qualified", "unqualified", "converted", "lost"]);
+
+export const LeadStatusEnum = z.enum([
+  "NEW", "CONTACTED", "QUALIFIED", "UNQUALIFIED", "NEGOTIATING", "CONVERTED"
+]);
+
 export const LeadSourceEnum = z.enum([
-  "website", "referral", "social_media", "email_campaign", 
-  "event", "cold_call", "advertisement", "partner", "other"
+  "WEBSITE", "REFERRAL", "SOCIAL_MEDIA", "EVENT", "EMAIL", "COLD_CALL", "PARTNER", "OTHER"
 ]);
+
 export const OpportunityStageEnum = z.enum([
-  "prospecting", "qualification", "needs_analysis", "value_proposition",
-  "decision_maker", "proposal", "negotiation", "closing", 
-  "closed_won", "closed_lost"
+  "PROSPECTING", "QUALIFICATION", "NEEDS_ANALYSIS", "VALUE_PROPOSITION",
+  "DECISION_MAKERS", "PROPOSAL", "NEGOTIATION", "CLOSED_WON", "CLOSED_LOST"
 ]);
+
 export const CommunicationTypeEnum = z.enum([
-  "email", "phone_call", "meeting", "sms", "letter", "note", "task", "other"
+  "EMAIL", "PHONE", "MEETING", "CHAT", "NOTE", "LETTER", "SMS"
 ]);
-export const CommunicationDirectionEnum = z.enum(["inbound", "outbound"]);
+
+export const CommunicationDirectionEnum = z.enum(["INBOUND", "OUTBOUND"]);
+
 export const ActivityTypeEnum = z.enum([
-  "call", "email", "meeting", "task", "reminder", 
-  "follow_up", "demo", "presentation", "review", "other"
+  "CALL", "MEETING", "TASK", "EMAIL", "DEMO", "FOLLOWUP", "OTHER"
 ]);
-export const ActivityStatusEnum = z.enum(["pending", "in_progress", "completed", "cancelled", "deferred"]);
+
+export const ActivityStatusEnum = z.enum([
+  "PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED", "DEFERRED"
+]);
+
 export const ActivityPriorityEnum = z.enum(["low", "medium", "high", "urgent"]);
 
 // ============================================================================
-// Helper
+// Helper Functions
 // ============================================================================
 
 const metadata = () => z.record(z.unknown()).nullable().optional();
+
+const uuid = () => z.string().uuid(VALIDATION_MESSAGES.invalidUuid);
+
+const datetime = (required = true) => 
+  required 
+    ? z.string().datetime({ offset: true })
+    : z.string().datetime({ offset: true }).nullable().optional();
+
+const email = (required = false) => 
+  required
+    ? z.string().email(VALIDATION_MESSAGES.invalidEmail)
+    : z.string().email(VALIDATION_MESSAGES.invalidEmail).nullable().optional();
+
+const url = (required = false) =>
+  required
+    ? z.string().url(VALIDATION_MESSAGES.invalidUrl)
+    : z.string().url(VALIDATION_MESSAGES.invalidUrl).nullable().optional();
+
+const positiveNumber = (required = false) =>
+  required
+    ? z.number().positive(VALIDATION_MESSAGES.positive)
+    : z.number().positive(VALIDATION_MESSAGES.positive).nullable().optional();
 
 // ============================================================================
 // Base Entity Schema
 // ============================================================================
 
 export const baseEntitySchema = z.object({
-  id: z.string().uuid(),
-  organization_id: z.string().uuid(),
+  id: uuid(),
+  organization_id: uuid(),
   metadata_: metadata(),
-  created_at: z.string().datetime(),
-  updated_at: z.string().datetime(),
-});
+  created_at: datetime(),
+  updated_at: datetime(),
+}).strict();
 
 // ============================================================================
 // Customer Schemas
@@ -56,29 +108,493 @@ export const baseEntitySchema = z.object({
 
 export const customerSchema = baseEntitySchema.extend({
   customer_type: CustomerTypeEnum,
-  company_name: z.string().nullable(),
-  display_name: z.string(),
-  email: z.string().email().nullable(),
-  phone: z.string().nullable(),
-  tax_id: z.string().nullable(),
-  website: z.string().url().nullable(),
-  industry: z.string().nullable(),
-  employee_count: z.number().int().positive().nullable(),
-  annual_revenue: z.number().positive().nullable(),
+  display_name: z.string().min(1, VALIDATION_MESSAGES.required("Display name")),
+  company_name: z.string().nullable().optional(),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  website: url(false),
+  industry: z.string().nullable().optional(),
+  employee_count: z.number().int().min(0, VALIDATION_MESSAGES.min("Employee count", 0)).nullable().optional(),
+  annual_revenue: positiveNumber(false),
   status: CustomerStatusEnum,
-  payment_terms: PaymentTermsEnum.nullable(),
-  credit_limit: z.number().positive().nullable(),
-  credit_balance: z.number(),
-  address_line1: z.string().nullable(),
-  address_line2: z.string().nullable(),
-  city: z.string().nullable(),
-  state: z.string().nullable(),
-  country: z.string().nullable(),
-  postal_code: z.string().nullable(),
-  billing_address: z.record(z.unknown()).nullable(),
-  shipping_address: z.record(z.unknown()).nullable(),
-  deleted_at: z.string().datetime().nullable(),
+  payment_terms: PaymentTermsEnum.nullable().optional(),
+  credit_limit: positiveNumber(false),
+  credit_balance: z.number().default(0),
+  address_line1: z.string().nullable().optional(),
+  address_line2: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
+  state: z.string().nullable().optional(),
+  country: z.string().nullable().optional(),
+  postal_code: z.string().nullable().optional(),
+  billing_address: z.record(z.unknown()).nullable().optional(),
+  shipping_address: z.record(z.unknown()).nullable().optional(),
+  deleted_at: datetime(false),
+}).strict();
+
+// ============================================================================
+// Customer Request Schemas
+// ============================================================================
+
+export const createCustomerSchema = z.object({
+  customer_type: CustomerTypeEnum.default("BUSINESS"),
+  display_name: z.string().min(1, VALIDATION_MESSAGES.required("Display name")),
+  company_name: z.string().nullable().optional(),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  website: url(false),
+  industry: z.string().nullable().optional(),
+  employee_count: z.number().int().min(0, VALIDATION_MESSAGES.min("Employee count", 0)).nullable().optional(),
+  annual_revenue: positiveNumber(false),
+  status: CustomerStatusEnum.default("ACTIVE"),
+  payment_terms: PaymentTermsEnum.nullable().optional(),
+  credit_limit: positiveNumber(false),
+  address_line1: z.string().nullable().optional(),
+  address_line2: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
+  state: z.string().nullable().optional(),
+  country: z.string().nullable().optional(),
+  postal_code: z.string().nullable().optional(),
+  billing_address: z.record(z.unknown()).nullable().optional(),
+  shipping_address: z.record(z.unknown()).nullable().optional(),
+  metadata_: metadata(),
+}).strict();
+
+export const updateCustomerSchema = createCustomerSchema.partial().strict();
+
+// ============================================================================
+// Supplier Schemas
+// ============================================================================
+
+export const supplierSchema = baseEntitySchema.extend({
+  company_name: z.string().min(1, VALIDATION_MESSAGES.required("Company name")),
+  display_name: z.string().min(1, VALIDATION_MESSAGES.required("Display name")),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  website: url(false),
+  industry: z.string().nullable().optional(),
+  status: CustomerStatusEnum,
+  payment_terms: PaymentTermsEnum.nullable().optional(),
+  lead_time_days: z.number().int().min(0, VALIDATION_MESSAGES.min("Lead time", 0)).nullable().optional(),
+  address_line1: z.string().nullable().optional(),
+  address_line2: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
+  state: z.string().nullable().optional(),
+  country: z.string().nullable().optional(),
+  postal_code: z.string().nullable().optional(),
+  deleted_at: datetime(false),
+}).strict();
+
+export const createSupplierSchema = z.object({
+  company_name: z.string().min(1, VALIDATION_MESSAGES.required("Company name")),
+  display_name: z.string().nullable().optional(),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  website: url(false),
+  industry: z.string().nullable().optional(),
+  status: CustomerStatusEnum.default("ACTIVE"),
+  payment_terms: PaymentTermsEnum.nullable().optional(),
+  lead_time_days: z.number().int().min(0, VALIDATION_MESSAGES.min("Lead time", 0)).nullable().optional(),
+  address_line1: z.string().nullable().optional(),
+  address_line2: z.string().nullable().optional(),
+  city: z.string().nullable().optional(),
+  state: z.string().nullable().optional(),
+  country: z.string().nullable().optional(),
+  postal_code: z.string().nullable().optional(),
+  metadata_: metadata(),
+}).strict();
+
+export const updateSupplierSchema = createSupplierSchema.partial().strict();
+
+// ============================================================================
+// Contact Schemas
+// ============================================================================
+
+export const contactSchema = baseEntitySchema.extend({
+  customer_id: uuid().nullable().optional(),
+  supplier_id: uuid().nullable().optional(),
+  first_name: z.string().min(1, VALIDATION_MESSAGES.required("First name")),
+  last_name: z.string().min(1, VALIDATION_MESSAGES.required("Last name")),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  mobile: z.string().nullable().optional(),
+  job_title: z.string().nullable().optional(),
+  department: z.string().nullable().optional(),
+  is_primary: z.boolean().default(false),
+  is_active: z.boolean().default(true),
+  preferred_contact_method: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+}).strict();
+
+// Base contact object without refine for update
+const contactBaseSchema = z.object({
+  customer_id: uuid().nullable().optional(),
+  supplier_id: uuid().nullable().optional(),
+  first_name: z.string().min(1, VALIDATION_MESSAGES.required("First name")),
+  last_name: z.string().min(1, VALIDATION_MESSAGES.required("Last name")),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  mobile: z.string().nullable().optional(),
+  job_title: z.string().nullable().optional(),
+  department: z.string().nullable().optional(),
+  is_primary: z.boolean().default(false),
+  is_active: z.boolean().default(true),
+  preferred_contact_method: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  metadata_: metadata(),
+}).strict();
+
+export const createContactSchema = contactBaseSchema.refine(
+  (data) => Boolean(data.customer_id) !== Boolean(data.supplier_id),
+  {
+    message: "Exactly one of customer_id or supplier_id must be provided",
+    path: ["customer_id"],
+  }
+);
+
+export const updateContactSchema = contactBaseSchema.partial();
+
+// ============================================================================
+// Lead Schemas
+// ============================================================================
+
+export const leadSchema = baseEntitySchema.extend({
+  assigned_to: uuid().nullable().optional(),
+  company_name: z.string().min(1, VALIDATION_MESSAGES.required("Company name")),
+  contact_name: z.string().min(1, VALIDATION_MESSAGES.required("Contact name")),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  source: LeadSourceEnum,
+  status: LeadStatusEnum,
+  score: z.number().int().min(0, VALIDATION_MESSAGES.min("Score", 0)).max(100, VALIDATION_MESSAGES.max("Score", 100)),
+  industry: z.string().nullable().optional(),
+  company_size: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  converted_at: datetime(false),
+  converted_customer_id: uuid().nullable().optional(),
+}).strict();
+
+// Base lead object without refine for update
+const leadBaseSchema = z.object({
+  assigned_to: uuid().nullable().optional(),
+  company_name: z.string().min(1, VALIDATION_MESSAGES.required("Company name")),
+  contact_name: z.string().min(1, VALIDATION_MESSAGES.required("Contact name")),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  source: LeadSourceEnum.default("OTHER"),
+  status: LeadStatusEnum.default("NEW"),
+  score: z.number().int().min(0, VALIDATION_MESSAGES.min("Score", 0)).max(100, VALIDATION_MESSAGES.max("Score", 100)).default(0),
+  industry: z.string().nullable().optional(),
+  company_size: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  metadata_: metadata(),
+}).strict();
+
+export const createLeadSchema = leadBaseSchema.refine(
+  (data) => data.status !== "CONVERTED",
+  {
+    message: "A lead cannot be created with status CONVERTED; use the convert endpoint instead",
+    path: ["status"],
+  }
+);
+
+// For update, we need a separate base without required fields
+const leadUpdateBaseSchema = z.object({
+  assigned_to: uuid().nullable().optional(),
+  company_name: z.string().nullable().optional(),
+  contact_name: z.string().nullable().optional(),
+  email: email(false),
+  phone: z.string().nullable().optional(),
+  source: LeadSourceEnum.optional(),
+  status: LeadStatusEnum.optional(),
+  score: z.number().int().min(0, VALIDATION_MESSAGES.min("Score", 0)).max(100, VALIDATION_MESSAGES.max("Score", 100)).optional(),
+  industry: z.string().nullable().optional(),
+  company_size: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  metadata_: metadata(),
+}).strict();
+
+export const updateLeadSchema = leadUpdateBaseSchema.refine(
+  (data) => data.status !== "CONVERTED",
+  {
+    message: "status cannot be set to CONVERTED directly; use the convert endpoint instead",
+    path: ["status"],
+  }
+);
+
+// ============================================================================
+// Lead Convert Schema
+// ============================================================================
+
+export const leadConvertSchema = z.object({
+  customer_data: createCustomerSchema,
+}).strict();
+
+// ============================================================================
+// Opportunity Schemas
+// ============================================================================
+
+export const opportunitySchema = baseEntitySchema.extend({
+  customer_id: uuid().nullable().optional(),
+  assigned_to: uuid().nullable().optional(),
+  name: z.string().min(1, VALIDATION_MESSAGES.required("Opportunity name")),
+  description: z.string().nullable().optional(),
+  stage: OpportunityStageEnum,
+  value: positiveNumber(false),
+  probability: z.number().min(0, VALIDATION_MESSAGES.min("Probability", 0)).max(100, VALIDATION_MESSAGES.max("Probability", 100)),
+  expected_close_date: datetime(false),
+  actual_close_date: datetime(false),
+  won_at: datetime(false),
+  lost_at: datetime(false),
+  loss_reason: z.string().nullable().optional(),
+}).strict();
+
+export const createOpportunitySchema = z.object({
+  customer_id: uuid().nullable().optional(),
+  assigned_to: uuid().nullable().optional(),
+  name: z.string().min(1, VALIDATION_MESSAGES.required("Opportunity name")),
+  description: z.string().nullable().optional(),
+  stage: OpportunityStageEnum.default("PROSPECTING"),
+  value: positiveNumber(false),
+  probability: z.number().int().min(0, VALIDATION_MESSAGES.min("Probability", 0)).max(100, VALIDATION_MESSAGES.max("Probability", 100)).default(0),
+  expected_close_date: datetime(false),
+  metadata_: metadata(),
+}).strict();
+
+export const updateOpportunitySchema = createOpportunitySchema.partial().extend({
+  loss_reason: z.string().nullable().optional(),
+}).strict();
+
+export const winOpportunitySchema = z.object({
+  actual_close_date: datetime(false),
+}).strict();
+
+export const loseOpportunitySchema = z.object({
+  loss_reason: z.string().min(1, VALIDATION_MESSAGES.required("Loss reason")),
+  actual_close_date: datetime(false),
+}).strict();
+
+// ============================================================================
+// Communication Schemas
+// ============================================================================
+
+export const communicationSchema = baseEntitySchema.extend({
+  customer_id: uuid().nullable().optional(),
+  supplier_id: uuid().nullable().optional(),
+  lead_id: uuid().nullable().optional(),
+  opportunity_id: uuid().nullable().optional(),
+  contact_id: uuid().nullable().optional(),
+  created_by: uuid().nullable().optional(),
+  communication_type: CommunicationTypeEnum,
+  direction: CommunicationDirectionEnum,
+  subject: z.string().nullable().optional(),
+  content: z.string().nullable().optional(),
+  scheduled_at: datetime(false),
+  occurred_at: datetime(false),
+  duration: z.number().int().min(0, VALIDATION_MESSAGES.min("Duration", 0)).nullable().optional(),
+}).strict();
+
+// Base communication object without refine
+const communicationBaseSchema = z.object({
+  customer_id: uuid().nullable().optional(),
+  supplier_id: uuid().nullable().optional(),
+  lead_id: uuid().nullable().optional(),
+  opportunity_id: uuid().nullable().optional(),
+  contact_id: uuid().nullable().optional(),
+  communication_type: CommunicationTypeEnum,
+  direction: CommunicationDirectionEnum.default("OUTBOUND"),
+  subject: z.string().nullable().optional(),
+  content: z.string().nullable().optional(),
+  scheduled_at: datetime(false),
+  occurred_at: datetime(false),
+  duration: z.number().int().min(0, VALIDATION_MESSAGES.min("Duration", 0)).nullable().optional(),
+  metadata_: metadata(),
+}).strict();
+
+export const createCommunicationSchema = communicationBaseSchema.refine(
+  (data) => {
+    const parents = [data.customer_id, data.supplier_id, data.lead_id, data.opportunity_id];
+    return parents.filter(Boolean).length === 1;
+  },
+  {
+    message: "Exactly one of customer_id, supplier_id, lead_id, or opportunity_id must be provided",
+    path: ["customer_id"],
+  }
+);
+
+// ============================================================================
+// Activity Schemas
+// ============================================================================
+
+export const activitySchema = baseEntitySchema.extend({
+  customer_id: uuid().nullable().optional(),
+  lead_id: uuid().nullable().optional(),
+  opportunity_id: uuid().nullable().optional(),
+  assigned_to: uuid().nullable().optional(),
+  created_by: uuid().nullable().optional(),
+  activity_type: ActivityTypeEnum,
+  subject: z.string().min(1, VALIDATION_MESSAGES.required("Subject")),
+  description: z.string().nullable().optional(),
+  status: ActivityStatusEnum,
+  priority: ActivityPriorityEnum,
+  due_date: datetime(false),
+  completed_at: datetime(false),
+}).strict();
+
+// Base activity object without refine
+const activityBaseSchema = z.object({
+  customer_id: uuid().nullable().optional(),
+  lead_id: uuid().nullable().optional(),
+  opportunity_id: uuid().nullable().optional(),
+  assigned_to: uuid().nullable().optional(),
+  activity_type: ActivityTypeEnum,
+  subject: z.string().min(1, VALIDATION_MESSAGES.required("Subject")),
+  description: z.string().nullable().optional(),
+  status: ActivityStatusEnum.default("PENDING"),
+  priority: ActivityPriorityEnum.default("medium"),
+  due_date: datetime(false),
+  metadata_: metadata(),
+}).strict();
+
+export const createActivitySchema = activityBaseSchema.refine(
+  (data) => {
+    const parents = [data.customer_id, data.lead_id, data.opportunity_id];
+    return parents.filter(Boolean).length === 1;
+  },
+  {
+    message: "Exactly one of customer_id, lead_id, or opportunity_id must be provided",
+    path: ["customer_id"],
+  }
+);
+
+export const updateActivitySchema = activityBaseSchema.partial();
+
+export const completeActivitySchema = z.object({
+  completed_at: datetime(false),
+}).strict();
+
+// ============================================================================
+// Note Schemas
+// ============================================================================
+
+export const noteSchema = baseEntitySchema.extend({
+  customer_id: uuid().nullable().optional(),
+  lead_id: uuid().nullable().optional(),
+  opportunity_id: uuid().nullable().optional(),
+  contact_id: uuid().nullable().optional(),
+  created_by: uuid().nullable().optional(),
+  title: z.string().nullable().optional(),
+  content: z.string().min(1, VALIDATION_MESSAGES.required("Content")),
+  is_private: z.boolean().default(false),
+  pinned: z.boolean().default(false),
+}).strict();
+
+// Base note object without refine
+const noteBaseSchema = z.object({
+  customer_id: uuid().nullable().optional(),
+  lead_id: uuid().nullable().optional(),
+  opportunity_id: uuid().nullable().optional(),
+  contact_id: uuid().nullable().optional(),
+  title: z.string().nullable().optional(),
+  content: z.string().min(1, VALIDATION_MESSAGES.required("Content")),
+  is_private: z.boolean().default(false),
+  pinned: z.boolean().default(false),
+  metadata_: metadata(),
+}).strict();
+
+export const createNoteSchema = noteBaseSchema.refine(
+  (data) => {
+    const parents = [data.customer_id, data.lead_id, data.opportunity_id, data.contact_id];
+    return parents.filter(Boolean).length === 1;
+  },
+  {
+    message: "Exactly one of customer_id, lead_id, opportunity_id, or contact_id must be provided",
+    path: ["customer_id"],
+  }
+);
+
+export const updateNoteSchema = noteBaseSchema.partial();
+
+// ============================================================================
+// Group Schemas
+// ============================================================================
+
+export const customerGroupSchema = baseEntitySchema.extend({
+  name: z.string().min(1, VALIDATION_MESSAGES.required("Group name")),
+  description: z.string().nullable().optional(),
+  is_active: z.boolean().default(true),
+  customer_count: z.number().int().min(0).optional(),
+}).strict();
+
+export const createGroupSchema = z.object({
+  name: z.string().min(1, VALIDATION_MESSAGES.required("Group name")),
+  description: z.string().nullable().optional(),
+  is_active: z.boolean().default(true),
+  metadata_: metadata(),
+}).strict();
+
+export const updateGroupSchema = createGroupSchema.partial().strict();
+
+export const customerGroupAddSchema = z.object({
+  customer_ids: z.array(uuid()).min(1, "At least one customer ID is required"),
+}).strict();
+
+// ============================================================================
+// Segment Schemas
+// ============================================================================
+
+export const customerSegmentCriteriaSchema = z.object({
+  status: CustomerStatusEnum.optional(),
+  customer_type: CustomerTypeEnum.optional(),
+  industry: z.string().optional(),
+  country: z.string().optional(),
+  annual_revenue: z.object({
+    min: positiveNumber(false),
+    max: positiveNumber(false),
+  }).optional(),
+  employee_count: z.object({
+    min: z.number().int().min(0).optional(),
+    max: z.number().int().min(0).optional(),
+  }).optional(),
+  credit_balance: z.object({
+    min: z.number().optional(),
+    max: z.number().optional(),
+  }).optional(),
+}).strict();
+
+export const customerSegmentSchema = baseEntitySchema.extend({
+  name: z.string().min(1, VALIDATION_MESSAGES.required("Segment name")),
+  description: z.string().nullable().optional(),
+  criteria: customerSegmentCriteriaSchema,
+  is_active: z.boolean().default(true),
+  customer_count: z.number().int().min(0).optional(),
+}).strict();
+
+export const createSegmentSchema = z.object({
+  name: z.string().min(1, VALIDATION_MESSAGES.required("Segment name")),
+  description: z.string().nullable().optional(),
+  criteria: customerSegmentCriteriaSchema,
+  is_active: z.boolean().default(true),
+  metadata_: metadata(),
+}).strict();
+
+export const updateSegmentSchema = createSegmentSchema.partial().strict();
+
+// ============================================================================
+// Pipeline Summary Schema
+// ============================================================================
+
+export const pipelineStageSummarySchema = z.object({
+  stage: OpportunityStageEnum,
+  count: z.number().int().min(0),
+  total_value: z.number().min(0),
+  weighted_value: z.number().min(0),
 });
+
+export const pipelineSummarySchema = z.array(pipelineStageSummarySchema);
+
+// ============================================================================
+// Customer Detail Schema (with relations)
+// ============================================================================
 
 export const customerDetailSchema = customerSchema.extend({
   contacts: z.array(z.lazy(() => contactSchema)),
@@ -91,383 +607,32 @@ export const customerDetailSchema = customerSchema.extend({
 });
 
 // ============================================================================
-// Supplier Schemas
+// Pagination Schemas
 // ============================================================================
 
-export const supplierSchema = baseEntitySchema.extend({
-  company_name: z.string(),
-  display_name: z.string(),
-  email: z.string().email().nullable(),
-  phone: z.string().nullable(),
-  tax_id: z.string().nullable(),
-  website: z.string().url().nullable(),
-  industry: z.string().nullable(),
-  status: CustomerStatusEnum,
-  payment_terms: PaymentTermsEnum.nullable(),
-  lead_time_days: z.number().int().positive().nullable(),
-  address_line1: z.string().nullable(),
-  address_line2: z.string().nullable(),
-  city: z.string().nullable(),
-  state: z.string().nullable(),
-  country: z.string().nullable(),
-  postal_code: z.string().nullable(),
-  deleted_at: z.string().datetime().nullable(),
+export const paginationParamsSchema = z.object({
+  limit: z.number().int().min(1).max(100).default(100).optional(),
+  offset: z.number().int().min(0).default(0).optional(),
 });
+
+export const paginatedResponseSchema = <T extends z.ZodType>(itemSchema: T) =>
+  z.object({
+    items: z.array(itemSchema),
+    total: z.number().int().min(0),
+    page: z.number().int().min(1),
+    page_size: z.number().int().min(1),
+    pages: z.number().int().min(1),
+  });
 
 // ============================================================================
-// Contact Schemas
+// API Response Schema
 // ============================================================================
 
-export const contactSchema = baseEntitySchema.extend({
-  customer_id: z.string().uuid().nullable(),
-  supplier_id: z.string().uuid().nullable(),
-  first_name: z.string(),
-  last_name: z.string(),
-  email: z.string().email().nullable(),
-  phone: z.string().nullable(),
-  mobile: z.string().nullable(),
-  job_title: z.string().nullable(),
-  department: z.string().nullable(),
-  is_primary: z.boolean(),
-  is_active: z.boolean(),
-  preferred_contact_method: z.string().nullable(),
-  notes: z.string().nullable(),
-});
-
-// ============================================================================
-// Lead Schemas
-// ============================================================================
-
-export const leadSchema = baseEntitySchema.extend({
-  assigned_to: z.string().uuid().nullable(),
-  company_name: z.string(),
-  contact_name: z.string(),
-  email: z.string().email().nullable(),
-  phone: z.string().nullable(),
-  source: LeadSourceEnum,
-  status: LeadStatusEnum,
-  score: z.number().int(),
-  industry: z.string().nullable(),
-  company_size: z.string().nullable(),
-  notes: z.string().nullable(),
-  converted_at: z.string().datetime().nullable(),
-  converted_customer_id: z.string().uuid().nullable(),
-});
-
-// ============================================================================
-// Opportunity Schemas
-// ============================================================================
-
-export const opportunitySchema = baseEntitySchema.extend({
-  customer_id: z.string().uuid().nullable(),
-  assigned_to: z.string().uuid().nullable(),
-  name: z.string(),
-  description: z.string().nullable(),
-  stage: OpportunityStageEnum,
-  value: z.number().positive().nullable(),
-  probability: z.number().min(0).max(100),
-  expected_close_date: z.string().datetime().nullable(),
-  actual_close_date: z.string().datetime().nullable(),
-  won_at: z.string().datetime().nullable(),
-  lost_at: z.string().datetime().nullable(),
-  loss_reason: z.string().nullable(),
-});
-
-// ============================================================================
-// Communication Schemas
-// ============================================================================
-
-export const communicationSchema = baseEntitySchema.extend({
-  customer_id: z.string().uuid().nullable(),
-  supplier_id: z.string().uuid().nullable(),
-  lead_id: z.string().uuid().nullable(),
-  opportunity_id: z.string().uuid().nullable(),
-  contact_id: z.string().uuid().nullable(),
-  created_by: z.string().uuid().nullable(),
-  communication_type: CommunicationTypeEnum,
-  direction: CommunicationDirectionEnum,
-  subject: z.string().nullable(),
-  content: z.string().nullable(),
-  scheduled_at: z.string().datetime().nullable(),
-  occurred_at: z.string().datetime().nullable(),
-  duration: z.number().int().positive().nullable(),
-});
-
-// ============================================================================
-// Activity Schemas
-// ============================================================================
-
-export const activitySchema = baseEntitySchema.extend({
-  customer_id: z.string().uuid().nullable(),
-  lead_id: z.string().uuid().nullable(),
-  opportunity_id: z.string().uuid().nullable(),
-  assigned_to: z.string().uuid().nullable(),
-  created_by: z.string().uuid().nullable(),
-  activity_type: ActivityTypeEnum,
-  subject: z.string(),
-  description: z.string().nullable(),
-  status: ActivityStatusEnum,
-  priority: ActivityPriorityEnum,
-  due_date: z.string().datetime().nullable(),
-  completed_at: z.string().datetime().nullable(),
-});
-
-// ============================================================================
-// Note Schemas
-// ============================================================================
-
-export const noteSchema = baseEntitySchema.extend({
-  customer_id: z.string().uuid().nullable(),
-  lead_id: z.string().uuid().nullable(),
-  opportunity_id: z.string().uuid().nullable(),
-  contact_id: z.string().uuid().nullable(),
-  created_by: z.string().uuid().nullable(),
-  title: z.string().nullable(),
-  content: z.string(),
-  is_private: z.boolean(),
-  pinned: z.boolean(),
-});
-
-// ============================================================================
-// Group Schemas
-// ============================================================================
-
-export const customerGroupSchema = baseEntitySchema.extend({
-  name: z.string(),
-  description: z.string().nullable(),
-  is_active: z.boolean(),
-  customer_count: z.number().int().optional(),
-});
-
-// ============================================================================
-// Segment Schemas
-// ============================================================================
-
-export const customerSegmentCriteriaSchema = z.object({
-  status: CustomerStatusEnum.optional(),
-  customer_type: CustomerTypeEnum.optional(),
-  industry: z.string().optional(),
-  country: z.string().optional(),
-  annual_revenue: z.object({
-    min: z.number().positive().optional(),
-    max: z.number().positive().optional(),
-  }).optional(),
-  employee_count: z.object({
-    min: z.number().int().positive().optional(),
-    max: z.number().int().positive().optional(),
-  }).optional(),
-  credit_balance: z.object({
-    min: z.number().optional(),
-    max: z.number().optional(),
-  }).optional(),
-});
-
-export const customerSegmentSchema = baseEntitySchema.extend({
-  name: z.string(),
-  description: z.string().nullable(),
-  criteria: customerSegmentCriteriaSchema,
-  is_active: z.boolean(),
-  customer_count: z.number().int().optional(),
-});
-
-// ============================================================================
-// Pipeline Summary Schema
-// ============================================================================
-
-export const pipelineStageSummarySchema = z.object({
-  stage: OpportunityStageEnum,
-  count: z.number().int(),
-  total_value: z.number(),
-  avg_probability: z.number(),
-});
-
-export const pipelineSummarySchema = z.array(pipelineStageSummarySchema);
-
-// ============================================================================
-// Request Schemas (for creating/updating)
-// ============================================================================
-
-export const createCustomerSchema = z.object({
-  customer_type: CustomerTypeEnum.default("business"),
-  company_name: z.string().optional(),
-  display_name: z.string().min(1, "Display name is required"),
-  email: z.string().email("Invalid email").optional().nullable(),
-  phone: z.string().optional().nullable(),
-  tax_id: z.string().optional().nullable(),
-  website: z.string().url("Invalid URL").optional().nullable(),
-  industry: z.string().optional().nullable(),
-  employee_count: z.number().int().min(0).optional().nullable(),
-  annual_revenue: z.number().min(0).optional().nullable(),
-  status: CustomerStatusEnum.default("active"),
-  payment_terms: PaymentTermsEnum.optional().nullable(),
-  credit_limit: z.number().min(0).optional().nullable(),
-  address_line1: z.string().optional().nullable(),
-  address_line2: z.string().optional().nullable(),
-  city: z.string().optional().nullable(),
-  state: z.string().optional().nullable(),
-  country: z.string().optional().nullable(),
-  postal_code: z.string().optional().nullable(),
-  billing_address: z.record(z.unknown()).optional().nullable(),
-  shipping_address: z.record(z.unknown()).optional().nullable(),
-  metadata_: metadata(),
-});
-
-export const updateCustomerSchema = createCustomerSchema.partial();
-
-export const createSupplierSchema = z.object({
-  company_name: z.string().min(1, "Company name is required"),
-  display_name: z.string().optional(),
-  email: z.string().email("Invalid email").optional().nullable(),
-  phone: z.string().optional().nullable(),
-  tax_id: z.string().optional().nullable(),
-  website: z.string().url("Invalid URL").optional().nullable(),
-  industry: z.string().optional().nullable(),
-  status: CustomerStatusEnum.default("active"),
-  payment_terms: PaymentTermsEnum.optional().nullable(),
-  lead_time_days: z.number().int().min(0).optional().nullable(),
-  address_line1: z.string().optional().nullable(),
-  address_line2: z.string().optional().nullable(),
-  city: z.string().optional().nullable(),
-  state: z.string().optional().nullable(),
-  country: z.string().optional().nullable(),
-  postal_code: z.string().optional().nullable(),
-  metadata_: metadata(),
-});
-
-export const updateSupplierSchema = createSupplierSchema.partial();
-
-export const createContactSchema = z.object({
-  customer_id: z.string().uuid("Invalid customer ID").optional().nullable(),
-  supplier_id: z.string().uuid("Invalid supplier ID").optional().nullable(),
-  first_name: z.string().min(1, "First name is required"),
-  last_name: z.string().min(1, "Last name is required"),
-  email: z.string().email("Invalid email").optional().nullable(),
-  phone: z.string().optional().nullable(),
-  mobile: z.string().optional().nullable(),
-  job_title: z.string().optional().nullable(),
-  department: z.string().optional().nullable(),
-  is_primary: z.boolean().default(false),
-  is_active: z.boolean().default(true),
-  preferred_contact_method: z.string().optional().nullable(),
-  notes: z.string().optional().nullable(),
-  metadata_: metadata(),
-}).refine((data) => data.customer_id || data.supplier_id, {
-  message: "Either customer_id or supplier_id is required",
-  path: ["customer_id"],
-});
-
-export const updateContactSchema = createContactSchema.partial();
-
-export const createLeadSchema = z.object({
-  assigned_to: z.string().uuid("Invalid user ID").optional().nullable(),
-  company_name: z.string().min(1, "Company name is required"),
-  contact_name: z.string().min(1, "Contact name is required"),
-  email: z.string().email("Invalid email").optional().nullable(),
-  phone: z.string().optional().nullable(),
-  source: LeadSourceEnum.default("other"),
-  status: LeadStatusEnum.default("new"),
-  score: z.number().int().min(0).max(100).default(0),
-  industry: z.string().optional().nullable(),
-  company_size: z.string().optional().nullable(),
-  notes: z.string().optional().nullable(),
-  metadata_: metadata(),
-});
-
-export const updateLeadSchema = createLeadSchema.partial();
-
-export const createOpportunitySchema = z.object({
-  customer_id: z.string().uuid("Invalid customer ID").optional().nullable(),
-  assigned_to: z.string().uuid("Invalid user ID").optional().nullable(),
-  name: z.string().min(1, "Opportunity name is required"),
-  description: z.string().optional().nullable(),
-  stage: OpportunityStageEnum.default("prospecting"),
-  value: z.number().min(0).optional().nullable(),
-  probability: z.number().int().min(0).max(100).default(0),
-  expected_close_date: z.string().optional().nullable(),
-  metadata_: metadata(),
-});
-
-export const updateOpportunitySchema = createOpportunitySchema.partial().extend({
-  loss_reason: z.string().optional().nullable(),
-});
-
-export const winOpportunitySchema = z.object({
-  actual_close_date: z.string().datetime().optional(),
-});
-
-export const loseOpportunitySchema = z.object({
-  loss_reason: z.string().min(1, "Loss reason is required"),
-  actual_close_date: z.string().datetime().optional(),
-});
-
-export const createCommunicationSchema = z.object({
-  customer_id: z.string().uuid("Invalid customer ID").optional().nullable(),
-  supplier_id: z.string().uuid("Invalid supplier ID").optional().nullable(),
-  lead_id: z.string().uuid("Invalid lead ID").optional().nullable(),
-  opportunity_id: z.string().uuid("Invalid opportunity ID").optional().nullable(),
-  contact_id: z.string().uuid("Invalid contact ID").optional().nullable(),
-  communication_type: CommunicationTypeEnum,
-  direction: CommunicationDirectionEnum.default("outbound"),
-  subject: z.string().optional().nullable(),
-  content: z.string().optional().nullable(),
-  scheduled_at: z.string().optional().nullable(),
-  occurred_at: z.string().optional().nullable(),
-  duration: z.number().int().min(0).optional().nullable(),
-  metadata_: metadata(),
-});
-
-export const createActivitySchema = z.object({
-  customer_id: z.string().uuid("Invalid customer ID").optional().nullable(),
-  lead_id: z.string().uuid("Invalid lead ID").optional().nullable(),
-  opportunity_id: z.string().uuid("Invalid opportunity ID").optional().nullable(),
-  assigned_to: z.string().uuid("Invalid user ID").optional().nullable(),
-  activity_type: ActivityTypeEnum,
-  subject: z.string().min(1, "Subject is required"),
-  description: z.string().optional().nullable(),
-  status: ActivityStatusEnum.default("pending"),
-  priority: ActivityPriorityEnum.default("medium"),
-  due_date: z.string().optional().nullable(),
-  metadata_: metadata(),
-});
-
-export const updateActivitySchema = createActivitySchema.partial();
-
-export const completeActivitySchema = z.object({
-  completed_at: z.string().datetime().optional(),
-});
-
-export const createNoteSchema = z.object({
-  customer_id: z.string().uuid("Invalid customer ID").optional().nullable(),
-  lead_id: z.string().uuid("Invalid lead ID").optional().nullable(),
-  opportunity_id: z.string().uuid("Invalid opportunity ID").optional().nullable(),
-  contact_id: z.string().uuid("Invalid contact ID").optional().nullable(),
-  title: z.string().optional().nullable(),
-  content: z.string().min(1, "Content is required"),
-  is_private: z.boolean().default(false),
-  pinned: z.boolean().default(false),
-  metadata_: metadata(),
-});
-
-export const updateNoteSchema = createNoteSchema.partial();
-
-export const createGroupSchema = z.object({
-  name: z.string().min(1, "Group name is required"),
-  description: z.string().optional().nullable(),
-  is_active: z.boolean().default(true),
-  metadata_: metadata(),
-});
-
-export const updateGroupSchema = createGroupSchema.partial();
-
-export const createSegmentSchema = z.object({
-  name: z.string().min(1, "Segment name is required"),
-  description: z.string().optional().nullable(),
-  criteria: customerSegmentCriteriaSchema,
-  is_active: z.boolean().default(true),
-  metadata_: metadata(),
-});
-
-export const updateSegmentSchema = createSegmentSchema.partial();
+export const apiResponseSchema = <T extends z.ZodType>(dataSchema: T) =>
+  z.object({
+    data: dataSchema,
+    message: z.string(),
+  });
 
 // ============================================================================
 // TYPE EXPORTS (Derived from Zod)
@@ -492,12 +657,20 @@ export type CreateCustomer = z.infer<typeof createCustomerSchema>;
 export type UpdateCustomer = z.infer<typeof updateCustomerSchema>;
 export type CreateSupplier = z.infer<typeof createSupplierSchema>;
 export type UpdateSupplier = z.infer<typeof updateSupplierSchema>;
+export type CreateSupplierFormValues = CreateSupplier;
+export type UpdateSupplierFormValues = UpdateSupplier;
 export type CreateContact = z.infer<typeof createContactSchema>;
 export type UpdateContact = z.infer<typeof updateContactSchema>;
+export type CreateContactFormValues = CreateContact;
 export type CreateLead = z.infer<typeof createLeadSchema>;
 export type UpdateLead = z.infer<typeof updateLeadSchema>;
+export type CreateLeadFormValues = CreateLead;
+export type UpdateLeadFormValues = UpdateLead;
+export type LeadConvert = z.infer<typeof leadConvertSchema>;
 export type CreateOpportunity = z.infer<typeof createOpportunitySchema>;
 export type UpdateOpportunity = z.infer<typeof updateOpportunitySchema>;
+export type CreateOpportunityFormValues = CreateOpportunity;
+export type UpdateOpportunityFormValues = UpdateOpportunity;
 export type WinOpportunity = z.infer<typeof winOpportunitySchema>;
 export type LoseOpportunity = z.infer<typeof loseOpportunitySchema>;
 export type CreateCommunication = z.infer<typeof createCommunicationSchema>;
@@ -508,8 +681,13 @@ export type CreateNote = z.infer<typeof createNoteSchema>;
 export type UpdateNote = z.infer<typeof updateNoteSchema>;
 export type CreateGroup = z.infer<typeof createGroupSchema>;
 export type UpdateGroup = z.infer<typeof updateGroupSchema>;
+export type CustomerGroupAdd = z.infer<typeof customerGroupAddSchema>;
 export type CreateSegment = z.infer<typeof createSegmentSchema>;
 export type UpdateSegment = z.infer<typeof updateSegmentSchema>;
+export type PaginationParams = z.infer<typeof paginationParamsSchema>;
+
+// API Response Types
+export type APIResponse<T> = z.infer<ReturnType<typeof apiResponseSchema<z.ZodType<T>>>>;
 
 // Enum Types (for constants usage)
 export type CustomerType = z.infer<typeof CustomerTypeEnum>;

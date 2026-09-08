@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import BinaryIO
 
+from app.core.exceptions import ValidationError
 from app.core.config import settings
 from app.core.logging import get_logger
 
@@ -69,8 +70,17 @@ class LocalStorageProvider(StorageProvider):
     """Local filesystem storage provider."""
 
     def __init__(self, base_path: str = "./uploads") -> None:
-        self.base_path = Path(base_path)
+        self.base_path = Path(base_path).resolve()
         self.base_path.mkdir(parents=True, exist_ok=True)
+
+    def _resolve_key(self, key: str) -> Path:
+        cleaned = key.strip().lstrip("/")
+        if not cleaned:
+            raise ValidationError("Storage key cannot be blank")
+        file_path = (self.base_path / cleaned).resolve()
+        if self.base_path not in file_path.parents and file_path != self.base_path:
+            raise ValidationError("Storage key escapes configured storage root")
+        return file_path
 
     async def upload(
         self,
@@ -78,24 +88,24 @@ class LocalStorageProvider(StorageProvider):
         data: BinaryIO,
         content_type: str | None = None,
     ) -> str:
-        file_path = self.base_path / key
+        file_path = self._resolve_key(key)
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(data.read())
         logger.info("local_storage_upload", key=key, path=str(file_path))
         return str(file_path)
 
     async def download(self, key: str) -> bytes:
-        file_path = self.base_path / key
+        file_path = self._resolve_key(key)
         return file_path.read_bytes()
 
     async def delete(self, key: str) -> None:
-        file_path = self.base_path / key
+        file_path = self._resolve_key(key)
         if file_path.exists():
             file_path.unlink()
             logger.info("local_storage_delete", key=key)
 
     async def exists(self, key: str) -> bool:
-        return (self.base_path / key).exists()
+        return self._resolve_key(key).exists()
 
 
 class S3StorageProvider(StorageProvider):
@@ -131,5 +141,4 @@ def get_storage_provider() -> StorageProvider:
     if provider == "s3":
         return S3StorageProvider()
     
-    logger.warning("unsupported_storage_provider_fallback_to_local", provider=provider)
-    return LocalStorageProvider()
+    raise ValidationError(f"Unsupported storage provider '{provider}'")

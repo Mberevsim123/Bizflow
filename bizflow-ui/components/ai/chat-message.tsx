@@ -22,6 +22,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { copyToClipboard } from '@/lib/copy-to-clipboard';
 
 interface ChatMessageProps {
   message: IMessage;
@@ -34,34 +35,34 @@ interface ChatMessageProps {
   onShare?: () => void;
 }
 
-// ─── Gemini Gradient Diamond ────────────────────────────────────────────────
-function GeminiSparkle({ className }: { className?: string }) {
+// ─── Layout constants ───────────────────────────────────────────────────────
+// Every message row — user or assistant — is wrapped in this exact
+// container. Same max-width, same horizontal padding, on both sides.
+// That's what keeps the two message types on a single shared column
+// instead of two independently-aligned elements that only coincidentally
+// look similar: the user bubble's right edge and the assistant text's
+// left edge are always the same distance from the viewport, turn after
+// turn, because they're measured from the same box.
+export const CHAT_COLUMN = 'mx-auto w-full max-w-3xl px-4 sm:px-6';
+export const BUBBLE_MAX_WIDTH = 'max-w-[75%]';
+
+// ─── Assistant avatar ────────────────────────────────────────────────────
+// A quiet, brand-neutral mark — a monogram in a bordered circle — rather
+// than a decorative gradient icon. It reads as an identity, not an
+// illustration, which is the more enterprise-appropriate register.
+// Exported so the console's empty state can reuse the identical mark at
+// a larger size instead of maintaining a second, divergent brand asset.
+export function AssistantAvatar({ className }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={cn('shrink-0', className)}
+    <span
+      className={cn(
+        'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-card text-[10px] font-semibold tracking-tight text-foreground',
+        className
+      )}
+      aria-hidden="true"
     >
-      <path
-        d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"
-        fill="url(#gemini-gradient)"
-      />
-      <defs>
-        <linearGradient
-          id="gemini-gradient"
-          x1="2"
-          y1="2"
-          x2="22"
-          y2="22"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop stopColor="#4285F4" />
-          <stop offset="0.5" stopColor="#9B72CB" />
-          <stop offset="1" stopColor="#D96570" />
-        </linearGradient>
-      </defs>
-    </svg>
+      AI
+    </span>
   );
 }
 
@@ -84,16 +85,27 @@ function DocumentBadge({ file }: { file: { name: string; type?: string } }) {
   };
 
   return (
-    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-border/50 bg-muted/40 hover:bg-muted/60 transition-colors select-none">
+    <div className="inline-flex select-none items-center gap-2 rounded-full border border-border bg-muted/40 px-3 py-1.5 transition-colors hover:bg-muted/60">
       {getFileIcon()}
-      <span className="text-xs font-medium text-foreground truncate max-w-[200px]">
+      <span className="max-w-[200px] truncate text-xs font-medium text-foreground">
         {fileName}
       </span>
       {ext && (
-        <span className="text-[10px] uppercase font-semibold text-muted-foreground/60 tracking-wider">
+        <span className="text-[10px] font-semibold tracking-wide text-muted-foreground/60">
           {ext}
         </span>
       )}
+    </div>
+  );
+}
+
+// Small typing/loading indicator shared by both message types.
+function TypingIndicator() {
+  return (
+    <div className="flex items-center gap-1.5 py-1.5">
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/40 [animation-delay:-0.3s]" />
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/40 [animation-delay:-0.15s]" />
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/40" />
     </div>
   );
 }
@@ -125,7 +137,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   const handleCopyMessage = async () => {
     if (!message.content) return;
-    await navigator.clipboard.writeText(message.content);
+    const succeeded = await copyToClipboard(message.content);
+    if (!succeeded) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -133,8 +146,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   // ─── System Pill ──────────────────────────────────────────────────────────
   if (isSystem) {
     return (
-      <div className="flex justify-center my-8">
-        <span className="text-[11px] text-muted-foreground/60 px-3 py-1 rounded-full bg-muted/40 font-medium tracking-wide">
+      <div className={cn('my-6 flex justify-center', CHAT_COLUMN)}>
+        <span className="rounded-full bg-muted/50 px-3 py-1 text-[11px] font-medium tracking-wide text-muted-foreground">
           {message.content}
         </span>
       </div>
@@ -152,56 +165,56 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   return (
     <div
       className={cn(
-        'group relative w-full flex',
-        isConsecutive ? 'mt-2' : 'mt-6',
-        isUser ? 'justify-end' : 'justify-start'
+        'group relative w-full',
+        CHAT_COLUMN,
+        isConsecutive ? 'mt-1.5' : 'mt-6'
       )}
     >
       {isUser ? (
         /* ═══════════════════════════════════════════════════════════════
-           USER MESSAGE — right-aligned inside centered column
+           USER MESSAGE
+           Right-aligned within the shared column. The bubble's right
+           edge sits flush with the column's right padding — the exact
+           same inset the assistant text below uses on the left — so the
+           two turns read as one continuous, evenly margined thread.
            ═══════════════════════════════════════════════════════════════ */
-        <div className="flex flex-col items-end text-right max-w-[85%]">
-          {/* Attachments */}
+        <div className="flex flex-col items-end">
           {attachments && attachments.length > 0 && (
-            <div className="flex flex-wrap justify-end gap-2 mb-2">
+            <div className={cn('mb-2 flex flex-wrap justify-end gap-2', BUBBLE_MAX_WIDTH)}>
               {attachments.map((file, idx) => (
                 <DocumentBadge key={idx} file={file} />
               ))}
             </div>
           )}
 
-          {/* Bubble */}
           <div
             className={cn(
-              'relative text-left',
-              'bg-accent/60 dark:bg-accent/40 text-foreground',
-              'rounded-2xl rounded-tr-md',
-              'px-4 py-3',
-              'shadow-xs border border-border/40'
+              BUBBLE_MAX_WIDTH,
+              'rounded-2xl rounded-tr-md border border-border bg-muted/60 px-4 py-2.5 text-left'
             )}
           >
             {message.content ? (
-              <div className="whitespace-pre-wrap leading-relaxed text-[15px] font-normal text-foreground">
+              <p className="whitespace-pre-wrap text-[15px] font-normal leading-7 text-foreground">
                 {message.content}
-              </div>
+              </p>
             ) : (
-              <div className="flex items-center gap-1.5 py-1">
-                <span className="h-2 w-2 rounded-full bg-primary/40 animate-bounce [animation-delay:-0.3s]" />
-                <span className="h-2 w-2 rounded-full bg-primary/40 animate-bounce [animation-delay:-0.15s]" />
-                <span className="h-2 w-2 rounded-full bg-primary/40 animate-bounce" />
-              </div>
+              <TypingIndicator />
             )}
           </div>
 
-          {/* Actions */}
-          <div className="flex items-center gap-1 mt-1.5 px-1">
+          <div className="mt-1.5 flex items-center gap-0.5 px-0.5">
+            {formattedTime && (
+              <span className="mr-1 text-[11px] text-muted-foreground/40">
+                {formattedTime}
+              </span>
+            )}
+
             {onEdit && (
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={onEdit}
-                className="h-6 px-2 text-[11px] text-muted-foreground/50 hover:text-foreground hover:bg-transparent gap-1"
+                className="h-6 gap-1 px-2 text-[11px] font-normal text-muted-foreground/60 opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100"
               >
                 <Pencil className="h-3 w-3" />
                 Edit
@@ -212,7 +225,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               variant="ghost"
               size="sm"
               onClick={handleCopyMessage}
-              className="h-6 px-2 text-[11px] text-muted-foreground/50 hover:text-foreground hover:bg-transparent gap-1"
+              className="h-6 gap-1 px-2 text-[11px] font-normal text-muted-foreground/60 opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100"
             >
               {copied ? (
                 <Check className="h-3 w-3 text-emerald-500" />
@@ -227,195 +240,172 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                 variant="ghost"
                 size="sm"
                 onClick={onShare}
-                className="h-6 px-2 text-[11px] text-muted-foreground/50 hover:text-foreground hover:bg-transparent gap-1"
+                className="h-6 gap-1 px-2 text-[11px] font-normal text-muted-foreground/60 opacity-0 transition-opacity hover:bg-transparent hover:text-foreground group-hover:opacity-100"
               >
                 <Share2 className="h-3 w-3" />
                 Share
               </Button>
             )}
-
-            {formattedTime && (
-              <span className="text-[11px] text-muted-foreground/30 ml-1">
-                {formattedTime}
-              </span>
-            )}
           </div>
         </div>
       ) : (
         /* ═══════════════════════════════════════════════════════════════
-           AI MESSAGE — left-aligned inside centered column
+           ASSISTANT MESSAGE
+           Same column, left edge flush with the column's left padding —
+           mirroring the user bubble's right inset exactly. No card, no
+           border: the assistant's turn is the neutral "page" the user's
+           bubbles float above, which is the legible, low-noise pattern
+           enterprise chat products converge on.
            ═══════════════════════════════════════════════════════════════ */
-        <div className="flex items-start gap-3 max-w-[85%]">
-          {/* Avatar */}
-          {!isConsecutive ? (
-            <div className="shrink-0 w-8 flex justify-center pt-1">
-              <GeminiSparkle className="h-5 w-5" />
+        <div className="min-w-0">
+          {!isConsecutive && (
+            <div className="mb-2 flex items-center gap-2">
+              <AssistantAvatar />
+              <span className="text-[13px] font-medium text-foreground/80">
+                BizFlow AI
+              </span>
             </div>
-          ) : (
-            <div className="shrink-0 w-8" />
           )}
 
-          <div className="flex flex-col items-start text-left min-w-0">
-            {/* Attachments */}
-            {attachments && attachments.length > 0 && (
-              <div className="flex flex-wrap gap-2 mb-2">
-                {attachments.map((file, idx) => (
-                  <DocumentBadge key={idx} file={file} />
+          {attachments && attachments.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap gap-2">
+              {attachments.map((file, idx) => (
+                <DocumentBadge key={idx} file={file} />
+              ))}
+            </div>
+          )}
+
+          <div className="w-full">
+            {message.content ? (
+              <AIMessageContent content={message.content} isStreaming={isStreaming} />
+            ) : (
+              <TypingIndicator />
+            )}
+
+            {/* RAG Sources */}
+            {ragSources && ragSources.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+                <BookOpen className="h-3 w-3 shrink-0 text-muted-foreground/50" />
+                <span className="mr-1 shrink-0 text-[11px] font-medium text-muted-foreground/60">
+                  Sources
+                </span>
+                {ragSources.map((src, idx) => (
+                  <Badge
+                    key={src.chunk_id || idx}
+                    variant="outline"
+                    className="h-5 max-w-[180px] truncate border-border/60 bg-transparent px-2 py-0 font-mono text-[10px] font-normal text-muted-foreground/70"
+                    title={src.filename || `Chunk #${idx + 1}`}
+                  >
+                    {src.filename || `Chunk #${idx + 1}`}
+                  </Badge>
                 ))}
               </div>
             )}
 
-            {/* Content */}
-            <div className="w-full">
-              {message.content ? (
-                <AIMessageContent
-                  content={message.content}
-                  isStreaming={isStreaming}
-                />
-              ) : (
-                <div className="flex items-center gap-1.5 py-2">
-                  <span className="h-2 w-2 rounded-full bg-primary/40 animate-bounce [animation-delay:-0.3s]" />
-                  <span className="h-2 w-2 rounded-full bg-primary/40 animate-bounce [animation-delay:-0.15s]" />
-                  <span className="h-2 w-2 rounded-full bg-primary/40 animate-bounce" />
-                </div>
-              )}
+            {/* Tool Cards */}
+            {message.tool_calls && message.tool_calls.length > 0 && (
+              <div className="mt-3 w-full space-y-2 text-left">
+                {message.tool_calls.map((tool, idx) => (
+                  <ToolCallCard
+                    key={tool.id || idx}
+                    toolCall={tool}
+                    onConfirm={onConfirmTool}
+                    isConfirming={isConfirmingTool}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
 
-              {/* RAG Sources */}
-              {ragSources && ragSources.length > 0 && (
-                <div className="mt-3 flex items-center gap-1.5 flex-wrap">
-                  <BookOpen className="h-3 w-3 text-muted-foreground/50 shrink-0" />
-                  <span className="text-[10px] text-muted-foreground/50 font-medium mr-1 shrink-0">
-                    Sources
-                  </span>
-                  {ragSources.map((src, idx) => (
-                    <Badge
-                      key={src.chunk_id || idx}
-                      variant="outline"
-                      className="text-[10px] px-2 py-0 h-5 bg-transparent border-border/40 text-muted-foreground/70 font-mono max-w-[180px] truncate hover:bg-muted/40 cursor-default"
-                      title={src.filename || `Chunk #${idx + 1}`}
-                    >
-                      {src.filename || `Chunk #${idx + 1}`}
-                    </Badge>
-                  ))}
-                </div>
-              )}
+          {/* Footer & Actions */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {formattedTime && (
+              <span className="text-[11px] font-normal text-muted-foreground/50">
+                {formattedTime}
+              </span>
+            )}
 
-              {/* Tool Cards */}
-              {message.tool_calls && message.tool_calls.length > 0 && (
-                <div className="mt-3 space-y-2 text-left w-full">
-                  {message.tool_calls.map((tool, idx) => (
-                    <ToolCallCard
-                      key={tool.id || idx}
-                      toolCall={tool}
-                      onConfirm={onConfirmTool}
-                      isConfirming={isConfirmingTool}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            {message.token_usage?.total_tokens ? (
+              <span className="text-[11px] font-normal text-muted-foreground/35">
+                · {message.token_usage.total_tokens} tokens
+              </span>
+            ) : null}
 
-            {/* Footer & Actions */}
-            <div className="flex items-center gap-2 mt-2 flex-wrap">
-              {formattedTime && (
-                <span className="text-[11px] text-muted-foreground/40 font-medium">
-                  {formattedTime}
-                </span>
-              )}
+            {message.is_summary && (
+              <Badge
+                variant="outline"
+                className="h-4 border-primary/25 bg-transparent px-1.5 py-0 text-[9px] font-normal text-primary/70"
+              >
+                Summary
+              </Badge>
+            )}
 
-              {message.token_usage?.total_tokens ? (
-                <span className="text-[11px] text-muted-foreground/30">
-                  · {message.token_usage.total_tokens} tokens
-                </span>
-              ) : null}
+            {message.provider && (
+              <span className="rounded bg-transparent px-1 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-muted-foreground/35">
+                {message.provider}
+              </span>
+            )}
 
-              {message.is_summary && (
-                <Badge
-                  variant="outline"
-                  className="text-[9px] px-1.5 py-0 h-4 border-primary/20 text-primary/70 font-sans bg-transparent"
+            {/* Hover Actions */}
+            {message.content && (
+              <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={handleCopyMessage}
+                  className="h-7 w-7 rounded-full text-muted-foreground/50 hover:bg-muted hover:text-foreground"
+                  title="Copy"
+                  aria-label="Copy message"
                 >
-                  Summary
-                </Badge>
-              )}
-
-              {message.provider && (
-                <span className="text-[9px] uppercase tracking-wider font-semibold text-muted-foreground/30 bg-transparent px-1 py-0.5 rounded font-mono">
-                  {message.provider}
-                </span>
-              )}
-
-              {/* Hover Actions */}
-              {message.content && (
-                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={handleCopyMessage}
-                    className="h-7 w-7 rounded-full hover:bg-muted text-muted-foreground/50 hover:text-foreground"
-                    title="Copy"
-                    aria-label="Copy message"
-                  >
-                    {copied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-
-                  {onRegenerate && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={onRegenerate}
-                      className="h-7 w-7 rounded-full hover:bg-muted text-muted-foreground/50 hover:text-foreground"
-                      title="Regenerate"
-                      aria-label="Regenerate response"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                    </Button>
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
                   )}
+                </Button>
 
+                {onRegenerate && (
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => setLiked(!liked)}
-                    className={cn(
-                      'h-7 w-7 rounded-full hover:bg-muted',
-                      liked
-                        ? 'text-blue-500'
-                        : 'text-muted-foreground/50 hover:text-foreground'
-                    )}
-                    title="Good response"
-                    aria-label="Good response"
+                    onClick={onRegenerate}
+                    className="h-7 w-7 rounded-full text-muted-foreground/50 hover:bg-muted hover:text-foreground"
+                    title="Regenerate"
+                    aria-label="Regenerate response"
                   >
-                    <ThumbsUp
-                      className={cn('h-3.5 w-3.5', liked && 'fill-current')}
-                    />
+                    <RotateCcw className="h-3.5 w-3.5" />
                   </Button>
+                )}
 
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => setDisliked(!disliked)}
-                    className={cn(
-                      'h-7 w-7 rounded-full hover:bg-muted',
-                      disliked
-                        ? 'text-red-500'
-                        : 'text-muted-foreground/50 hover:text-foreground'
-                    )}
-                    title="Bad response"
-                    aria-label="Bad response"
-                  >
-                    <ThumbsDown
-                      className={cn(
-                        'h-3.5 w-3.5',
-                        disliked && 'fill-current'
-                      )}
-                    />
-                  </Button>
-                </div>
-              )}
-            </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setLiked((v) => !v)}
+                  className={cn(
+                    'h-7 w-7 rounded-full hover:bg-muted',
+                    liked ? 'text-blue-500' : 'text-muted-foreground/50 hover:text-foreground'
+                  )}
+                  title="Good response"
+                  aria-label="Good response"
+                >
+                  <ThumbsUp className={cn('h-3.5 w-3.5', liked && 'fill-current')} />
+                </Button>
+
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setDisliked((v) => !v)}
+                  className={cn(
+                    'h-7 w-7 rounded-full hover:bg-muted',
+                    disliked ? 'text-red-500' : 'text-muted-foreground/50 hover:text-foreground'
+                  )}
+                  title="Bad response"
+                  aria-label="Bad response"
+                >
+                  <ThumbsDown className={cn('h-3.5 w-3.5', disliked && 'fill-current')} />
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       )}

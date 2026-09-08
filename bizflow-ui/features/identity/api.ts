@@ -15,8 +15,9 @@ import type {
   ConfirmPhoneResponse,
   VerifyEmailRequest,
   AuthStatusResponse,
+  User,
+  TokenRefreshResponse,
 } from "./types"
-import type { User } from "@/types/api.types"
 
 const BASE_PATH = "/auth"
 
@@ -32,7 +33,7 @@ export async function register(data: RegisterRequest): Promise<RegisterResponse>
   return response.data.data
 }
 
-export async function refreshToken(data: RefreshTokenRequest): Promise<{ access_token: string }> {
+export async function refreshToken(data: RefreshTokenRequest): Promise<TokenRefreshResponse> {
   const response = await apiClient.post(`${BASE_PATH}/refresh`, data)
   return response.data.data
 }

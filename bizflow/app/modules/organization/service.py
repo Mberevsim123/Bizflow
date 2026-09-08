@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
     ConflictError,
+    ForbiddenError,
     ResourceNotFoundError,
     ValidationError,
 )
@@ -71,9 +71,9 @@ class OrganizationService:
         self,
         name: str,
         created_by: UUID,
-        slug: Optional[str] = None,
-        description: Optional[str] = None,
-        settings: Optional[dict] = None,
+        slug: str | None = None,
+        description: str | None = None,
+        settings: dict | None = None,
     ) -> Organization:
         """Create a new organization and bootstrap its default roles and primary owner assignment."""
         if slug is None:
@@ -124,6 +124,26 @@ class OrganizationService:
         """Get an organization by ID."""
         return await self.org_repo.get_by_id_or_raise(org_id)
 
+    async def get_organization_detail(
+        self,
+        organization_id: UUID,
+        actor: ActorContext,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[Organization, list[OrganizationMembership], list[Branch], list[Warehouse]]:
+        """Load an organization's detail aggregate within the actor's tenant boundary."""
+        if actor.organization_id != organization_id:
+            raise ResourceNotFoundError("Organization", str(organization_id))
+        org = await self.org_repo.get_by_id_or_raise(organization_id)
+        memberships, _ = await self.membership_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+        )
+        branches, _ = await self.get_organization_branches(organization_id=organization_id)
+        warehouses, _ = await self.get_organization_warehouses(organization_id=organization_id)
+        return org, memberships, branches, warehouses
+
     async def get_organization_by_slug(self, slug: str) -> Organization:
         """Get an organization by slug."""
         return await self.org_repo.get_by_slug_or_raise(slug)
@@ -155,6 +175,8 @@ class OrganizationService:
     ) -> Branch:
         """Create a new branch."""
         await self.org_repo.get_by_id_or_raise(organization_id)
+        if await self.branch_repo.exists_by_code(organization_id, kwargs["code"]):
+            raise ConflictError("A branch with this code already exists in this organization")
         return await self.branch_repo.create(organization_id=organization_id, **kwargs)
 
     async def get_branch(self, branch_id: UUID, organization_id: UUID) -> Branch:
@@ -167,7 +189,7 @@ class OrganizationService:
         limit: int = 100,
         offset: int = 0,
         include_inactive: bool = False,
-    ) -> Tuple[list[Branch], int]:
+    ) -> tuple[list[Branch], int]:
         """Get all branches for an organization."""
         return await self.branch_repo.get_by_organization(
             organization_id, limit, offset, include_inactive=include_inactive
@@ -181,6 +203,11 @@ class OrganizationService:
     ) -> Branch:
         """Update a branch enforcing tenant isolation."""
         branch = await self.branch_repo.get_by_id_and_org_or_raise(branch_id, organization_id)
+        new_code = kwargs.get("code")
+        if new_code is not None:
+            existing = await self.branch_repo.get_by_code(organization_id, new_code)
+            if existing is not None and existing.id != branch.id:
+                raise ConflictError("A branch with this code already exists in this organization")
         return await self.branch_repo.update(branch, **kwargs)
 
     # ===== Warehouse Management =====
@@ -192,6 +219,8 @@ class OrganizationService:
     ) -> Warehouse:
         """Create a new warehouse."""
         await self.org_repo.get_by_id_or_raise(organization_id)
+        if await self.warehouse_repo.exists_by_code(organization_id, kwargs["code"]):
+            raise ConflictError("A warehouse with this code already exists in this organization")
         return await self.warehouse_repo.create(
             organization_id=organization_id,
             **kwargs,
@@ -207,7 +236,7 @@ class OrganizationService:
         limit: int = 100,
         offset: int = 0,
         include_inactive: bool = False,
-    ) -> Tuple[list[Warehouse], int]:
+    ) -> tuple[list[Warehouse], int]:
         """Get all warehouses for an organization."""
         return await self.warehouse_repo.get_by_organization(
             organization_id, limit, offset, include_inactive=include_inactive
@@ -221,6 +250,11 @@ class OrganizationService:
     ) -> Warehouse:
         """Update a warehouse enforcing tenant isolation."""
         warehouse = await self.warehouse_repo.get_by_id_and_org_or_raise(warehouse_id, organization_id)
+        new_code = kwargs.get("code")
+        if new_code is not None:
+            existing = await self.warehouse_repo.get_by_code(organization_id, new_code)
+            if existing is not None and existing.id != warehouse.id:
+                raise ConflictError("A warehouse with this code already exists in this organization")
         return await self.warehouse_repo.update(warehouse, **kwargs)
 
     # ===== Membership Management =====
@@ -239,6 +273,36 @@ class OrganizationService:
                 role, _ = await self._access_service.get_role_detail(actor, assignment.role_id)
                 return role.code
         return None
+
+    async def get_memberships_with_users(
+        self,
+        organization_id: UUID,
+        actor: ActorContext,
+        limit: int = 100,
+        offset: int = 0,
+        include_inactive: bool = False,
+    ) -> tuple[list[tuple[OrganizationMembership, str | None, object | None]], int]:
+        """Return tenant memberships with display role and user object for response assembly."""
+        if actor.organization_id != organization_id:
+            raise ResourceNotFoundError("Organization", str(organization_id))
+        memberships, total = await self.membership_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            include_inactive=include_inactive,
+        )
+        user_ids = {membership.user_id for membership in memberships}
+        users_by_id = await self.user_repo.get_by_ids(user_ids)
+        role_codes_by_user_id = await self._access_service.get_effective_organization_role_codes_for_users(
+            actor=actor,
+            user_ids=user_ids,
+        )
+        enriched = []
+        for membership in memberships:
+            user = users_by_id.get(membership.user_id)
+            role_code = role_codes_by_user_id.get(membership.user_id)
+            enriched.append((membership, role_code, user))
+        return enriched, total
 
     async def get_membership(self, membership_id: UUID, organization_id: UUID) -> OrganizationMembership:
         """Get a membership by ID, enforcing that it belongs to `organization_id`."""
@@ -300,10 +364,46 @@ class OrganizationService:
 
         return membership
 
+    async def invite_member(
+        self,
+        organization_id: UUID,
+        email: str | None,
+        phone_number: str | None,
+        role_code: str,
+        actor: ActorContext,
+    ) -> tuple[OrganizationMembership | None, object | None]:
+        """Invite by identifier, immediately adding existing users through Access-owned role assignment."""
+        if actor.organization_id != organization_id:
+            raise ResourceNotFoundError("Organization", str(organization_id))
+        target_user = None
+        if email:
+            target_user = await self.user_repo.get_by_email(str(email))
+        elif phone_number:
+            target_user = await self.user_repo.get_by_phone(phone_number)
+
+        if target_user is None:
+            logger.info(
+                "organization_invitation_pending_external_delivery",
+                org_id=str(organization_id),
+                email=str(email) if email else None,
+                phone=phone_number,
+            )
+            return None, None
+
+        role_id = await self.resolve_role_id(actor, role_code)
+        membership = await self.add_member(
+            organization_id=organization_id,
+            member_user_id=target_user.id,
+            role_id=role_id,
+            actor_id=actor.actor_id,
+        )
+        return membership, target_user
+
     async def remove_member(
         self,
         organization_id: UUID,
         member_user_id: UUID,
+        actor_id: UUID,
     ) -> None:
         """Deactivate a member's link to an organization."""
         await self.org_repo.get_by_id_or_raise(organization_id)
@@ -314,6 +414,14 @@ class OrganizationService:
         if membership is None:
             raise ResourceNotFoundError("Membership", str(member_user_id))
 
+        await self._ensure_member_can_lose_owner_role(
+            organization_id=organization_id,
+            member_user_id=member_user_id,
+        )
+        await self._access_service.revoke_effective_organization_assignments_for_user(
+            actor=ActorContext(actor_id=actor_id, organization_id=organization_id),
+            target_user_id=member_user_id,
+        )
         await self.membership_repo.deactivate(membership)
 
     async def update_member_role(
@@ -332,6 +440,21 @@ class OrganizationService:
         if membership is None:
             raise ResourceNotFoundError("Membership", str(member_user_id))
 
+        new_role_code = await self._get_role_code_for_assignment(
+            actor=ActorContext(actor_id=actor_id, organization_id=organization_id),
+            role_id=new_role_id,
+        )
+        if new_role_code != "owner":
+            await self._ensure_member_can_lose_owner_role(
+                organization_id=organization_id,
+                member_user_id=member_user_id,
+            )
+
+        await self._access_service.revoke_effective_organization_assignments_for_user(
+            actor=ActorContext(actor_id=actor_id, organization_id=organization_id),
+            target_user_id=member_user_id,
+            exclude_role_ids={new_role_id},
+        )
         await self._access_service.assign_role_to_user(
             actor=ActorContext(actor_id=actor_id, organization_id=organization_id),
             target_user_id=member_user_id,
@@ -340,6 +463,32 @@ class OrganizationService:
         )
 
         return membership
+
+    async def _get_role_code_for_assignment(self, actor: ActorContext, role_id: UUID) -> str:
+        """Resolve role code through Access, preserving Access as role authority."""
+        role, _ = await self._access_service.get_role_detail(actor, role_id)
+        return role.code
+
+    async def _ensure_member_can_lose_owner_role(
+        self,
+        organization_id: UUID,
+        member_user_id: UUID,
+    ) -> None:
+        """Prevent removing or demoting the organization's last effective owner."""
+        is_owner = await self._access_service.user_has_organization_role_code(
+            user_id=member_user_id,
+            organization_id=organization_id,
+            role_code="owner",
+        )
+        if not is_owner:
+            return
+
+        owner_count = await self._access_service.count_effective_organization_role_holders(
+            organization_id=organization_id,
+            role_code="owner",
+        )
+        if owner_count <= 1:
+            raise ForbiddenError("Cannot remove or demote the last organization owner.")
 
     # ===== Utilities =====
 

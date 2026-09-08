@@ -1,7 +1,7 @@
 "use client"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { ShoppingCart, FileText, DollarSign, Package, TrendingUp } from "lucide-react"
+import { ShoppingCart, FileText, DollarSign, Package } from "lucide-react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { SALES_ROUTES } from "@/features/sales/constants"
@@ -30,8 +30,15 @@ export default function SalesPage() {
       title: "Fulfillments",
       value: "0",
       icon: Package,
-      href: "/sales/fulfillments",
+      href: SALES_ROUTES.FULFILLMENTS,
     },
+    {
+      title: "Orders",
+      value: "0",
+      icon: ShoppingCart,
+      href: SALES_ROUTES.ORDERS,
+    },
+    
   ]
 
   return (

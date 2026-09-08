@@ -16,7 +16,7 @@ export const passwordSchema = z
 
 export const phoneSchema = z
   .string()
-  .regex(/^\+?[1-9]\d{1,14}$/, "Invalid phone number format")
+  .regex(/^\+[1-9]\d{6,14}$/, "Phone number must be in valid E.164 format")
 
 export const urlSchema = z.string().url("Invalid URL")
 

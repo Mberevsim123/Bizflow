@@ -20,6 +20,8 @@ class ToolRegistry:
     def register(self, tool: BaseBizFlowTool) -> None:
         """Register an operational tool instance."""
         if tool.name in self._tools:
+            if self._tools[tool.name].__class__ is tool.__class__:
+                return
             logger.warning(
                 "Overwriting already registered operational tool: '%s'",
                 tool.name,

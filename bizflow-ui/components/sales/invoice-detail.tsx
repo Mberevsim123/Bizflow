@@ -2,7 +2,6 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import Link from "next/link"
 import {
   DollarSign,
   ArrowLeft,
@@ -37,7 +36,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useInvoice, useRecordInvoicePayment } from "@/features/sales/hooks"
-import { INVOICE_STATUS_COLORS, INVOICE_STATUS_OPTIONS, SALES_ROUTES } from "@/features/sales/constants"
+import { INVOICE_STATUS_COLORS, SALES_ROUTES } from "@/features/sales/constants"
 import { cn, formatDate, formatCurrency } from "@/lib"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"

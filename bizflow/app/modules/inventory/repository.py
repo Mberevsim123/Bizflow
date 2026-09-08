@@ -4,20 +4,15 @@ Provides data access operations for inventory entities with optimized queries.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import and_, bindparam, func, select, update
+from sqlalchemy import and_, bindparam, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.common.enums import (
-    InventoryCountStatus,
-    InventoryMovementStatus,
-    StockReservationStatus,
-    StockTransferStatus,
-)
+from app.common.enums import StockReservationStatus
 from app.common.utils import utc_now
 from app.core.exceptions import ResourceNotFoundError
 from app.core.logging import get_logger
@@ -25,13 +20,12 @@ from app.modules.inventory.models import (
     InventoryCount,
     InventoryCountItem,
     InventoryMovement,
-    InventoryMovementItem,
     LowStockAlert,
     StockBalance,
     StockReservation,
     StockTransfer,
-    StockTransferItem,
 )
+from app.modules.catalog.models import Product
 
 logger = get_logger(__name__)
 
@@ -43,24 +37,40 @@ class StockBalanceRepository:
         """Initialize repository with database session."""
         self._session = session
 
-    async def get_by_id(self, balance_id: UUID) -> Optional[StockBalance]:
+    async def get_by_id(
+        self,
+        balance_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[StockBalance]:
         """Get a stock balance by ID."""
         stmt = select(StockBalance).where(StockBalance.id == balance_id)
+        if organization_id:
+            stmt = stmt.where(StockBalance.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, balance_id: UUID) -> StockBalance:
+    async def get_by_id_or_raise(
+        self,
+        balance_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> StockBalance:
         """Get a stock balance by ID or raise ResourceNotFoundError."""
-        balance = await self.get_by_id(balance_id)
+        balance = await self.get_by_id(balance_id, organization_id)
         if balance is None:
             raise ResourceNotFoundError("StockBalance", str(balance_id))
         return balance
 
-    async def get_by_ids(self, balance_ids: list[UUID]) -> list[StockBalance]:
+    async def get_by_ids(
+        self,
+        balance_ids: list[UUID],
+        organization_id: Optional[UUID] = None,
+    ) -> list[StockBalance]:
         """Get multiple stock balances by ID in a single query."""
         if not balance_ids:
             return []
         stmt = select(StockBalance).where(StockBalance.id.in_(balance_ids))
+        if organization_id:
+            stmt = stmt.where(StockBalance.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -69,6 +79,8 @@ class StockBalanceRepository:
         warehouse_id: UUID,
         product_id: UUID,
         variant_id: Optional[UUID] = None,
+        organization_id: Optional[UUID] = None,
+        for_update: bool = False,
     ) -> Optional[StockBalance]:
         """Get stock balance for a specific product/variant at a warehouse."""
         stmt = select(StockBalance).where(
@@ -76,6 +88,10 @@ class StockBalanceRepository:
             StockBalance.product_id == product_id,
             StockBalance.variant_id == variant_id,
         )
+        if organization_id:
+            stmt = stmt.where(StockBalance.organization_id == organization_id)
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -88,7 +104,11 @@ class StockBalanceRepository:
     ) -> StockBalance:
         """Get existing balance or create a new one."""
         balance = await self.get_by_warehouse_product(
-            warehouse_id, product_id, variant_id
+            warehouse_id,
+            product_id,
+            variant_id,
+            organization_id=organization_id,
+            for_update=True,
         )
         if balance is None:
             balance = StockBalance.create(
@@ -109,14 +129,20 @@ class StockBalanceRepository:
     async def get_by_warehouse(
         self,
         warehouse_id: UUID,
+        organization_id: Optional[UUID] = None,
         limit: int = 100,
         offset: int = 0,
+        product_id: Optional[UUID] = None,
         min_quantity: Optional[int] = None,
         max_quantity: Optional[int] = None,
     ) -> Tuple[list[StockBalance], int]:
         """Get all stock balances for a warehouse with pagination."""
         conditions = [StockBalance.warehouse_id == warehouse_id]
 
+        if organization_id:
+            conditions.append(StockBalance.organization_id == organization_id)
+        if product_id:
+            conditions.append(StockBalance.product_id == product_id)
         if min_quantity is not None:
             conditions.append(StockBalance.quantity_on_hand >= min_quantity)
         if max_quantity is not None:
@@ -144,26 +170,44 @@ class StockBalanceRepository:
         organization_id: UUID,
         limit: int = 100,
         offset: int = 0,
+        warehouse_id: Optional[UUID] = None,
         product_id: Optional[UUID] = None,
+        search: Optional[str] = None,
         low_stock_only: bool = False,
     ) -> Tuple[list[StockBalance], int]:
         """Get stock balances for an organization with filters."""
         conditions = [StockBalance.organization_id == organization_id]
 
+        if warehouse_id:
+            conditions.append(StockBalance.warehouse_id == warehouse_id)
         if product_id:
             conditions.append(StockBalance.product_id == product_id)
+        if search:
+            search_term = f"%{search}%"
+            conditions.append(
+                or_(
+                    Product.name.ilike(search_term),
+                    Product.sku.ilike(search_term),
+                    Product.barcode.ilike(search_term),
+                )
+            )
         if low_stock_only:
             conditions.append(
                 StockBalance.quantity_available <= StockBalance.reorder_point
             )
             conditions.append(StockBalance.reorder_point.is_not(None))
 
-        count_stmt = select(func.count()).select_from(StockBalance).where(and_(*conditions))
+        count_stmt = select(func.count()).select_from(StockBalance)
+        if search:
+            count_stmt = count_stmt.join(Product, Product.id == StockBalance.product_id)
+        count_stmt = count_stmt.where(and_(*conditions))
         total = await self._session.scalar(count_stmt) or 0
 
+        stmt = select(StockBalance)
+        if search:
+            stmt = stmt.join(Product, Product.id == StockBalance.product_id)
         stmt = (
-            select(StockBalance)
-            .where(and_(*conditions))
+            stmt.where(and_(*conditions))
             .options(
                 selectinload(StockBalance.warehouse),
                 selectinload(StockBalance.product),
@@ -351,15 +395,25 @@ class InventoryMovementRepository:
         logger.info("inventory_movements_bulk_created", count=len(created))
         return created
 
-    async def get_by_id(self, movement_id: UUID) -> Optional[InventoryMovement]:
+    async def get_by_id(
+        self,
+        movement_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[InventoryMovement]:
         """Get an inventory movement by ID."""
         stmt = select(InventoryMovement).where(InventoryMovement.id == movement_id)
+        if organization_id:
+            stmt = stmt.where(InventoryMovement.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, movement_id: UUID) -> InventoryMovement:
+    async def get_by_id_or_raise(
+        self,
+        movement_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> InventoryMovement:
         """Get a movement by ID or raise ResourceNotFoundError."""
-        movement = await self.get_by_id(movement_id)
+        movement = await self.get_by_id(movement_id, organization_id)
         if movement is None:
             raise ResourceNotFoundError("InventoryMovement", str(movement_id))
         return movement
@@ -368,12 +422,15 @@ class InventoryMovementRepository:
         self,
         reference_type: str,
         reference_id: UUID,
+        organization_id: Optional[UUID] = None,
     ) -> list[InventoryMovement]:
         """Get movements by reference."""
         stmt = select(InventoryMovement).where(
             InventoryMovement.reference_type == reference_type,
             InventoryMovement.reference_id == reference_id,
         ).order_by(InventoryMovement.created_at.desc())
+        if organization_id:
+            stmt = stmt.where(InventoryMovement.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -443,15 +500,25 @@ class StockReservationRepository:
         logger.info("stock_reservation_created", reservation_id=str(reservation.id))
         return reservation
 
-    async def get_by_id(self, reservation_id: UUID) -> Optional[StockReservation]:
+    async def get_by_id(
+        self,
+        reservation_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[StockReservation]:
         """Get a reservation by ID."""
         stmt = select(StockReservation).where(StockReservation.id == reservation_id)
+        if organization_id:
+            stmt = stmt.where(StockReservation.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, reservation_id: UUID) -> StockReservation:
+    async def get_by_id_or_raise(
+        self,
+        reservation_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> StockReservation:
         """Get a reservation by ID or raise ResourceNotFoundError."""
-        reservation = await self.get_by_id(reservation_id)
+        reservation = await self.get_by_id(reservation_id, organization_id)
         if reservation is None:
             raise ResourceNotFoundError("StockReservation", str(reservation_id))
         return reservation
@@ -460,12 +527,15 @@ class StockReservationRepository:
         self,
         reference_type: str,
         reference_id: UUID,
+        organization_id: Optional[UUID] = None,
     ) -> list[StockReservation]:
         """Get reservations by reference."""
         stmt = select(StockReservation).where(
             StockReservation.reference_type == reference_type,
             StockReservation.reference_id == reference_id,
         )
+        if organization_id:
+            stmt = stmt.where(StockReservation.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -474,6 +544,7 @@ class StockReservationRepository:
         warehouse_id: UUID,
         product_id: UUID,
         variant_id: Optional[UUID] = None,
+        organization_id: Optional[UUID] = None,
     ) -> list[StockReservation]:
         """Get active reservations for a product at a warehouse."""
         stmt = select(StockReservation).where(
@@ -487,6 +558,8 @@ class StockReservationRepository:
             ]),
             StockReservation.quantity > StockReservation.quantity_fulfilled,
         )
+        if organization_id:
+            stmt = stmt.where(StockReservation.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -537,22 +610,38 @@ class StockTransferRepository:
         logger.info("stock_transfer_created", transfer_id=str(transfer.id))
         return transfer
 
-    async def get_by_id(self, transfer_id: UUID) -> Optional[StockTransfer]:
+    async def get_by_id(
+        self,
+        transfer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[StockTransfer]:
         """Get a transfer by ID."""
         stmt = select(StockTransfer).where(StockTransfer.id == transfer_id)
+        if organization_id:
+            stmt = stmt.where(StockTransfer.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, transfer_id: UUID) -> StockTransfer:
+    async def get_by_id_or_raise(
+        self,
+        transfer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> StockTransfer:
         """Get a transfer by ID or raise ResourceNotFoundError."""
-        transfer = await self.get_by_id(transfer_id)
+        transfer = await self.get_by_id(transfer_id, organization_id)
         if transfer is None:
             raise ResourceNotFoundError("StockTransfer", str(transfer_id))
         return transfer
 
-    async def get_by_number(self, transfer_number: str) -> Optional[StockTransfer]:
+    async def get_by_number(
+        self,
+        transfer_number: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[StockTransfer]:
         """Get a transfer by number."""
         stmt = select(StockTransfer).where(StockTransfer.transfer_number == transfer_number)
+        if organization_id:
+            stmt = stmt.where(StockTransfer.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -619,22 +708,38 @@ class InventoryCountRepository:
         logger.info("inventory_count_created", count_id=str(count.id))
         return count
 
-    async def get_by_id(self, count_id: UUID) -> Optional[InventoryCount]:
+    async def get_by_id(
+        self,
+        count_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[InventoryCount]:
         """Get a count by ID."""
         stmt = select(InventoryCount).where(InventoryCount.id == count_id)
+        if organization_id:
+            stmt = stmt.where(InventoryCount.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, count_id: UUID) -> InventoryCount:
+    async def get_by_id_or_raise(
+        self,
+        count_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> InventoryCount:
         """Get a count by ID or raise ResourceNotFoundError."""
-        count = await self.get_by_id(count_id)
+        count = await self.get_by_id(count_id, organization_id)
         if count is None:
             raise ResourceNotFoundError("InventoryCount", str(count_id))
         return count
 
-    async def get_by_number(self, count_number: str) -> Optional[InventoryCount]:
+    async def get_by_number(
+        self,
+        count_number: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[InventoryCount]:
         """Get a count by number."""
         stmt = select(InventoryCount).where(InventoryCount.count_number == count_number)
+        if organization_id:
+            stmt = stmt.where(InventoryCount.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -752,9 +857,15 @@ class LowStockAlertRepository:
         logger.info("low_stock_alert_created", alert_id=str(alert.id))
         return alert
 
-    async def get_by_id(self, alert_id: UUID) -> Optional[LowStockAlert]:
+    async def get_by_id(
+        self,
+        alert_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[LowStockAlert]:
         """Get an alert by ID."""
         stmt = select(LowStockAlert).where(LowStockAlert.id == alert_id)
+        if organization_id:
+            stmt = stmt.where(LowStockAlert.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -788,9 +899,44 @@ class LowStockAlertRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all()), total
 
-    async def resolve(self, alert_id: UUID, resolved_by: UUID) -> Optional[LowStockAlert]:
+    async def get_by_organization(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        unresolved_only: bool = False,
+    ) -> Tuple[list[LowStockAlert], int]:
+        """Get alerts for an organization with pagination."""
+        conditions = [LowStockAlert.organization_id == organization_id]
+        if unresolved_only:
+            conditions.append(LowStockAlert.is_resolved.is_(False))
+
+        count_stmt = select(func.count()).select_from(LowStockAlert).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(LowStockAlert)
+            .where(and_(*conditions))
+            .options(
+                selectinload(LowStockAlert.product),
+                selectinload(LowStockAlert.variant),
+                selectinload(LowStockAlert.warehouse),
+            )
+            .offset(offset)
+            .limit(limit)
+            .order_by(LowStockAlert.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def resolve(
+        self,
+        alert_id: UUID,
+        resolved_by: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[LowStockAlert]:
         """Resolve an alert."""
-        alert = await self.get_by_id(alert_id)
+        alert = await self.get_by_id(alert_id, organization_id)
         if alert:
             alert.resolve(resolved_by)
             await self._session.flush()
@@ -800,6 +946,7 @@ class LowStockAlertRepository:
         self,
         alert_ids: list[UUID],
         resolved_by: UUID,
+        organization_id: Optional[UUID] = None,
     ) -> int:
         """Resolve many alerts in a single UPDATE statement.
 
@@ -822,6 +969,8 @@ class LowStockAlertRepository:
                 resolved_by=resolved_by,
             )
         )
+        if organization_id:
+            stmt = stmt.where(LowStockAlert.organization_id == organization_id)
         result = await self._session.execute(stmt)
         await self._session.flush()
 

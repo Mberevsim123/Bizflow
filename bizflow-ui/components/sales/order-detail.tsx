@@ -2,20 +2,12 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import Link from "next/link"
 import {
-  ShoppingCart,
-  Edit,
   Trash2,
   ArrowLeft,
   Calendar,
   DollarSign,
-  User,
   Package,
-  Truck,
-  FileText,
-  CheckCircle,
-  XCircle,
   MoreHorizontal,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -49,6 +41,7 @@ import {
 } from "@/components/ui/table"
 import { useOrder, useUpdateOrderStatus, useDeleteOrder } from "@/features/sales/hooks"
 import { ORDER_STATUS_COLORS, ORDER_STATUSES, SALES_ROUTES } from "@/features/sales/constants"
+import { SalesOrderStatus } from "@/features/sales/types"
 import { cn, formatDate, formatCurrency } from "@/lib"
 import { FulfillmentList } from "./fulfillment-list"
 import { InvoiceList } from "./invoice-list"
@@ -66,7 +59,7 @@ export function OrderDetail({ id }: OrderDetailProps) {
   const deleteMutation = useDeleteOrder()
 
   const handleStatusChange = (status: string) => {
-    updateStatusMutation.mutate({ id, data: { status: status as any } })
+    updateStatusMutation.mutate({ orderId: id, data: { status: status as SalesOrderStatus } })
   }
 
   const handleDelete = () => {
@@ -147,12 +140,6 @@ export function OrderDetail({ id }: OrderDetailProps) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button variant="outline" asChild>
-            <Link href={`${SALES_ROUTES.ORDER_DETAIL(order.id)}/edit`}>
-              <Edit className="mr-2 h-4 w-4" />
-              Edit
-            </Link>
-          </Button>
           <Button
             variant="destructive"
             onClick={() => setShowDeleteDialog(true)}

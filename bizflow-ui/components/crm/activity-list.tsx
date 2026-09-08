@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Calendar, Clock, CheckCircle, XCircle, MoreHorizontal } from "lucide-react"
+import { Calendar, Clock, CheckCircle, MoreHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -26,11 +26,10 @@ export function ActivityList({ customerId, className }: ActivityListProps) {
   const [page] = useState(1)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useActivities({
-    organizationId: currentOrganization?.id || "",
-    page,
-    pageSize,
-    customerId,
+  const { data, isLoading, isError } = useActivities(currentOrganization?.id || "", {
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
+    customer_id: customerId,
   })
 
   const completeMutation = useCompleteActivity()
@@ -64,7 +63,7 @@ export function ActivityList({ customerId, className }: ActivityListProps) {
   }
 
   const handleComplete = (id: string) => {
-    completeMutation.mutate({ id })
+    completeMutation.mutate({ id, data: {} })
   }
 
   return (
@@ -107,7 +106,7 @@ export function ActivityList({ customerId, className }: ActivityListProps) {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {activity.status !== "completed" && activity.status !== "cancelled" && (
+              {activity.status !== "COMPLETED" && activity.status !== "CANCELLED" && (
                 <Button
                   variant="ghost"
                   size="sm"

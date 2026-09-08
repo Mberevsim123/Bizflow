@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function OrganizationPage() {
   return (
-    <div className="container mx-auto py-6 space-y-6">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
       <OrganizationList />
     </div>
   )

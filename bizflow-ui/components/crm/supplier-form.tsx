@@ -15,7 +15,6 @@ import {
   FormDescription,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 import {
   Select,
   SelectContent,
@@ -31,9 +30,8 @@ import {
 } from "@/features/crm/schemas"
 import { useCreateSupplier, useUpdateSupplier } from "@/features/crm/hooks"
 import { CUSTOMER_STATUSES, PAYMENT_TERMS, CRM_ROUTES } from "@/features/crm/constants"
-import type { Supplier } from "@/features/crm/types"
+import type { Supplier } from "@/features/crm/schemas"
 import { cn } from "@/lib/utils"
-import { useOrganizationStore } from "@/stores"
 
 interface SupplierFormProps {
   className?: string
@@ -43,7 +41,6 @@ interface SupplierFormProps {
 
 export function SupplierForm({ className, initialData, isEditing = false }: SupplierFormProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreateSupplier()
   const updateMutation = useUpdateSupplier()
   const isPending = createMutation.isPending || updateMutation.isPending
@@ -55,10 +52,9 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
       display_name: initialData?.display_name || "",
       email: initialData?.email || "",
       phone: initialData?.phone || "",
-      tax_id: initialData?.tax_id || "",
       website: initialData?.website || "",
       industry: initialData?.industry || "",
-      status: initialData?.status || "active",
+      status: initialData?.status || "ACTIVE",
       payment_terms: initialData?.payment_terms || undefined,
       lead_time_days: initialData?.lead_time_days || undefined,
       address_line1: initialData?.address_line1 || "",
@@ -67,7 +63,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
       state: initialData?.state || "",
       country: initialData?.country || "",
       postal_code: initialData?.postal_code || "",
-      metadata: initialData?.metadata || {},
+      metadata_: initialData?.metadata_ || null,
     },
   })
 
@@ -78,10 +74,9 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
         display_name: initialData.display_name || "",
         email: initialData.email || "",
         phone: initialData.phone || "",
-        tax_id: initialData.tax_id || "",
         website: initialData.website || "",
         industry: initialData.industry || "",
-        status: initialData.status || "active",
+        status: initialData.status || "ACTIVE",
         payment_terms: initialData.payment_terms || undefined,
         lead_time_days: initialData.lead_time_days || undefined,
         address_line1: initialData.address_line1 || "",
@@ -90,30 +85,25 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
         state: initialData.state || "",
         country: initialData.country || "",
         postal_code: initialData.postal_code || "",
-        metadata: initialData.metadata || {},
+        metadata_: initialData.metadata_ || null,
       })
     }
   }, [initialData, form])
 
   const onSubmit = (data: CreateSupplierFormValues | UpdateSupplierFormValues) => {
-    const submitData = {
-      ...data,
-      organization_id: currentOrganization?.id,
-    }
-
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: submitData as UpdateSupplierFormValues },
+        { id: initialData.id, data: data as UpdateSupplierFormValues },
         {
           onSuccess: () => {
-            router.push(`${CRM_ROUTES.SUPPLIERS}/${initialData.id}`)
+            router.push(CRM_ROUTES.SUPPLIER_DETAIL(initialData.id))
           },
         }
       )
     } else {
-      createMutation.mutate(submitData as CreateSupplierFormValues, {
+      createMutation.mutate(data as CreateSupplierFormValues, {
         onSuccess: (result) => {
-          router.push(`${CRM_ROUTES.SUPPLIERS}/${result.id}`)
+          router.push(CRM_ROUTES.SUPPLIER_DETAIL(result.data.id))
         },
       })
     }
@@ -145,7 +135,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
               <FormItem>
                 <FormLabel>Display Name</FormLabel>
                 <FormControl>
-                  <Input placeholder="Display name" disabled={isPending} {...field} />
+                  <Input placeholder="Display name" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormDescription className="text-xs">
                   If not provided, company name will be used
@@ -164,7 +154,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
               <FormItem>
                 <FormLabel>Email</FormLabel>
                 <FormControl>
-                  <Input type="email" placeholder="supplier@example.com" disabled={isPending} {...field} />
+                  <Input type="email" placeholder="supplier@example.com" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -178,7 +168,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
               <FormItem>
                 <FormLabel>Phone</FormLabel>
                 <FormControl>
-                  <Input placeholder="+1234567890" disabled={isPending} {...field} />
+                  <Input placeholder="+1234567890" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -224,7 +214,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
               <FormItem>
                 <FormLabel>Industry</FormLabel>
                 <FormControl>
-                  <Input placeholder="Technology" disabled={isPending} {...field} />
+                  <Input placeholder="Technology" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -275,6 +265,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                     placeholder="0"
                     disabled={isPending}
                     {...field}
+                    value={String(field.value ?? "")}
                     onChange={(e) => field.onChange(parseInt(e.target.value, 10) || undefined)}
                   />
                 </FormControl>
@@ -288,26 +279,12 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
-            name="tax_id"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Tax ID / VAT</FormLabel>
-                <FormControl>
-                  <Input placeholder="TAX-123456" disabled={isPending} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
             name="website"
             render={({ field }) => (
               <FormItem>
                 <FormLabel>Website</FormLabel>
                 <FormControl>
-                  <Input placeholder="https://example.com" disabled={isPending} {...field} />
+                  <Input placeholder="https://example.com" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -326,7 +303,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                 <FormItem>
                   <FormLabel>Address Line 1</FormLabel>
                   <FormControl>
-                    <Input placeholder="123 Main St" disabled={isPending} {...field} />
+                    <Input placeholder="123 Main St" disabled={isPending} {...field} value={String(field.value ?? "")} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -340,7 +317,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                 <FormItem>
                   <FormLabel>Address Line 2</FormLabel>
                   <FormControl>
-                    <Input placeholder="Suite 100" disabled={isPending} {...field} />
+                    <Input placeholder="Suite 100" disabled={isPending} {...field} value={String(field.value ?? "")} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -356,7 +333,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                 <FormItem>
                   <FormLabel>City</FormLabel>
                   <FormControl>
-                    <Input placeholder="New York" disabled={isPending} {...field} />
+                    <Input placeholder="New York" disabled={isPending} {...field} value={String(field.value ?? "")} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -370,7 +347,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                 <FormItem>
                   <FormLabel>State</FormLabel>
                   <FormControl>
-                    <Input placeholder="NY" disabled={isPending} {...field} />
+                    <Input placeholder="NY" disabled={isPending} {...field} value={String(field.value ?? "")} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -384,7 +361,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                 <FormItem>
                   <FormLabel>Country</FormLabel>
                   <FormControl>
-                    <Input placeholder="US" maxLength={2} disabled={isPending} {...field} />
+                    <Input placeholder="US" maxLength={2} disabled={isPending} {...field} value={String(field.value ?? "")} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -398,7 +375,7 @@ export function SupplierForm({ className, initialData, isEditing = false }: Supp
                 <FormItem>
                   <FormLabel>Postal Code</FormLabel>
                   <FormControl>
-                    <Input placeholder="10001" disabled={isPending} {...field} />
+                    <Input placeholder="10001" disabled={isPending} {...field} value={String(field.value ?? "")} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>

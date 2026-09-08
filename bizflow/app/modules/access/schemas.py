@@ -13,7 +13,7 @@ import re
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.utils import utc_now
 from app.modules.access.models import RoleType, ScopeType
@@ -22,6 +22,26 @@ from app.modules.access.models import RoleType, ScopeType
 PERMISSION_CODE_REGEX = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+){2,3}$")
 # Regex matching role codes: alphanumeric with underscores or hyphens
 ROLE_CODE_REGEX = re.compile(r"^[a-z0-9_-]+$")
+
+
+def _strip_required(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("value cannot be blank")
+    return cleaned
+
+
+def _strip_optional(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _require_tz_aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise ValueError("datetime must be timezone-aware")
+    return value
 
 
 # ===== Permission Schemas =====
@@ -77,6 +97,16 @@ class RoleCreateRequest(BaseModel):
             raise ValueError("Role code must contain only lowercase alphanumeric characters, underscores, or hyphens.")
         return normalized
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        return _strip_required(value)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def normalize_description(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
     @field_validator("permission_codes")
     @classmethod
     def validate_permission_codes(cls, codes: list[str]) -> list[str]:
@@ -87,7 +117,7 @@ class RoleCreateRequest(BaseModel):
             if not PERMISSION_CODE_REGEX.match(norm):
                 raise ValueError(f"Invalid permission code format: '{code}'. Expected 'module.resource.action'.")
             normalized_codes.append(norm)
-        return list(set(normalized_codes))
+        return sorted(set(normalized_codes))
 
 
 class RoleUpdateRequest(BaseModel):
@@ -101,6 +131,16 @@ class RoleUpdateRequest(BaseModel):
         description="Replacement list of canonical permission codes"
     )
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def normalize_description(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
     @field_validator("permission_codes")
     @classmethod
     def validate_permission_codes(cls, codes: list[str] | None) -> list[str] | None:
@@ -113,7 +153,7 @@ class RoleUpdateRequest(BaseModel):
             if not PERMISSION_CODE_REGEX.match(norm):
                 raise ValueError(f"Invalid permission code format: '{code}'. Expected 'module.resource.action'.")
             normalized_codes.append(norm)
-        return list(set(normalized_codes))
+        return sorted(set(normalized_codes))
 
 
 # ===== Role Assignment Request Schemas =====
@@ -131,23 +171,23 @@ class RoleAssignmentCreateRequest(BaseModel):
     scope_id: UUID | None = Field(None, description="Target resource UUID for granular scopes (Branch, Warehouse, etc.)")
     expires_at: datetime | None = Field(None, description="Optional UTC expiration timestamp for temporal access")
 
-    @field_validator("scope_id")
-    @classmethod
-    def validate_scope_id(cls, v: UUID | None, info: ValidationInfo) -> UUID | None:
+    @model_validator(mode="after")
+    def validate_scope_target(self) -> "RoleAssignmentCreateRequest":
         """Validate scope_id presence according to scope_type."""
-        scope_type = info.data.get("scope_type")
-        if scope_type == ScopeType.ORGANIZATION and v is not None:
+        if self.scope_type == ScopeType.ORGANIZATION and self.scope_id is not None:
             raise ValueError("ORGANIZATION scope requires scope_id to be None.")
-        if scope_type and scope_type != ScopeType.ORGANIZATION and v is None:
-            raise ValueError(f"{scope_type.value.upper()} scope requires a non-null scope_id.")
-        return v
+        if self.scope_type != ScopeType.ORGANIZATION and self.scope_id is None:
+            raise ValueError(f"{self.scope_type.value.upper()} scope requires a non-null scope_id.")
+        return self
 
     @field_validator("expires_at")
     @classmethod
     def validate_expires_at(cls, v: datetime | None) -> datetime | None:
         """Ensure expiration timestamp is in the future."""
-        if v is not None and v <= utc_now():
-            raise ValueError("Role assignment expiration timestamp (expires_at) must be in the future.")
+        if v is not None:
+            v = _require_tz_aware(v)
+            if v <= utc_now():
+                raise ValueError("Role assignment expiration timestamp (expires_at) must be in the future.")
         return v
 
 
@@ -246,16 +286,14 @@ class PermissionCheckRequest(BaseModel):
             raise ValueError("Invalid permission code format. Expected 'module.resource.action'.")
         return normalized
 
-    @field_validator("scope_id")
-    @classmethod
-    def validate_scope_id(cls, v: UUID | None, info: ValidationInfo) -> UUID | None:
+    @model_validator(mode="after")
+    def validate_scope_target(self) -> "PermissionCheckRequest":
         """Validate scope_id presence according to scope_type."""
-        scope_type = info.data.get("scope_type")
-        if scope_type == ScopeType.ORGANIZATION and v is not None:
+        if self.scope_type == ScopeType.ORGANIZATION and self.scope_id is not None:
             raise ValueError("ORGANIZATION scope requires scope_id to be None.")
-        if scope_type and scope_type != ScopeType.ORGANIZATION and v is None:
-            raise ValueError(f"{scope_type.value.upper()} scope requires a non-null scope_id.")
-        return v
+        if self.scope_type != ScopeType.ORGANIZATION and self.scope_id is None:
+            raise ValueError(f"{self.scope_type.value.upper()} scope requires a non-null scope_id.")
+        return self
 
 
 class PermissionCheckResponse(BaseModel):

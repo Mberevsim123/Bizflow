@@ -6,12 +6,39 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.common.enums import OrganizationStatus
-
+from app.modules.organization.models import normalize_code, normalize_slug
 
 # ===== Request Schemas =====
+
+ROLE_CODE_REGEX = re.compile(r"^[a-z0-9_-]+$")
+E164_PHONE_REGEX = re.compile(r"^\+[1-9]\d{6,14}$")
+WAREHOUSE_TYPES = {"physical", "virtual", "drop-ship"}
+
+
+def _strip_required(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("value cannot be blank")
+    return cleaned
+
+
+def _strip_optional(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _normalize_role(value: str) -> str:
+    role = value.strip().lower()
+    if not ROLE_CODE_REGEX.match(role):
+        raise ValueError("Role code must contain only lowercase letters, numbers, underscores, or hyphens")
+    return role
 
 
 class OrganizationCreateRequest(BaseModel):
@@ -22,16 +49,16 @@ class OrganizationCreateRequest(BaseModel):
     description: str | None = Field(None, max_length=1000, description="Organization description")
     settings: dict[str, Any] | None = Field(None, description="Organization settings")
 
-    @field_validator("slug")
+    _normalize_name = field_validator("name", mode="before")(_strip_required)
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
+
+    @field_validator("slug", mode="before")
     @classmethod
-    def validate_slug(cls, value: str | None) -> str | None:
+    def normalize_slug_value(cls, value: str | None) -> str | None:
         """Validate and normalize slug."""
         if value is None:
             return None
-        slug = re.sub(r'[^a-zA-Z0-9-]', '', value.lower().replace(' ', '-'))
-        if not slug:
-            raise ValueError("Slug must contain at least one alphanumeric character")
-        return slug
+        return normalize_slug(value)
 
 
 class OrganizationUpdateRequest(BaseModel):
@@ -42,6 +69,10 @@ class OrganizationUpdateRequest(BaseModel):
     logo_url: str | None = Field(None, max_length=512, description="Logo URL")
     status: OrganizationStatus | None = Field(None, description="Organization status")
     settings: dict[str, Any] | None = Field(None, description="Organization settings")
+
+    _normalize_name = field_validator("name", mode="before")(_strip_optional)
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
+    _normalize_logo_url = field_validator("logo_url", mode="before")(_strip_optional)
 
 
 class BranchCreateRequest(BaseModel):
@@ -58,27 +89,35 @@ class BranchCreateRequest(BaseModel):
     phone_number: str | None = Field(None, max_length=20, description="Phone number")
     email: str | None = Field(None, max_length=255, description="Email address")
     is_headquarters: bool = Field(False, description="Is this the headquarters?")
-    # NOTE: renamed from `metadata` to `metadata_` to match the frontend
-    # request type (CreateBranchRequest.metadata_) and the presumed ORM
-    # attribute name — `metadata` is reserved on SQLAlchemy's
-    # declarative Base, so mapped columns commonly get a trailing
-    # underscore to avoid the collision. Not yet confirmed against the
-    # actual model; verify against organization/models.py.
+    # SQLAlchemy reserves `metadata`; ORM models expose this mapped column as `metadata_`.
     metadata_: dict[str, Any] | None = Field(None, description="Additional metadata")
 
-    @field_validator("code")
+    _normalize_name = field_validator("name", mode="before")(_strip_required)
+    _normalize_address_line1 = field_validator("address_line1", mode="before")(_strip_optional)
+    _normalize_address_line2 = field_validator("address_line2", mode="before")(_strip_optional)
+    _normalize_city = field_validator("city", mode="before")(_strip_optional)
+    _normalize_state = field_validator("state", mode="before")(_strip_optional)
+    _normalize_postal_code = field_validator("postal_code", mode="before")(_strip_optional)
+    _normalize_phone_number = field_validator("phone_number", mode="before")(_strip_optional)
+
+    @field_validator("code", mode="before")
     @classmethod
     def validate_code(cls, value: str) -> str:
         """Validate and normalize code."""
-        return value.strip().upper()
+        return normalize_code(value)
 
-    @field_validator("country")
+    @field_validator("country", mode="before")
     @classmethod
     def validate_country(cls, value: str | None) -> str | None:
         """Validate country code."""
         if value:
             return value.strip().upper()
         return value
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
 
 
 class BranchUpdateRequest(BaseModel):
@@ -96,8 +135,26 @@ class BranchUpdateRequest(BaseModel):
     email: str | None = Field(None, max_length=255, description="Email address")
     is_headquarters: bool | None = Field(None, description="Is this the headquarters?")
     is_active: bool | None = Field(None, description="Is the branch active?")
-    # See BranchCreateRequest.metadata_ note above.
     metadata_: dict[str, Any] | None = Field(None, description="Additional metadata")
+
+    _normalize_name = field_validator("name", mode="before")(_strip_optional)
+    _normalize_address_line1 = field_validator("address_line1", mode="before")(_strip_optional)
+    _normalize_address_line2 = field_validator("address_line2", mode="before")(_strip_optional)
+    _normalize_city = field_validator("city", mode="before")(_strip_optional)
+    _normalize_state = field_validator("state", mode="before")(_strip_optional)
+    _normalize_postal_code = field_validator("postal_code", mode="before")(_strip_optional)
+    _normalize_phone_number = field_validator("phone_number", mode="before")(_strip_optional)
+    _normalize_email = field_validator("email", mode="before")(_strip_optional)
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def validate_code(cls, value: str | None) -> str | None:
+        return normalize_code(value) if value is not None else None
+
+    @field_validator("country", mode="before")
+    @classmethod
+    def validate_country(cls, value: str | None) -> str | None:
+        return value.strip().upper() if value else value
 
 
 class WarehouseCreateRequest(BaseModel):
@@ -114,14 +171,33 @@ class WarehouseCreateRequest(BaseModel):
     country: str | None = Field(None, max_length=2, description="Country code")
     postal_code: str | None = Field(None, max_length=20, description="Postal code")
     is_default: bool = Field(False, description="Is this the default warehouse?")
-    # See BranchCreateRequest.metadata_ note above.
     metadata_: dict[str, Any] | None = Field(None, description="Additional metadata")
 
-    @field_validator("code")
+    _normalize_name = field_validator("name", mode="before")(_strip_required)
+    _normalize_address_line1 = field_validator("address_line1", mode="before")(_strip_optional)
+    _normalize_address_line2 = field_validator("address_line2", mode="before")(_strip_optional)
+    _normalize_city = field_validator("city", mode="before")(_strip_optional)
+    _normalize_state = field_validator("state", mode="before")(_strip_optional)
+    _normalize_postal_code = field_validator("postal_code", mode="before")(_strip_optional)
+
+    @field_validator("code", mode="before")
     @classmethod
     def validate_code(cls, value: str) -> str:
         """Validate and normalize code."""
-        return value.strip().upper()
+        return normalize_code(value)
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def validate_type(cls, value: str) -> str:
+        warehouse_type = _strip_required(value).lower()
+        if warehouse_type not in WAREHOUSE_TYPES:
+            raise ValueError("Warehouse type must be one of: drop-ship, physical, virtual")
+        return warehouse_type
+
+    @field_validator("country", mode="before")
+    @classmethod
+    def validate_country(cls, value: str | None) -> str | None:
+        return value.strip().upper() if value else value
 
 
 class WarehouseUpdateRequest(BaseModel):
@@ -139,8 +215,34 @@ class WarehouseUpdateRequest(BaseModel):
     postal_code: str | None = Field(None, max_length=20, description="Postal code")
     is_active: bool | None = Field(None, description="Is the warehouse active?")
     is_default: bool | None = Field(None, description="Is this the default warehouse?")
-    # See BranchCreateRequest.metadata_ note above.
     metadata_: dict[str, Any] | None = Field(None, description="Additional metadata")
+
+    _normalize_name = field_validator("name", mode="before")(_strip_optional)
+    _normalize_address_line1 = field_validator("address_line1", mode="before")(_strip_optional)
+    _normalize_address_line2 = field_validator("address_line2", mode="before")(_strip_optional)
+    _normalize_city = field_validator("city", mode="before")(_strip_optional)
+    _normalize_state = field_validator("state", mode="before")(_strip_optional)
+    _normalize_postal_code = field_validator("postal_code", mode="before")(_strip_optional)
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def validate_code(cls, value: str | None) -> str | None:
+        return normalize_code(value) if value is not None else None
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def validate_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        warehouse_type = _strip_required(value).lower()
+        if warehouse_type not in WAREHOUSE_TYPES:
+            raise ValueError("Warehouse type must be one of: drop-ship, physical, virtual")
+        return warehouse_type
+
+    @field_validator("country", mode="before")
+    @classmethod
+    def validate_country(cls, value: str | None) -> str | None:
+        return value.strip().upper() if value else value
 
 
 class MembershipCreateRequest(BaseModel):
@@ -153,7 +255,7 @@ class MembershipCreateRequest(BaseModel):
     @classmethod
     def normalize_role(cls, value: str) -> str:
         """Normalize role to lowercase stripped string."""
-        return value.lower().strip()
+        return _normalize_role(value)
 
 
 class MembershipUpdateRequest(BaseModel):
@@ -165,13 +267,13 @@ class MembershipUpdateRequest(BaseModel):
     @classmethod
     def normalize_role(cls, value: str) -> str:
         """Normalize role to lowercase stripped string."""
-        return value.lower().strip()
+        return _normalize_role(value)
 
 
 class InviteMemberRequest(BaseModel):
     """Member invitation request schema."""
 
-    email: str | None = Field(None, description="Email address of the user to invite")
+    email: EmailStr | None = Field(None, description="Email address of the user to invite")
     phone_number: str | None = Field(None, description="Phone number of the user to invite")
     role: str = Field("member", description="Role code for the invited user")
     message: str | None = Field(None, max_length=500, description="Optional invitation message")
@@ -180,7 +282,7 @@ class InviteMemberRequest(BaseModel):
     @classmethod
     def normalize_role(cls, value: str) -> str:
         """Normalize role to lowercase stripped string."""
-        return value.lower().strip()
+        return _normalize_role(value)
 
     @field_validator("email")
     @classmethod
@@ -196,10 +298,18 @@ class InviteMemberRequest(BaseModel):
         """Validate and normalize phone number."""
         if not value:
             return value
-        cleaned = re.sub(r'[^\d+]', '', value.strip())
-        if not cleaned.startswith('+'):
+        cleaned = re.sub(r"[\s\-\(\)]", "", value.strip())
+        if not cleaned.startswith("+"):
             cleaned = '+' + cleaned
+        if not E164_PHONE_REGEX.match(cleaned):
+            raise ValueError("Phone number must be in valid E.164 format")
         return cleaned
+
+    @model_validator(mode="after")
+    def validate_invitation_target(self) -> InviteMemberRequest:
+        if not self.email and not self.phone_number:
+            raise ValueError("Either email or phone_number must be provided")
+        return self
 
 
 # ===== Response Schemas =====
@@ -234,9 +344,9 @@ class OrganizationDetailResponse(OrganizationResponse):
     required arrays, not nullable.
     """
 
-    memberships: list["MembershipResponse"] = Field(default_factory=list)
-    branches: list["BranchResponse"] = Field(default_factory=list)
-    warehouses: list["WarehouseResponse"] = Field(default_factory=list)
+    memberships: list[MembershipResponse] = Field(default_factory=list)
+    branches: list[BranchResponse] = Field(default_factory=list)
+    warehouses: list[WarehouseResponse] = Field(default_factory=list)
 
 
 class BranchResponse(BaseModel):
@@ -256,7 +366,6 @@ class BranchResponse(BaseModel):
     email: str | None
     is_headquarters: bool
     is_active: bool
-    # See BranchCreateRequest.metadata_ note above — renamed to match.
     metadata_: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime
@@ -281,7 +390,6 @@ class WarehouseResponse(BaseModel):
     postal_code: str | None
     is_active: bool
     is_default: bool
-    # See BranchCreateRequest.metadata_ note above — renamed to match.
     metadata_: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime

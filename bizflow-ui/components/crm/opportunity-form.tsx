@@ -26,14 +26,13 @@ import {
 import {
   createOpportunitySchema,
   updateOpportunitySchema,
-  type CreateOpportunityFormValues,
-  type UpdateOpportunityFormValues,
+  type CreateOpportunity,
+  type UpdateOpportunity,
 } from "@/features/crm/schemas"
 import { useCreateOpportunity, useUpdateOpportunity } from "@/features/crm/hooks"
 import { OPPORTUNITY_STAGES, CRM_ROUTES } from "@/features/crm/constants"
-import type { Opportunity } from "@/features/crm/types"
+import type { Opportunity } from "@/features/crm/schemas"
 import { cn } from "@/lib/utils"
-import { useOrganizationStore } from "@/stores"
 
 interface OpportunityFormProps {
   className?: string
@@ -49,23 +48,22 @@ export function OpportunityForm({
   isEditing = false,
 }: OpportunityFormProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreateOpportunity()
   const updateMutation = useUpdateOpportunity()
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreateOpportunityFormValues | UpdateOpportunityFormValues>({
-    resolver: zodResolver(isEditing ? updateOpportunitySchema : createOpportunitySchema),
+  const form = useForm<CreateOpportunity | UpdateOpportunity>({
+    resolver: zodResolver((isEditing ? updateOpportunitySchema : createOpportunitySchema) as never) as never,
     defaultValues: {
       name: initialData?.name || "",
       description: initialData?.description || "",
       customer_id: initialData?.customer_id || undefined,
       assigned_to: initialData?.assigned_to || undefined,
-      stage: initialData?.stage || "prospecting",
+      stage: initialData?.stage || "PROSPECTING",
       value: initialData?.value || undefined,
       probability: initialData?.probability || 0,
       expected_close_date: initialData?.expected_close_date || "",
-      metadata: initialData?.metadata || {},
+      metadata_: initialData?.metadata_ || null,
     },
   })
 
@@ -76,34 +74,29 @@ export function OpportunityForm({
         description: initialData.description || "",
         customer_id: initialData.customer_id || undefined,
         assigned_to: initialData.assigned_to || undefined,
-        stage: initialData.stage || "prospecting",
+        stage: initialData.stage || "PROSPECTING",
         value: initialData.value || undefined,
         probability: initialData.probability || 0,
         expected_close_date: initialData.expected_close_date || "",
-        metadata: initialData.metadata || {},
+        metadata_: initialData.metadata_ || null,
       })
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreateOpportunityFormValues | UpdateOpportunityFormValues) => {
-    const submitData = {
-      ...data,
-      organization_id: currentOrganization?.id,
-    }
-
+  const onSubmit = (data: CreateOpportunity | UpdateOpportunity) => {
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: submitData as UpdateOpportunityFormValues },
+        { id: initialData.id, data: data as UpdateOpportunity },
         {
           onSuccess: () => {
-            router.push(`${CRM_ROUTES.OPPORTUNITIES}/${initialData.id}`)
+            router.push(CRM_ROUTES.OPPORTUNITY_DETAIL(initialData.id) as never)
           },
         }
       )
     } else {
-      createMutation.mutate(submitData as CreateOpportunityFormValues, {
+      createMutation.mutate(data as CreateOpportunity, {
         onSuccess: (result) => {
-          router.push(`${CRM_ROUTES.OPPORTUNITIES}/${result.id}`)
+          router.push(CRM_ROUTES.OPPORTUNITY_DETAIL(result.data.id) as never)
         },
       })
     }
@@ -136,9 +129,10 @@ export function OpportunityForm({
               <FormControl>
                 <Textarea
                   placeholder="Describe the opportunity"
-                  className="min-h-[80px]"
+                  className="min-h-20"
                   disabled={isPending}
                   {...field}
+                  value={String(field.value ?? "")}
                 />
               </FormControl>
               <FormMessage />
@@ -185,7 +179,7 @@ export function OpportunityForm({
               <FormItem>
                 <FormLabel>Assigned To</FormLabel>
                 <FormControl>
-                  <Input placeholder="User ID" disabled={isPending} {...field} />
+                  <Input placeholder="User ID" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -237,6 +231,7 @@ export function OpportunityForm({
                     placeholder="0.00"
                     disabled={isPending}
                     {...field}
+                    value={String(field.value ?? "")}
                     onChange={(e) => field.onChange(parseFloat(e.target.value) || undefined)}
                   />
                 </FormControl>

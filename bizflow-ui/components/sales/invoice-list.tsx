@@ -29,29 +29,30 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useInvoices } from "@/features/sales/hooks"
-import { INVOICE_STATUS_COLORS, INVOICE_STATUSES, SALES_ROUTES } from "@/features/sales/constants"
-import { useOrganizationStore } from "@/stores"
+import { INVOICE_STATUS_COLORS, INVOICE_STATUS_OPTIONS, SALES_ROUTES } from "@/features/sales/constants"
 import { cn, formatDate, formatCurrency, useDebounce } from "@/lib"
+import { InvoiceStatus } from "@/features/sales/types"
 
 interface InvoiceListProps {
   className?: string
+  orderId?: string
 }
 
-export function InvoiceList({ className }: InvoiceListProps) {
+export function InvoiceList({ className, orderId }: InvoiceListProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const [page, setPage] = useState(1)
-  const [status, setStatus] = useState<string>("")
+  const [status, setStatus] = useState<InvoiceStatus | "">("")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
   const { data, isLoading, isError } = useInvoices({
-    organizationId: currentOrganization?.id || "",
     page,
-    pageSize,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     status: status || undefined,
     search: debouncedSearch || undefined,
+    order_id: orderId,
   })
 
   const invoices = data?.items || []
@@ -91,13 +92,13 @@ export function InvoiceList({ className }: InvoiceListProps) {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Select value={status} onValueChange={setStatus}>
+          <Select value={status} onValueChange={(value) => setStatus(value as InvoiceStatus | "")}>
           <SelectTrigger className="w-40">
             <SelectValue placeholder="All Status" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="">All Status</SelectItem>
-            {INVOICE_STATUSES.map((s) => (
+            {INVOICE_STATUS_OPTIONS.map((s) => (
               <SelectItem key={s.value} value={s.value}>
                 {s.label}
               </SelectItem>

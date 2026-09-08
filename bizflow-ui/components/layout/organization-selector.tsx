@@ -17,7 +17,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useOrganizationStore } from "@/stores"
 import { Skeleton } from "@/components/ui/skeleton"
-import { PermissionGuard } from "@/components/access/permission-guard"
 
 interface OrganizationSelectorProps {
   className?: string
@@ -38,22 +37,20 @@ export function OrganizationSelector({
 
   if (!currentOrganization && organizations.length === 0) {
     return (
-      <PermissionGuard permission="organization.tenant.create">
-        <Button
-          asChild
-          variant="outline"
-          size="sm"
-          className={cn(
-            "gap-2 h-9 px-3 rounded-lg border-primary/30 text-primary font-medium text-[14px] hover:bg-primary/10 shadow-2xs",
-            className
-          )}
-        >
-          <Link href={"/organization/create" as Route}>
-            <Plus className="h-4 w-4" />
-            <span className="hidden sm:inline">Create Organization</span>
-          </Link>
-        </Button>
-      </PermissionGuard>
+      <Button
+        asChild
+        variant="outline"
+        size="sm"
+        className={cn(
+          "gap-2 h-9 px-3 rounded-lg border-primary/30 text-primary font-medium text-[14px] hover:bg-primary/10 shadow-2xs",
+          className
+        )}
+      >
+        <Link href={"/organization/create" as Route}>
+          <Plus className="h-4 w-4" />
+          <span className="hidden sm:inline">Create Organization</span>
+        </Link>
+      </Button>
     )
   }
 
@@ -153,7 +150,7 @@ export function OrganizationSelector({
         )}
 
         {showCreate && (
-          <PermissionGuard permission="organization.tenant.create">
+          <>
             <DropdownMenuSeparator className="my-1.5 bg-border/60" />
             <DropdownMenuItem asChild>
               <Link
@@ -164,7 +161,7 @@ export function OrganizationSelector({
                 <span>Create New Organization</span>
               </Link>
             </DropdownMenuItem>
-          </PermissionGuard>
+          </>
         )}
 
         {currentOrganization && (

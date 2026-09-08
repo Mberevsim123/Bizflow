@@ -21,7 +21,6 @@ from app.core.dependencies import (
 from app.common.pagination import PaginationParams
 from app.common.responses import APIResponse
 from app.core.logging import get_logger
-from app.modules.access.models import ScopeType
 from app.modules.access.service import ActorContext
 from app.modules.inventory.schemas import (
     InventoryCountCompleteRequest,
@@ -79,6 +78,7 @@ async def get_stock_balances(
         offset=pagination.offset,
         warehouse_id=warehouse_id,
         product_id=product_id,
+        search=search,
         low_stock_only=low_stock_only,
     )
 
@@ -232,14 +232,16 @@ async def approve_movement(
     movement_id: UUID,
     request_data: InventoryMovementApproveRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[InventoryMovementResponse]:
     """Approve an inventory movement."""
     service = InventoryService(session)
 
     movement = await service.approve_movement(
+        organization_id=organization_id,
         movement_id=movement_id,
-        approved_by=request_data.approved_by,
+        approved_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -259,14 +261,18 @@ async def reject_movement(
     movement_id: UUID,
     request_data: InventoryMovementRejectRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[InventoryMovementResponse]:
     """Reject an inventory movement."""
     service = InventoryService(session)
 
-    movement = await service._movement_repo.get_by_id_or_raise(movement_id)
-    movement.reject(request_data.reason)
-    await session.flush()
+    movement = await service.reject_movement(
+        organization_id=organization_id,
+        movement_id=movement_id,
+        rejected_by=actor.actor_id,
+        reason=request_data.reason,
+    )
 
     return APIResponse(
         data=InventoryMovementResponse.model_validate(movement),
@@ -323,12 +329,14 @@ async def fulfill_reservation(
     reservation_id: UUID,
     request_data: StockReservationFulfillRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[StockReservationResponse]:
     """Fulfill a stock reservation."""
     service = InventoryService(session)
 
     reservation = await service.fulfill_reservation(
+        organization_id=organization_id,
         reservation_id=reservation_id,
         actor_id=actor.actor_id,
         quantity=request_data.quantity,
@@ -350,12 +358,14 @@ async def fulfill_reservation(
 async def cancel_reservation(
     reservation_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[StockReservationResponse]:
     """Cancel a stock reservation."""
     service = InventoryService(session)
 
     reservation = await service.cancel_reservation(
+        organization_id=organization_id,
         reservation_id=reservation_id,
         actor_id=actor.actor_id,
     )
@@ -412,14 +422,16 @@ async def approve_transfer(
     transfer_id: UUID,
     request_data: StockTransferApproveRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[StockTransferResponse]:
     """Approve a stock transfer."""
     service = InventoryService(session)
 
     transfer = await service.approve_transfer(
+        organization_id=organization_id,
         transfer_id=transfer_id,
-        approved_by=request_data.approved_by,
+        approved_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -439,12 +451,14 @@ async def ship_transfer(
     transfer_id: UUID,
     request_data: StockTransferShipRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[StockTransferResponse]:
     """Ship a stock transfer."""
     service = InventoryService(session)
 
     transfer = await service.ship_transfer(
+        organization_id=organization_id,
         transfer_id=transfer_id,
         shipped_by=actor.actor_id,
         items=request_data.items,
@@ -467,12 +481,14 @@ async def receive_transfer(
     transfer_id: UUID,
     request_data: StockTransferReceiveRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[StockTransferResponse]:
     """Receive a stock transfer."""
     service = InventoryService(session)
 
     transfer = await service.receive_transfer(
+        organization_id=organization_id,
         transfer_id=transfer_id,
         received_by=actor.actor_id,
         items=request_data.items,
@@ -501,7 +517,7 @@ async def get_transfers(
     """Get stock transfers with filters."""
     service = InventoryService(session)
 
-    transfers, total = await service._transfer_repo.get_by_organization(
+    transfers, total = await service.get_transfers(
         organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -570,14 +586,16 @@ async def start_count(
     count_id: UUID,
     request_data: InventoryCountStartRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[InventoryCountResponse]:
     """Start an inventory count."""
     service = InventoryService(session)
 
     count = await service.start_count(
+        organization_id=organization_id,
         count_id=count_id,
-        started_by=request_data.started_by,
+        started_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -597,12 +615,14 @@ async def record_count_items(
     count_id: UUID,
     request_data: list[InventoryCountItemRecordRequest],
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[InventoryCountResponse]:
     """Record counted quantities for inventory count."""
     service = InventoryService(session)
 
     count = await service.record_count_items(
+        organization_id=organization_id,
         count_id=count_id,
         counted_by=actor.actor_id,
         items=[item.model_dump() for item in request_data],
@@ -625,15 +645,18 @@ async def complete_count(
     count_id: UUID,
     request_data: InventoryCountCompleteRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[InventoryCountResponse]:
     """Complete an inventory count."""
     service = InventoryService(session)
 
     count = await service.complete_count(
+        organization_id=organization_id,
         count_id=count_id,
-        completed_by=request_data.completed_by,
+        completed_by=actor.actor_id,
         apply_adjustments=request_data.apply_adjustments,
+        items=[item.model_dump() for item in request_data.items],
     )
 
     return APIResponse(
@@ -658,7 +681,7 @@ async def get_counts(
     """Get inventory counts with filters."""
     service = InventoryService(session)
 
-    counts, total = await service._count_repo.get_by_organization(
+    counts, total = await service.get_counts(
         organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -728,14 +751,16 @@ async def resolve_alert(
     alert_id: UUID,
     request_data: LowStockAlertResolveRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[LowStockAlertResponse]:
     """Resolve a low stock alert."""
     service = InventoryService(session)
 
     alert = await service.resolve_alert(
+        organization_id=organization_id,
         alert_id=alert_id,
-        resolved_by=request_data.resolved_by,
+        resolved_by=actor.actor_id,
     )
 
     return APIResponse(

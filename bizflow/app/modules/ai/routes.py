@@ -1,7 +1,8 @@
-"""AI Module HTTP Administrative Routes.
+"""HTTP routes for BizFlow AI infrastructure and administration.
 
-Provides REST API endpoints for document uploads, file intelligence, operational tool execution,
-knowledge base management, provider configurations, and token usage analytics.
+Provides tenant-scoped endpoints for managed AI files, chat attachments,
+knowledge bases, operational tools, provider configuration, usage analytics,
+and provider health.
 """
 from __future__ import annotations
 
@@ -14,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.pagination import PaginationParams
 from app.common.responses import APIResponse
-from app.core.dependencies import get_current_organization_id, get_current_user_id, require_permission, get_db
+from app.core.dependencies import (
+    get_current_organization_id,
+    get_current_user_id,
+    get_db,
+    require_permission,
+)
 from app.core.exceptions import ValidationError
 from app.core.logging import get_logger
 from app.modules.access.models import ScopeType
@@ -28,8 +34,6 @@ from app.modules.ai.schemas import (
     AIUsageSummaryResponse,
     KnowledgeBaseCreateRequest,
     KnowledgeBaseResponse,
-    ToolCallRequest,
-    ToolCallResponse,
     ToolConfirmationRequest,
     ToolSpecResponse,
 )
@@ -41,13 +45,23 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/ai", tags=["AI System Operations"])
 
 
-# ===== Document Intelligence & File Operations =====
+# -----------------------------------------------------------------------------
+# Managed files and chat attachments
+# -----------------------------------------------------------------------------
 
 @router.post(
     "/files/upload",
     status_code=status.HTTP_201_CREATED,
     response_model=APIResponse[AIFileResponse],
     summary="Upload document for ingestion & RAG processing",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.file.create",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def upload_file(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -57,6 +71,12 @@ async def upload_file(
     knowledge_base_id: Optional[UUID] = Form(None),
     session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> APIResponse[AIFileResponse]:
+    if scope == AIFileScope.CONVERSATION:
+        raise ValidationError(
+            "Conversation attachments must be uploaded through "
+            "the chat attachment endpoint."
+        )
+
     file_bytes = await file.read()
     if not file_bytes:
         raise ValidationError("Uploaded file is empty.")
@@ -77,10 +97,65 @@ async def upload_file(
     )
 
 
+@router.post(
+    "/chat/attachments",
+    status_code=status.HTTP_201_CREATED,
+    response_model=APIResponse[AIFileResponse],
+    summary="Upload an attachment for AI conversation context",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.conversation.create",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
+)
+async def upload_chat_attachment(
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    file: UploadFile = File(...),
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> APIResponse[AIFileResponse]:
+    """
+    Upload a user-owned conversation attachment.
+
+    The scope is fixed server-side so clients cannot promote chat attachments
+    into organization-managed files or knowledge-base documents.
+    """
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise ValidationError("Uploaded file is empty.")
+
+    service = AIService(session)
+    file_record = await service.register_file_upload(
+        organization_id=organization_id,
+        user_id=user_id,
+        original_filename=file.filename or "uploaded_file",
+        mime_type=file.content_type or "application/octet-stream",
+        file_bytes=file_bytes,
+        scope=AIFileScope.CONVERSATION,
+        knowledge_base_id=None,
+    )
+
+    return APIResponse(
+        data=AIFileResponse.model_validate(file_record),
+        message="Chat attachment uploaded and queued for processing.",
+    )
+
+
 @router.get(
     "/files",
     response_model=APIResponse[dict],
     summary="List tenant AI files",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.file.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def list_files(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -90,6 +165,11 @@ async def list_files(
     status_filter: Optional[FileProcessingStatus] = Query(None, alias="status"),
     session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> APIResponse[dict]:
+    if scope == AIFileScope.CONVERSATION:
+        raise ValidationError(
+            "Conversation attachments are not part of managed AI file listings."
+        )
+
     service = AIService(session)
     files, total = await service.list_files(
         organization_id=organization_id,
@@ -106,7 +186,11 @@ async def list_files(
             "total": total,
             "page": pagination.page,
             "page_size": pagination.page_size,
-            "pages": (total + pagination.page_size - 1) // pagination.page_size if total > 0 else 1,
+            "pages": (
+                (total + pagination.page_size - 1) // pagination.page_size
+                if total > 0
+                else 1
+            ),
         },
         message="AI files retrieved.",
     )
@@ -116,6 +200,14 @@ async def list_files(
     "/files/{file_id}",
     status_code=status.HTTP_200_OK,
     summary="Delete an AI file",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.file.delete",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def delete_file(
     file_id: UUID,
@@ -124,16 +216,30 @@ async def delete_file(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     service = AIService(session)
-    await service.delete_file(file_id, user_id, organization_id)
+    await service.delete_file(
+        file_id=file_id,
+        user_id=user_id,
+        organization_id=organization_id,
+    )
 
 
-# ===== Knowledge Base Operations =====
+# -----------------------------------------------------------------------------
+# Knowledge bases
+# -----------------------------------------------------------------------------
 
 @router.post(
     "/knowledge-bases",
     status_code=status.HTTP_201_CREATED,
     response_model=APIResponse[KnowledgeBaseResponse],
     summary="Create an organization knowledge base",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.knowledge_base.create",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def create_knowledge_base(
     request_data: KnowledgeBaseCreateRequest,
@@ -157,6 +263,14 @@ async def create_knowledge_base(
     "/knowledge-bases",
     response_model=APIResponse[List[KnowledgeBaseResponse]],
     summary="List organization knowledge bases",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.knowledge_base.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def list_knowledge_bases(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -169,12 +283,22 @@ async def list_knowledge_bases(
     return APIResponse(data=items, message="Knowledge bases retrieved.")
 
 
-# ===== Operational Tools & Confirmation =====
+# -----------------------------------------------------------------------------
+# Operational tools and confirmations
+# -----------------------------------------------------------------------------
 
 @router.get(
     "/tools",
     response_model=APIResponse[List[ToolSpecResponse]],
     summary="List registered AI operational tools",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.tools.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def list_tools(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -199,6 +323,14 @@ async def list_tools(
     "/tools/confirm",
     response_model=APIResponse[dict],
     summary="Confirm or reject pending tool execution",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.tools.execute",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def confirm_tool_execution(
     request_data: ToolConfirmationRequest,
@@ -216,14 +348,23 @@ async def confirm_tool_execution(
     return APIResponse(data=result, message="Tool execution request processed.")
 
 
-# ===== AI Provider Configurations =====
+# -----------------------------------------------------------------------------
+# Provider configuration
+# -----------------------------------------------------------------------------
 
 @router.post(
     "/configs",
     status_code=status.HTTP_201_CREATED,
     response_model=APIResponse[AIConfigResponse],
     summary="Create AI provider configuration",
-    dependencies=[Depends(require_permission("ai.config.create", scope_type=ScopeType.ORGANIZATION))],
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.config.create",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def create_config(
     request_data: AIConfigCreateRequest,
@@ -251,7 +392,14 @@ async def create_config(
     "/configs",
     response_model=APIResponse[dict],
     summary="List AI provider configurations",
-    dependencies=[Depends(require_permission("ai.config.read", scope_type=ScopeType.ORGANIZATION))],
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.config.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def get_configs(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -272,7 +420,11 @@ async def get_configs(
             "total": total,
             "page": pagination.page,
             "page_size": pagination.page_size,
-            "pages": (total + pagination.page_size - 1) // pagination.page_size if total > 0 else 1,
+            "pages": (
+                (total + pagination.page_size - 1) // pagination.page_size
+                if total > 0
+                else 1
+            ),
         },
         message="AI configurations retrieved.",
     )
@@ -282,7 +434,14 @@ async def get_configs(
     "/configs/{config_id}",
     response_model=APIResponse[AIConfigResponse],
     summary="Update AI provider configuration",
-    dependencies=[Depends(require_permission("ai.config.update", scope_type=ScopeType.ORGANIZATION))],
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.config.update",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def update_config(
     config_id: UUID,
@@ -307,7 +466,14 @@ async def update_config(
     "/configs/{config_id}",
     status_code=status.HTTP_200_OK,
     summary="Delete AI provider configuration",
-    dependencies=[Depends(require_permission("ai.config.delete", scope_type=ScopeType.ORGANIZATION))],
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.config.delete",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def delete_config(
     config_id: UUID,
@@ -316,16 +482,28 @@ async def delete_config(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     service = AIService(session)
-    await service.delete_config(config_id, organization_id)
+    await service.delete_config(
+        config_id=config_id,
+        organization_id=organization_id,
+    )
 
 
-# ===== Usage Analytics =====
+# -----------------------------------------------------------------------------
+# Usage analytics
+# -----------------------------------------------------------------------------
 
 @router.get(
     "/usage",
     response_model=APIResponse[dict],
     summary="Get raw AI usage logs",
-    dependencies=[Depends(require_permission("ai.usage.read", scope_type=ScopeType.ORGANIZATION))],
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.usage.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def get_usage(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -354,7 +532,11 @@ async def get_usage(
             "total": total,
             "page": pagination.page,
             "page_size": pagination.page_size,
-            "pages": (total + pagination.page_size - 1) // pagination.page_size if total > 0 else 1,
+            "pages": (
+                (total + pagination.page_size - 1) // pagination.page_size
+                if total > 0
+                else 1
+            ),
         },
         message="AI usage records retrieved.",
     )
@@ -364,7 +546,14 @@ async def get_usage(
     "/usage/summary",
     response_model=APIResponse[AIUsageSummaryResponse],
     summary="Get AI usage & cost analytics summary",
-    dependencies=[Depends(require_permission("ai.usage.read", scope_type=ScopeType.ORGANIZATION))],
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.usage.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def get_usage_summary(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -385,12 +574,22 @@ async def get_usage_summary(
     )
 
 
-# ===== Provider Telemetry Health =====
+# -----------------------------------------------------------------------------
+# Provider health
+# -----------------------------------------------------------------------------
 
 @router.get(
     "/health",
     response_model=APIResponse[dict],
     summary="Check AI provider health",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.health.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
 )
 async def ai_health(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -398,5 +597,7 @@ async def ai_health(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> APIResponse[dict]:
     service = AIService(session)
-    health = await service.health_check(organization_id)
+    health = await service.health_check(
+        organization_id=organization_id,
+    )
     return APIResponse(data=health, message="AI provider health check completed.")

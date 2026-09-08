@@ -18,7 +18,7 @@ from __future__ import annotations
 from typing import Sequence
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -389,6 +389,124 @@ class RoleAssignmentRepository:
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all()), total
+
+    async def count_effective_organization_role_holders(
+        self,
+        organization_id: UUID,
+        role_code: str,
+    ) -> int:
+        """Count distinct active users holding an organization-scoped role code."""
+        stmt = (
+            select(func.count(func.distinct(RoleAssignment.user_id)))
+            .select_from(RoleAssignment)
+            .join(Role, Role.id == RoleAssignment.role_id)
+            .where(
+                RoleAssignment.organization_id == organization_id,
+                RoleAssignment.scope_type == ScopeType.ORGANIZATION,
+                RoleAssignment.scope_id.is_(None),
+                RoleAssignment.is_effective,
+                Role.organization_id == organization_id,
+                Role.code == role_code.strip().lower(),
+                Role.is_active.is_(True),
+            )
+        )
+        result = await self.session.execute(stmt)
+        return int(result.scalar() or 0)
+
+    async def user_has_effective_organization_role(
+        self,
+        user_id: UUID,
+        organization_id: UUID,
+        role_code: str,
+    ) -> bool:
+        """Check whether a user currently holds an organization-scoped role code."""
+        stmt = (
+            select(
+                exists().where(
+                    RoleAssignment.user_id == user_id,
+                    RoleAssignment.organization_id == organization_id,
+                    RoleAssignment.scope_type == ScopeType.ORGANIZATION,
+                    RoleAssignment.scope_id.is_(None),
+                    RoleAssignment.is_effective,
+                    Role.id == RoleAssignment.role_id,
+                    Role.organization_id == organization_id,
+                    Role.code == role_code.strip().lower(),
+                    Role.is_active.is_(True),
+                )
+            )
+        )
+        result = await self.session.execute(stmt)
+        return bool(result.scalar())
+
+    async def get_effective_organization_role_codes_for_users(
+        self,
+        user_ids: set[UUID],
+        organization_id: UUID,
+    ) -> dict[UUID, str]:
+        """Fetch each user's primary effective organization role code in one query."""
+        if not user_ids:
+            return {}
+
+        stmt = (
+            select(RoleAssignment.user_id, Role.code)
+            .join(Role, Role.id == RoleAssignment.role_id)
+            .where(
+                RoleAssignment.user_id.in_(user_ids),
+                RoleAssignment.organization_id == organization_id,
+                RoleAssignment.scope_type == ScopeType.ORGANIZATION,
+                RoleAssignment.scope_id.is_(None),
+                RoleAssignment.is_effective,
+                Role.organization_id == organization_id,
+                Role.is_active.is_(True),
+            )
+            .order_by(RoleAssignment.created_at.desc())
+        )
+        result = await self.session.execute(stmt)
+
+        role_codes: dict[UUID, str] = {}
+        for user_id, role_code in result.all():
+            role_codes.setdefault(user_id, role_code)
+        return role_codes
+
+    async def revoke_effective_organization_assignments_for_user(
+        self,
+        user_id: UUID,
+        organization_id: UUID,
+        revoked_by: UUID,
+        exclude_role_ids: set[UUID] | None = None,
+    ) -> int:
+        """Bulk revoke effective organization-scope assignments for a user."""
+        now = utc_now()
+        stmt = (
+            update(RoleAssignment)
+            .where(
+                RoleAssignment.user_id == user_id,
+                RoleAssignment.organization_id == organization_id,
+                RoleAssignment.scope_type == ScopeType.ORGANIZATION,
+                RoleAssignment.scope_id.is_(None),
+                RoleAssignment.is_effective,
+            )
+            .values(
+                is_active=False,
+                revoked_at=now,
+                revoked_by=revoked_by,
+                updated_at=now,
+            )
+        )
+        if exclude_role_ids:
+            stmt = stmt.where(RoleAssignment.role_id.not_in(exclude_role_ids))
+
+        result = await self.session.execute(stmt)
+        await self.session.flush()
+        count = result.rowcount
+        logger.info(
+            "organization_role_assignments_bulk_revoked",
+            user_id=str(user_id),
+            organization_id=str(organization_id),
+            revoked_by=str(revoked_by),
+            count=count,
+        )
+        return count
 
     async def revoke(self, assignment_id: UUID, revoked_by: UUID) -> RoleAssignment:
         """Perform lifecycle state transition marking an assignment as inactive and revoked."""

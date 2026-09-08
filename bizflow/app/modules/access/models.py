@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -50,11 +49,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.utils import utc_now
 from app.core.database import Base
-
-if TYPE_CHECKING:
-    from app.modules.identity.models import User
-    from app.modules.organization.models import Organization
-
 
 class RoleType(str, Enum):
     SYSTEM = "system"

@@ -1,7 +1,6 @@
 "use client"
 
 import { InvoiceList } from "@/components/sales/invoice-list"
-import { SALES_ROUTES } from "@/features/sales/constants"
 
 export default function InvoicesPage() {
   return (

@@ -6,7 +6,6 @@ import { Users, Search, Edit, Trash2, MoreHorizontal, Eye } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   DropdownMenu,
@@ -42,7 +41,7 @@ import {
 import { useCustomers, useDeleteCustomer } from "@/features/crm/hooks"
 import { CUSTOMER_STATUS_COLORS, CUSTOMER_TYPES, CUSTOMER_STATUSES, CRM_ROUTES } from "@/features/crm/constants"
 import { useOrganizationStore } from "@/stores"
-import { cn, formatDate, formatCurrency, useDebounce } from "@/lib"
+import { cn, formatCurrency, useDebounce } from "@/lib"
 
 interface CustomerListProps {
   className?: string
@@ -59,12 +58,11 @@ export function CustomerList({ className }: CustomerListProps) {
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useCustomers({
-    organizationId: currentOrganization?.id || "",
-    page,
-    pageSize,
+  const { data, isLoading, isError } = useCustomers(currentOrganization?.id || "", {
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     status: status || undefined,
-    customerType: customerType || undefined,
+    customer_type: customerType || undefined,
     search: debouncedSearch || undefined,
   })
 
@@ -229,7 +227,7 @@ export function CustomerList({ className }: CustomerListProps) {
                               <Eye className="mr-2 h-4 w-4" />
                               View
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.CUSTOMER_DETAIL(customer.id)}/edit`)}>
+                            <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.CUSTOMER_EDIT(customer.id))}>
                               <Edit className="mr-2 h-4 w-4" />
                               Edit
                             </DropdownMenuItem>

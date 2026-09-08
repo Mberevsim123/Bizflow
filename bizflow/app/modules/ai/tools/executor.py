@@ -11,7 +11,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.modules.access.policies import AuthorizationContext, TargetScope
+from app.modules.access.models import ScopeType
+from app.modules.access.policies import TargetScope
 from app.modules.access.service import AccessService, ActorContext
 from app.modules.ai.enums import ToolExecutionStatus
 from app.modules.ai.exceptions import ToolExecutionException, ToolUnauthorizedException
@@ -54,7 +55,7 @@ class AIToolExecutor:
 
         try:
             auth_context = await access_service.build_authorization_context(actor)
-            target_scope = TargetScope(scope_id=ctx.organization_id)
+            target_scope = TargetScope(scope_type=ScopeType.ORGANIZATION)
             await access_service.require_permission(
                 actor=actor,
                 permission_code=tool.required_permission,
@@ -76,6 +77,7 @@ class AIToolExecutor:
         arguments: Dict[str, Any],
         message_id: Optional[UUID] = None,
         user_confirmed: bool = False,
+        existing_tool_call: Optional[AIToolCall] = None,
     ) -> ToolExecutionResult:
         """Executes a target tool, enforcing permissions and recording audit trails in AIToolCall."""
         tool = tool_registry.get_tool(tool_name)
@@ -83,17 +85,29 @@ class AIToolExecutor:
             raise ToolExecutionException(f"Unknown tool '{tool_name}' requested.")
 
         # 1. Initialize Audit Log Entity in PENDING State
-        tool_call_record = AIToolCall(
-            organization_id=ctx.organization_id,
-            user_id=ctx.user_id,
-            conversation_id=ctx.conversation_id,
-            message_id=message_id,
-            tool_name=tool_name,
-            arguments=arguments,
-            status=ToolExecutionStatus.PENDING,
-        )
-        self.db.add(tool_call_record)
-        await self.db.flush()
+        if existing_tool_call is not None:
+            if existing_tool_call.organization_id != ctx.organization_id:
+                raise ToolExecutionException("Tool call does not belong to the active organization.")
+            if existing_tool_call.user_id != ctx.user_id:
+                raise ToolExecutionException("Tool call does not belong to the active user.")
+            if existing_tool_call.conversation_id != ctx.conversation_id:
+                raise ToolExecutionException("Tool call does not belong to the active conversation.")
+            if existing_tool_call.tool_name != tool_name:
+                raise ToolExecutionException("Tool call name does not match the requested tool.")
+            tool_call_record = existing_tool_call
+            tool_call_record.arguments = arguments
+        else:
+            tool_call_record = AIToolCall(
+                organization_id=ctx.organization_id,
+                user_id=ctx.user_id,
+                conversation_id=ctx.conversation_id,
+                message_id=message_id,
+                tool_name=tool_name,
+                arguments=arguments,
+                status=ToolExecutionStatus.PENDING,
+            )
+            self.db.add(tool_call_record)
+            await self.db.flush()
 
         # 2. Check Permissions
         try:

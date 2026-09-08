@@ -1,15 +1,15 @@
 """Document Ingestion Async Pipeline Coordinator."""
-import hashlib
 from uuid import UUID
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from app.modules.ai.models import AIFile, AIFileChunk
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.infrastructure.storage import get_storage_provider
 from app.modules.ai.enums import FileProcessingStatus
 from app.modules.ai.exceptions import FileProcessingException
-from app.modules.ai.ingest.extractors import DocumentExtractorFactory
 from app.modules.ai.ingest.chunker import DocumentChunker
-from app.infrastructure.storage import StorageProvider  # Abstraction layer interface
+from app.modules.ai.ingest.extractors import DocumentExtractorFactory
+from app.modules.ai.models import AIFile, AIFileChunk
 
 
 class DocumentIngestionPipeline:
@@ -19,10 +19,12 @@ class DocumentIngestionPipeline:
         self.db = db
         self.chunker = DocumentChunker()
 
-    async def process_file(self, file_id: UUID) -> AIFile:
+    async def process_file(self, file_id: UUID, organization_id: UUID | None = None) -> AIFile:
         """Executes the extraction and chunking pipeline for an AIFile record."""
         # 1. Fetch File Record
         stmt = select(AIFile).where(AIFile.id == file_id)
+        if organization_id:
+            stmt = stmt.where(AIFile.organization_id == organization_id)
         res = await self.db.execute(stmt)
         ai_file = res.scalar_one_or_none()
 
@@ -35,8 +37,8 @@ class DocumentIngestionPipeline:
             await self.db.flush()
 
             # 3. Download Binary Object from Abstraction Layer
-            storage_service = StorageProvider()
-            file_bytes = await storage_service.read_object(ai_file.storage_key)
+            storage_service = get_storage_provider()
+            file_bytes = await storage_service.download(ai_file.storage_key)
 
             # 4. Extract Text
             extractor = DocumentExtractorFactory.get_extractor(ai_file.file_extension)
@@ -68,7 +70,13 @@ class DocumentIngestionPipeline:
 
         except Exception as exc:
             await self.db.rollback()
-            ai_file.processing_status = FileProcessingStatus.FAILED
-            ai_file.processing_error = str(exc)
+            retry_stmt = select(AIFile).where(AIFile.id == file_id)
+            if organization_id:
+                retry_stmt = retry_stmt.where(AIFile.organization_id == organization_id)
+            retry_res = await self.db.execute(retry_stmt)
+            failed_file = retry_res.scalar_one_or_none()
+            if failed_file:
+                failed_file.processing_status = FileProcessingStatus.FAILED
+                failed_file.processing_error = str(exc)
             await self.db.commit()
             raise FileProcessingException(f"Failed processing file {file_id}: {str(exc)}") from exc

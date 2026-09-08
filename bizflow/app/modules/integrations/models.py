@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -28,14 +29,11 @@ from app.core.database import Base
 from app.modules.integrations.enums import (
     IntegrationType,
     IntegrationStatus,
-    WebhookEvent,
     WebhookDeliveryStatus,
-    OAuthProvider,
 )
 
 if TYPE_CHECKING:
     from app.modules.organization.models import Organization
-    from app.modules.identity.models import User
 
 
 class Integration(Base): 
@@ -119,12 +117,16 @@ class Integration(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(name)) > 0", name="ck_integrations_name_not_blank"),
+        CheckConstraint("length(trim(provider)) > 0", name="ck_integrations_provider_not_blank"),
         Index("ix_integrations_organization_id", "organization_id"),
         Index("ix_integrations_type", "type"),
         Index("ix_integrations_status", "status"),
         Index("ix_integrations_provider", "provider"),
+        Index("ix_integrations_org_type_provider", "organization_id", "type", "provider"),
         Index("ix_integrations_is_enabled", "is_enabled"),
         Index("ix_integrations_created_at", "created_at"),
+        UniqueConstraint("organization_id", "type", "provider", name="uq_integrations_org_type_provider"),
     )
 
     @classmethod
@@ -158,10 +160,10 @@ class Integration(Base):
     def set_error(self, error: str) -> None:
         """Set the integration to error state."""
         self.status = IntegrationStatus.ERROR
-        if self.metadata is None:
-            self.metadata = {}
-        self.metadata["last_error"] = error
-        self.metadata["last_error_at"] = utc_now().isoformat()
+        if self.metadata_ is None:
+            self.metadata_ = {}
+        self.metadata_["last_error"] = error
+        self.metadata_["last_error_at"] = utc_now().isoformat()
 
     def __repr__(self) -> str:
         return f"<Integration(id={self.id}, name={self.name}, type={self.type})>"
@@ -222,6 +224,8 @@ class IntegrationConfig(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(key)) > 0", name="ck_integration_configs_key_not_blank"),
+        CheckConstraint("length(value) > 0", name="ck_integration_configs_value_not_blank"),
         Index("ix_integration_configs_integration_id", "integration_id"),
         Index("ix_integration_configs_key", "key"),
         UniqueConstraint(
@@ -350,6 +354,10 @@ class Webhook(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(name)) > 0", name="ck_webhooks_name_not_blank"),
+        CheckConstraint("length(trim(url)) > 0", name="ck_webhooks_url_not_blank"),
+        CheckConstraint("retry_count >= 0 AND retry_count <= 10", name="ck_webhooks_retry_count_range"),
+        CheckConstraint("timeout_seconds >= 1 AND timeout_seconds <= 60", name="ck_webhooks_timeout_seconds_range"),
         Index("ix_webhooks_organization_id", "organization_id"),
         Index("ix_webhooks_integration_id", "integration_id"),
         Index("ix_webhooks_is_active", "is_active"),
@@ -414,6 +422,11 @@ class WebhookDelivery(Base):
         nullable=True,
         doc="HTTP response status",
     )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Idempotency key for fair retry-safe delivery creation",
+    )
     response_body: Mapped[Optional[str]] = mapped_column(
         Text,
         nullable=True,
@@ -460,11 +473,22 @@ class WebhookDelivery(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("length(trim(event)) > 0", name="ck_webhook_deliveries_event_not_blank"),
+        CheckConstraint(
+            "response_status IS NULL OR (response_status >= 100 AND response_status <= 599)",
+            name="ck_webhook_deliveries_response_status_range",
+        ),
+        CheckConstraint("attempts >= 0", name="ck_webhook_deliveries_attempts_non_negative"),
+        CheckConstraint(
+            "delivered_at IS NULL OR status = 'DELIVERED'",
+            name="ck_webhook_deliveries_delivered_status",
+        ),
         Index("ix_webhook_deliveries_webhook_id", "webhook_id"),
         Index("ix_webhook_deliveries_event", "event"),
         Index("ix_webhook_deliveries_status", "status"),
         Index("ix_webhook_deliveries_created_at", "created_at"),
         Index("ix_webhook_deliveries_next_retry_at", "next_retry_at"),
+        UniqueConstraint("webhook_id", "idempotency_key", name="uq_webhook_deliveries_webhook_idempotency_key"),
     )
 
     @classmethod
@@ -478,7 +502,7 @@ class WebhookDelivery(Base):
         """Create a new webhook delivery instance."""
         return cls(
             webhook_id=webhook_id,
-            event=event,
+            event=event.strip(),
             payload=payload,
             **kwargs,
         )

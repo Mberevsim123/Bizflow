@@ -68,6 +68,8 @@ async def cache_set(
         value: The value to cache.
         ttl_seconds: Time-to-live in seconds (default 5 minutes).
     """
+    if ttl_seconds <= 0:
+        raise ValueError("Cache TTL must be positive")
     r = await get_redis()
     await r.setex(key, ttl_seconds, value)
     logger.debug("cache_set", key=key, ttl=ttl_seconds)
@@ -91,10 +93,11 @@ async def cache_delete_pattern(pattern: str) -> None:
         pattern: Redis key pattern (e.g., "products:*").
     """
     r = await get_redis()
-    keys = await r.keys(pattern)
-    if keys:
-        await r.delete(*keys)
-        logger.debug("cache_delete_pattern", pattern=pattern, count=len(keys))
+    deleted = 0
+    async for key in r.scan_iter(match=pattern, count=500):
+        await r.delete(key)
+        deleted += 1
+    logger.debug("cache_delete_pattern", pattern=pattern, count=deleted)
 
 
 async def cache_exists(key: str) -> bool:
@@ -119,4 +122,10 @@ def build_cache_key(*parts: str) -> str:
     Returns:
         A colon-separated cache key.
     """
-    return ":".join(parts)
+    cleaned = []
+    for part in parts:
+        value = str(part).strip().replace(" ", "_")
+        if not value:
+            raise ValueError("Cache key parts cannot be blank")
+        cleaned.append(value)
+    return ":".join(cleaned)

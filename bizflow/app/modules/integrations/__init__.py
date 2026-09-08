@@ -14,9 +14,14 @@ from app.modules.integrations.models import (
     IntegrationConfig,
     Webhook,
     WebhookDelivery,
+)
+from app.modules.integrations.enums import (
     IntegrationType,
     IntegrationStatus,
     WebhookEvent,
+    WebhookDeliveryStatus,
+    OAuthProvider,
+    SUPPORTED_PROVIDERS,
 )
 from app.modules.integrations.routes import router
 from app.modules.integrations.service import IntegrationService
@@ -50,6 +55,9 @@ __all__ = [
     "IntegrationType",
     "IntegrationStatus",
     "WebhookEvent",
+    "WebhookDeliveryStatus",
+    "OAuthProvider",
+    "SUPPORTED_PROVIDERS",
     # Routes
     "router",
     # Services

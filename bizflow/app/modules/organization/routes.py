@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.pagination import PaginatedResponse, PaginationParams
@@ -131,10 +131,10 @@ async def get_organization(
     """Get organization details including memberships, branches, and warehouses."""
     service = OrganizationService(session)
 
-    org = await service.get_organization(organization_id)
-    memberships, _ = await service.membership_repo.get_by_organization(organization_id)
-    branches, _ = await service.get_organization_branches(organization_id)
-    warehouses, _ = await service.get_organization_warehouses(organization_id)
+    org, memberships, branches, warehouses = await service.get_organization_detail(
+        organization_id=organization_id,
+        actor=actor,
+    )
 
     membership_items = []
     for m in memberships:
@@ -415,18 +415,18 @@ async def get_organization_members(
     """Get all members of an organization."""
     service = OrganizationService(session)
 
-    memberships, total = await service.membership_repo.get_by_organization(
+    memberships, total = await service.get_memberships_with_users(
         organization_id=organization_id,
+        actor=actor,
         limit=pagination.limit,
         offset=pagination.offset,
         include_inactive=include_inactive,
     )
 
     response_items = []
-    for m in memberships:
-        user = await service.user_repo.get_by_id(m.user_id)
+    for m, role_code, user in memberships:
         item = MembershipResponse.model_validate(m)
-        item.role = await service.get_membership_role_code(actor, m.user_id)
+        item.role = role_code
         if user:
             item.user_email = user.email
             item.user_full_name = user.full_name
@@ -495,6 +495,7 @@ async def remove_member(
     await service.remove_member(
         organization_id=actor.organization_id,
         member_user_id=membership.user_id,
+        actor_id=actor.actor_id,
     )
 
 
@@ -513,20 +514,15 @@ async def invite_member(
     """Invite a user to join the organization."""
     service = OrganizationService(session)
 
-    target_user = None
-    if request_data.email:
-        target_user = await service.user_repo.get_by_email(request_data.email)
-    elif request_data.phone_number:
-        target_user = await service.user_repo.get_by_phone(request_data.phone_number)
+    membership, target_user = await service.invite_member(
+        organization_id=organization_id,
+        email=str(request_data.email) if request_data.email else None,
+        phone_number=request_data.phone_number,
+        role_code=request_data.role,
+        actor=actor,
+    )
 
-    if target_user:
-        role_id = await service.resolve_role_id(actor, request_data.role)
-        membership = await service.add_member(
-            organization_id=organization_id,
-            member_user_id=target_user.id,
-            role_id=role_id,
-            actor_id=actor.actor_id,
-        )
+    if target_user and membership:
         return APIResponse(
             data=InviteResponse(
                 message="User added to organization",

@@ -2,6 +2,7 @@
 from typing import Any, Dict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import PaymentStatus
 from app.modules.ai.enums import ToolCategory, ToolRiskLevel
 from app.modules.ai.tools.base import BaseBizFlowTool, ToolContext
 from app.modules.ai.tools.registry import tool_registry
@@ -40,11 +41,43 @@ class GetOutstandingInvoicesSummaryTool(BaseBizFlowTool):
         finance_service = FinanceService(db)
         status_filter = arguments.get("status", "all")
 
-        summary = await finance_service.get_invoice_summary(
+        status_map = {
+            "pending": PaymentStatus.PENDING,
+            "paid": PaymentStatus.PAID,
+            "overdue": PaymentStatus.OVERDUE,
+        }
+        receivables, total = await finance_service.get_receivables(
             organization_id=ctx.organization_id,
-            status=status_filter,
+            status=status_map.get(status_filter),
+            limit=100,
         )
-        return {"status_filter": status_filter, "summary": summary}
+        overdue_receivables = (
+            await finance_service.get_overdue_receivables(ctx.organization_id)
+            if status_filter in {"all", "overdue"}
+            else []
+        )
+        summary = {
+            "total_matching": total,
+            "outstanding_amount": float(sum(item.balance for item in receivables)),
+            "overdue_count": len(overdue_receivables),
+            "overdue_amount": float(sum(item.balance for item in overdue_receivables)),
+            "sample": [
+                {
+                    "receivable_id": str(item.id),
+                    "reference_number": item.reference_number,
+                    "customer_id": str(item.customer_id),
+                    "status": item.status.value,
+                    "amount": float(item.amount),
+                    "balance": float(item.balance),
+                    "due_date": item.due_date.isoformat() if item.due_date else None,
+                }
+                for item in receivables[:10]
+            ],
+        }
+        return {
+            "status_filter": status_filter,
+            "summary": summary,
+        }
 
 
 # Register Finance Tools

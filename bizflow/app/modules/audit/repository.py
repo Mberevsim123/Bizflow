@@ -1,16 +1,18 @@
 """Audit module repository layer."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.common.utils import utc_now
+from app.core.exceptions import ResourceNotFoundError
 from app.core.logging import get_logger
-from app.modules.audit.models import AuditLog, AuditChange
+from app.modules.audit.models import AuditLog
 from app.modules.audit.enums import AuditAction, AuditEntityType
 
 logger = get_logger(__name__)
@@ -30,11 +32,33 @@ class AuditLogRepository:
         await self._session.flush()
         return log
 
-    async def get_by_id(self, log_id: UUID) -> Optional[AuditLog]:
+    async def get_by_id(
+        self,
+        log_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[AuditLog]:
         """Get an audit log by ID."""
         stmt = select(AuditLog).where(AuditLog.id == log_id)
+        if organization_id:
+            stmt = stmt.where(AuditLog.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(AuditLog.user),
+            selectinload(AuditLog.organization),
+            selectinload(AuditLog.change_records),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_by_id_or_raise(
+        self,
+        log_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> AuditLog:
+        """Get an audit log by ID or raise ResourceNotFoundError."""
+        log = await self.get_by_id(log_id, organization_id)
+        if log is None:
+            raise ResourceNotFoundError("AuditLog", str(log_id))
+        return log
 
     async def get_by_organization(
         self,
@@ -83,6 +107,7 @@ class AuditLogRepository:
 
     async def get_by_entity(
         self,
+        organization_id: UUID,
         entity_type: AuditEntityType,
         entity_id: UUID,
         limit: int = 100,
@@ -90,6 +115,7 @@ class AuditLogRepository:
     ) -> Tuple[list[AuditLog], int]:
         """Get audit logs for a specific entity."""
         conditions = [
+            AuditLog.organization_id == organization_id,
             AuditLog.entity_type == entity_type,
             AuditLog.entity_id == entity_id,
         ]
@@ -100,7 +126,11 @@ class AuditLogRepository:
         stmt = (
             select(AuditLog)
             .where(and_(*conditions))
-            .options(selectinload(AuditLog.user))
+            .options(
+                selectinload(AuditLog.user),
+                selectinload(AuditLog.organization),
+                selectinload(AuditLog.change_records),
+            )
             .offset(offset)
             .limit(limit)
             .order_by(AuditLog.timestamp.desc())
@@ -110,12 +140,16 @@ class AuditLogRepository:
 
     async def get_by_user(
         self,
+        organization_id: UUID,
         user_id: UUID,
         limit: int = 100,
         offset: int = 0,
     ) -> Tuple[list[AuditLog], int]:
         """Get audit logs for a specific user."""
-        conditions = [AuditLog.user_id == user_id]
+        conditions = [
+            AuditLog.organization_id == organization_id,
+            AuditLog.user_id == user_id,
+        ]
 
         count_stmt = select(func.count()).select_from(AuditLog).where(and_(*conditions))
         total = await self._session.scalar(count_stmt) or 0
@@ -123,6 +157,11 @@ class AuditLogRepository:
         stmt = (
             select(AuditLog)
             .where(and_(*conditions))
+            .options(
+                selectinload(AuditLog.user),
+                selectinload(AuditLog.organization),
+                selectinload(AuditLog.change_records),
+            )
             .offset(offset)
             .limit(limit)
             .order_by(AuditLog.timestamp.desc())
@@ -130,13 +169,17 @@ class AuditLogRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all()), total
 
-    async def cleanup_old_logs(self, days: int = 365) -> int:
+    async def cleanup_old_logs(
+        self,
+        days: int = 365,
+        organization_id: Optional[UUID] = None,
+    ) -> int:
         """Delete audit logs older than specified days."""
-        from app.common.utils import utc_now
-        from datetime import timedelta
-
         cutoff = utc_now() - timedelta(days=days)
-        stmt = select(AuditLog).where(AuditLog.timestamp < cutoff)
+        conditions = [AuditLog.timestamp < cutoff]
+        if organization_id:
+            conditions.append(AuditLog.organization_id == organization_id)
+        stmt = select(AuditLog).where(and_(*conditions))
         result = await self._session.execute(stmt)
         logs = result.scalars().all()
 

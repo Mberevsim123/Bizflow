@@ -1,4 +1,8 @@
-import { apiClient } from "@/lib/api-client"
+// ============================================================
+// FILE: features/crm/api.ts
+// ============================================================
+
+import { apiClient } from "@/lib/api-client";
 import type {
   Customer,
   CustomerDetail,
@@ -11,564 +15,842 @@ import type {
   Note,
   CustomerGroup,
   CustomerSegment,
-  CreateCustomerRequest,
-  UpdateCustomerRequest,
-  CreateSupplierRequest,
-  UpdateSupplierRequest,
-  CreateContactRequest,
-  UpdateContactRequest,
-  CreateLeadRequest,
-  UpdateLeadRequest,
-  CreateOpportunityRequest,
-  UpdateOpportunityRequest,
-  CreateCommunicationRequest,
-  CreateActivityRequest,
-  UpdateActivityRequest,
-  CreateNoteRequest,
-  UpdateNoteRequest,
-  CreateGroupRequest,
-  UpdateGroupRequest,
-  CreateCustomerSegmentRequest,
-  UpdateCustomerSegmentRequest,
-} from "./types"
-import type { PaginatedResponse } from "@/types/api.types"
+  PipelineStageSummary,
+  CreateCustomer,
+  UpdateCustomer,
+  CreateSupplier,
+  UpdateSupplier,
+  CreateContact,
+  UpdateContact,
+  CreateLead,
+  UpdateLead,
+  LeadConvert,
+  CreateOpportunity,
+  UpdateOpportunity,
+  WinOpportunity,
+  LoseOpportunity,
+  CreateCommunication,
+  CreateActivity,
+  UpdateActivity,
+  CompleteActivity,
+  CreateNote,
+  UpdateNote,
+  CreateGroup,
+  UpdateGroup,
+  CustomerGroupAdd,
+  CreateSegment,
+  UpdateSegment,
+  PaginationParams,
+  APIResponse,
+} from "./schemas";
 
-const BASE_PATH = "/crm"
+import { PaginatedResponse } from "@/lib/api-types";
 
-// ===== Parameter Interfaces =====
+// ============================================================================
+// Constants
+// ============================================================================
 
-export interface BaseFilterParams {
-  organizationId: string
-  page?: number
-  pageSize?: number
-  search?: string
+const BASE_PATH = "/crm";
+
+// ============================================================================
+// Utility Functions
+// ============================================================================
+
+/**
+ * Builds query parameters from an object, filtering out undefined/null values
+ * and converting camelCase to snake_case for API compatibility.
+ */
+function buildQueryParams<T extends Record<string, unknown>>(params: T): Record<string, unknown> {
+  return Object.entries(params).reduce<Record<string, unknown>>((acc, [key, value]) => {
+    if (value !== undefined && value !== null && value !== "") {
+      // Convert camelCase to snake_case
+      const snakeKey = key.replace(/([A-Z])/g, "_$1").toLowerCase();
+      acc[snakeKey] = value;
+    }
+    return acc;
+  }, {});
 }
 
-export interface GetCustomersParams extends BaseFilterParams {
-  status?: string
-  customerType?: string
-  industry?: string
+// ============================================================================
+// Filter Parameter Interfaces (Match Backend Query Parameters)
+// ============================================================================
+
+export interface CustomerFilters extends PaginationParams {
+  status?: string;
+  customer_type?: string;
+  industry?: string;
+  search?: string;
 }
 
-export interface GetSuppliersParams extends BaseFilterParams {
-  status?: string
-  industry?: string
+export interface SupplierFilters extends PaginationParams {
+  status?: string;
+  industry?: string;
+  search?: string;
 }
 
-export interface GetContactsParams extends BaseFilterParams {
-  customerId?: string
-  supplierId?: string
-  isActive?: boolean
+export interface ContactFilters extends PaginationParams {
+  customer_id?: string;
+  supplier_id?: string;
+  is_active?: boolean;
+  search?: string;
 }
 
-export interface GetLeadsParams extends BaseFilterParams {
-  status?: string
-  source?: string
-  assignedTo?: string
-  minScore?: number
-  maxScore?: number
+export interface LeadFilters extends PaginationParams {
+  status?: string;
+  source?: string;
+  assigned_to?: string;
+  search?: string;
+  min_score?: number;
+  max_score?: number;
 }
 
-export interface GetOpportunitiesParams extends BaseFilterParams {
-  stage?: string
-  assignedTo?: string
-  customerId?: string
-  minValue?: number
-  maxValue?: number
-  minProbability?: number
-  maxProbability?: number
+export interface OpportunityFilters extends PaginationParams {
+  stage?: string;
+  assigned_to?: string;
+  customer_id?: string;
+  min_value?: number;
+  max_value?: number;
+  min_probability?: number;
+  max_probability?: number;
 }
 
-export interface GetCommunicationsParams extends Omit<BaseFilterParams, "search"> {
-  customerId?: string
-  supplierId?: string
-  leadId?: string
-  opportunityId?: string
-  communicationType?: string
-  direction?: string
+export interface CommunicationFilters extends PaginationParams {
+  customer_id?: string;
+  supplier_id?: string;
+  lead_id?: string;
+  opportunity_id?: string;
+  communication_type?: string;
+  direction?: string;
 }
 
-export interface GetActivitiesParams extends BaseFilterParams {
-  status?: string
-  activityType?: string
-  assignedTo?: string
-  customerId?: string
-  dueDateStart?: string
-  dueDateEnd?: string
+export interface ActivityFilters extends PaginationParams {
+  status?: string;
+  activity_type?: string;
+  assigned_to?: string;
+  customer_id?: string;
+  due_date_start?: string;
+  due_date_end?: string;
 }
 
-export interface GetNotesParams extends Omit<BaseFilterParams, "search"> {
-  customerId?: string
-  leadId?: string
-  opportunityId?: string
-  contactId?: string
-  pinned?: boolean
+export interface NoteFilters extends PaginationParams {
+  customer_id?: string;
+  lead_id?: string;
+  opportunity_id?: string;
+  contact_id?: string;
+  pinned?: boolean;
 }
 
-export interface GetCustomerGroupsParams extends BaseFilterParams {
-  includeInactive?: boolean
+export interface GroupFilters extends PaginationParams {
+  include_inactive?: boolean;
 }
 
-export interface GetCustomerSegmentsParams extends Omit<BaseFilterParams, "search"> {
-  includeInactive?: boolean
+export interface SegmentFilters extends PaginationParams {
+  include_inactive?: boolean;
 }
 
-// ===== Customer API Calls =====
+// ============================================================================
+// Customer API
+// ============================================================================
 
-export async function createCustomer(data: CreateCustomerRequest): Promise<Customer> {
-  const response = await apiClient.post(`${BASE_PATH}/customers`, data)
-  return response.data.data
+/**
+ * Create a new customer
+ * POST /api/crm/customers
+ */
+export async function createCustomer(data: CreateCustomer): Promise<APIResponse<Customer>> {
+  const response = await apiClient.post(`${BASE_PATH}/customers`, data);
+  return response.data;
 }
 
-export async function getCustomers(params: GetCustomersParams): Promise<PaginatedResponse<Customer>> {
-  const response = await apiClient.get(`${BASE_PATH}/customers`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      status: params.status,
-      customer_type: params.customerType,
-      industry: params.industry,
-      search: params.search,
-    },
-  })
-  return response.data.data
+/**
+ * Get customers with filters
+ * GET /api/crm/customers
+ */
+export async function getCustomers(
+  organizationId: string,
+  filters?: CustomerFilters
+): Promise<APIResponse<PaginatedResponse<Customer>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    status: filters?.status,
+    customer_type: filters?.customer_type,
+    industry: filters?.industry,
+    search: filters?.search,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/customers`, { params: queryParams });
+  return response.data;
 }
 
-export async function getCustomer(id: string): Promise<CustomerDetail> {
-  const response = await apiClient.get(`${BASE_PATH}/customers/${id}`)
-  return response.data.data
+/**
+ * Get customer by ID with relationships
+ * GET /api/crm/customers/{customer_id}
+ */
+export async function getCustomer(id: string): Promise<APIResponse<CustomerDetail>> {
+  const response = await apiClient.get(`${BASE_PATH}/customers/${id}`);
+  return response.data;
 }
 
-export async function updateCustomer(id: string, data: UpdateCustomerRequest): Promise<Customer> {
-  const response = await apiClient.patch(`${BASE_PATH}/customers/${id}`, data)
-  return response.data.data
+/**
+ * Update a customer
+ * PATCH /api/crm/customers/{customer_id}
+ */
+export async function updateCustomer(id: string, data: UpdateCustomer): Promise<APIResponse<Customer>> {
+  const response = await apiClient.patch(`${BASE_PATH}/customers/${id}`, data);
+  return response.data;
 }
 
+/**
+ * Soft delete a customer
+ * DELETE /api/crm/customers/{customer_id}
+ */
 export async function deleteCustomer(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/customers/${id}`)
+  await apiClient.delete(`${BASE_PATH}/customers/${id}`);
 }
 
-// ===== Supplier API Calls =====
+// ============================================================================
+// Supplier API
+// ============================================================================
 
-export async function createSupplier(data: CreateSupplierRequest): Promise<Supplier> {
-  const response = await apiClient.post(`${BASE_PATH}/suppliers`, data)
-  return response.data.data
+/**
+ * Create a new supplier
+ * POST /api/crm/suppliers
+ */
+export async function createSupplier(data: CreateSupplier): Promise<APIResponse<Supplier>> {
+  const response = await apiClient.post(`${BASE_PATH}/suppliers`, data);
+  return response.data;
 }
 
-export async function getSuppliers(params: GetSuppliersParams): Promise<PaginatedResponse<Supplier>> {
-  const response = await apiClient.get(`${BASE_PATH}/suppliers`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      status: params.status,
-      industry: params.industry,
-      search: params.search,
-    },
-  })
-  return response.data.data
+/**
+ * Get suppliers with filters
+ * GET /api/crm/suppliers
+ */
+export async function getSuppliers(
+  organizationId: string,
+  filters?: SupplierFilters
+): Promise<APIResponse<PaginatedResponse<Supplier>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    status: filters?.status,
+    industry: filters?.industry,
+    search: filters?.search,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/suppliers`, { params: queryParams });
+  return response.data;
 }
 
-export async function getSupplier(id: string): Promise<Supplier> {
-  const response = await apiClient.get(`${BASE_PATH}/suppliers/${id}`)
-  return response.data.data
+/**
+ * Get supplier by ID
+ * GET /api/crm/suppliers/{supplier_id}
+ */
+export async function getSupplier(id: string): Promise<APIResponse<Supplier>> {
+  const response = await apiClient.get(`${BASE_PATH}/suppliers/${id}`);
+  return response.data;
 }
 
-export async function updateSupplier(id: string, data: UpdateSupplierRequest): Promise<Supplier> {
-  const response = await apiClient.patch(`${BASE_PATH}/suppliers/${id}`, data)
-  return response.data.data
+/**
+ * Update a supplier
+ * PATCH /api/crm/suppliers/{supplier_id}
+ */
+export async function updateSupplier(id: string, data: UpdateSupplier): Promise<APIResponse<Supplier>> {
+  const response = await apiClient.patch(`${BASE_PATH}/suppliers/${id}`, data);
+  return response.data;
 }
 
+/**
+ * Soft delete a supplier
+ * DELETE /api/crm/suppliers/{supplier_id}
+ */
 export async function deleteSupplier(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/suppliers/${id}`)
+  await apiClient.delete(`${BASE_PATH}/suppliers/${id}`);
 }
 
-// ===== Contact API Calls =====
+// ============================================================================
+// Contact API
+// ============================================================================
 
-export async function createContact(data: CreateContactRequest): Promise<Contact> {
-  const response = await apiClient.post(`${BASE_PATH}/contacts`, data)
-  return response.data.data
+/**
+ * Create a new contact
+ * POST /api/crm/contacts
+ * 
+ * Note: Exactly one of customer_id or supplier_id must be provided.
+ */
+export async function createContact(data: CreateContact): Promise<APIResponse<Contact>> {
+  const response = await apiClient.post(`${BASE_PATH}/contacts`, data);
+  return response.data;
 }
 
-export async function getContacts(params: GetContactsParams): Promise<PaginatedResponse<Contact>> {
-  const response = await apiClient.get(`${BASE_PATH}/contacts`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      customer_id: params.customerId,
-      supplier_id: params.supplierId,
-      is_active: params.isActive,
-      search: params.search,
-    },
-  })
-  return response.data.data
+/**
+ * Get contacts with filters
+ * GET /api/crm/contacts
+ */
+export async function getContacts(
+  organizationId: string,
+  filters?: ContactFilters
+): Promise<APIResponse<PaginatedResponse<Contact>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    customer_id: filters?.customer_id,
+    supplier_id: filters?.supplier_id,
+    is_active: filters?.is_active,
+    search: filters?.search,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/contacts`, { params: queryParams });
+  return response.data;
 }
 
-export async function getContact(id: string): Promise<Contact> {
-  const response = await apiClient.get(`${BASE_PATH}/contacts/${id}`)
-  return response.data.data
+/**
+ * Get contact by ID
+ * GET /api/crm/contacts/{contact_id}
+ */
+export async function getContact(id: string): Promise<APIResponse<Contact>> {
+  const response = await apiClient.get(`${BASE_PATH}/contacts/${id}`);
+  return response.data;
 }
 
-export async function updateContact(id: string, data: UpdateContactRequest): Promise<Contact> {
-  const response = await apiClient.patch(`${BASE_PATH}/contacts/${id}`, data)
-  return response.data.data
+/**
+ * Update a contact
+ * PATCH /api/crm/contacts/{contact_id}
+ */
+export async function updateContact(id: string, data: UpdateContact): Promise<APIResponse<Contact>> {
+  const response = await apiClient.patch(`${BASE_PATH}/contacts/${id}`, data);
+  return response.data;
 }
 
+/**
+ * Delete a contact
+ * DELETE /api/crm/contacts/{contact_id}
+ */
 export async function deleteContact(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/contacts/${id}`)
+  await apiClient.delete(`${BASE_PATH}/contacts/${id}`);
 }
 
-// ===== Lead API Calls =====
+// ============================================================================
+// Lead API
+// ============================================================================
 
-export async function createLead(data: CreateLeadRequest): Promise<Lead> {
-  const response = await apiClient.post(`${BASE_PATH}/leads`, data)
-  return response.data.data
+/**
+ * Create a new lead
+ * POST /api/crm/leads
+ * 
+ * Note: status cannot be CONVERTED (use convertLead instead).
+ */
+export async function createLead(data: CreateLead): Promise<APIResponse<Lead>> {
+  const response = await apiClient.post(`${BASE_PATH}/leads`, data);
+  return response.data;
 }
 
-export async function getLeads(params: GetLeadsParams): Promise<PaginatedResponse<Lead>> {
-  const response = await apiClient.get(`${BASE_PATH}/leads`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      status: params.status,
-      source: params.source,
-      assigned_to: params.assignedTo,
-      search: params.search,
-      min_score: params.minScore,
-      max_score: params.maxScore,
-    },
-  })
-  return response.data.data
+/**
+ * Get leads with filters
+ * GET /api/crm/leads
+ */
+export async function getLeads(
+  organizationId: string,
+  filters?: LeadFilters
+): Promise<APIResponse<PaginatedResponse<Lead>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    status: filters?.status,
+    source: filters?.source,
+    assigned_to: filters?.assigned_to,
+    search: filters?.search,
+    min_score: filters?.min_score,
+    max_score: filters?.max_score,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/leads`, { params: queryParams });
+  return response.data;
 }
 
-export async function getLead(id: string): Promise<Lead> {
-  const response = await apiClient.get(`${BASE_PATH}/leads/${id}`)
-  return response.data.data
+/**
+ * Get lead by ID
+ * GET /api/crm/leads/{lead_id}
+ */
+export async function getLead(id: string): Promise<APIResponse<Lead>> {
+  const response = await apiClient.get(`${BASE_PATH}/leads/${id}`);
+  return response.data;
 }
 
-export async function updateLead(id: string, data: UpdateLeadRequest): Promise<Lead> {
-  const response = await apiClient.patch(`${BASE_PATH}/leads/${id}`, data)
-  return response.data.data
+/**
+ * Update a lead
+ * PATCH /api/crm/leads/{lead_id}
+ * 
+ * Note: status cannot be CONVERTED (use convertLead instead).
+ */
+export async function updateLead(id: string, data: UpdateLead): Promise<APIResponse<Lead>> {
+  const response = await apiClient.patch(`${BASE_PATH}/leads/${id}`, data);
+  return response.data;
 }
 
-// The backend creates the new Customer from `customerData` and links the
-// lead to it in one transaction, so this reuses CreateCustomerRequest --
-// the exact same shape (and validation) POST /customers uses.
-export async function convertLead(
-  id: string,
-  customerData: CreateCustomerRequest
-): Promise<{ lead: Lead; customer: Customer }> {
-  const response = await apiClient.post(`${BASE_PATH}/leads/${id}/convert`, customerData)
-  return response.data.data
+/**
+ * Convert a lead to a customer
+ * POST /api/crm/leads/{lead_id}/convert
+ * 
+ * Creates a new customer from the lead data and updates the lead status to CONVERTED.
+ */
+export async function convertLead(id: string, data: LeadConvert): Promise<APIResponse<{ lead: Lead; customer: Customer }>> {
+  const response = await apiClient.post(`${BASE_PATH}/leads/${id}/convert`, data);
+  return response.data;
 }
 
+/**
+ * Delete a lead
+ * DELETE /api/crm/leads/{lead_id}
+ */
 export async function deleteLead(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/leads/${id}`)
+  await apiClient.delete(`${BASE_PATH}/leads/${id}`);
 }
 
-// ===== Opportunity API Calls =====
+// ============================================================================
+// Opportunity API
+// ============================================================================
 
-export async function createOpportunity(data: CreateOpportunityRequest): Promise<Opportunity> {
-  const response = await apiClient.post(`${BASE_PATH}/opportunities`, data)
-  return response.data.data
+/**
+ * Create a new opportunity
+ * POST /api/crm/opportunities
+ */
+export async function createOpportunity(data: CreateOpportunity): Promise<APIResponse<Opportunity>> {
+  const response = await apiClient.post(`${BASE_PATH}/opportunities`, data);
+  return response.data;
 }
 
+/**
+ * Get opportunities with filters
+ * GET /api/crm/opportunities
+ */
 export async function getOpportunities(
-  params: GetOpportunitiesParams
-): Promise<PaginatedResponse<Opportunity>> {
-  const response = await apiClient.get(`${BASE_PATH}/opportunities`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      stage: params.stage,
-      assigned_to: params.assignedTo,
-      customer_id: params.customerId,
-      min_value: params.minValue,
-      max_value: params.maxValue,
-      min_probability: params.minProbability,
-      max_probability: params.maxProbability,
-    },
-  })
-  return response.data.data
+  organizationId: string,
+  filters?: OpportunityFilters
+): Promise<APIResponse<PaginatedResponse<Opportunity>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    stage: filters?.stage,
+    assigned_to: filters?.assigned_to,
+    customer_id: filters?.customer_id,
+    min_value: filters?.min_value,
+    max_value: filters?.max_value,
+    min_probability: filters?.min_probability,
+    max_probability: filters?.max_probability,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/opportunities`, { params: queryParams });
+  return response.data;
 }
 
-export async function getOpportunity(id: string): Promise<Opportunity> {
-  const response = await apiClient.get(`${BASE_PATH}/opportunities/${id}`)
-  return response.data.data
+/**
+ * Get opportunity by ID
+ * GET /api/crm/opportunities/{opportunity_id}
+ */
+export async function getOpportunity(id: string): Promise<APIResponse<Opportunity>> {
+  const response = await apiClient.get(`${BASE_PATH}/opportunities/${id}`);
+  return response.data;
 }
 
-export async function updateOpportunity(
-  id: string,
-  data: UpdateOpportunityRequest
-): Promise<Opportunity> {
-  const response = await apiClient.patch(`${BASE_PATH}/opportunities/${id}`, data)
-  return response.data.data
+/**
+ * Update an opportunity
+ * PATCH /api/crm/opportunities/{opportunity_id}
+ */
+export async function updateOpportunity(id: string, data: UpdateOpportunity): Promise<APIResponse<Opportunity>> {
+  const response = await apiClient.patch(`${BASE_PATH}/opportunities/${id}`, data);
+  return response.data;
 }
 
-// `win`/`lose` take their arguments in the JSON body (OpportunityWinRequest /
-// OpportunityLoseRequest), not as query parameters -- the previous version
-// of this client sent them as `params`, which the backend never reads.
-export async function winOpportunity(id: string, actualCloseDate?: string): Promise<Opportunity> {
-  const response = await apiClient.post(`${BASE_PATH}/opportunities/${id}/win`, {
-    actual_close_date: actualCloseDate,
-  })
-  return response.data.data
+/**
+ * Mark opportunity as won
+ * POST /api/crm/opportunities/{opportunity_id}/win
+ */
+export async function winOpportunity(id: string, data: WinOpportunity): Promise<APIResponse<Opportunity>> {
+  const response = await apiClient.post(`${BASE_PATH}/opportunities/${id}/win`, data);
+  return response.data;
 }
 
-export async function loseOpportunity(
-  id: string,
-  lossReason: string,
-  actualCloseDate?: string
-): Promise<Opportunity> {
-  const response = await apiClient.post(`${BASE_PATH}/opportunities/${id}/lose`, {
-    loss_reason: lossReason,
-    actual_close_date: actualCloseDate,
-  })
-  return response.data.data
+/**
+ * Mark opportunity as lost
+ * POST /api/crm/opportunities/{opportunity_id}/lose
+ */
+export async function loseOpportunity(id: string, data: LoseOpportunity): Promise<APIResponse<Opportunity>> {
+  const response = await apiClient.post(`${BASE_PATH}/opportunities/${id}/lose`, data);
+  return response.data;
 }
 
+/**
+ * Delete an opportunity
+ * DELETE /api/crm/opportunities/{opportunity_id}
+ */
 export async function deleteOpportunity(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/opportunities/${id}`)
+  await apiClient.delete(`${BASE_PATH}/opportunities/${id}`);
 }
 
-// ===== Communication API Calls =====
+// ============================================================================
+// Communication API
+// ============================================================================
 
-export async function createCommunication(data: CreateCommunicationRequest): Promise<Communication> {
-  const response = await apiClient.post(`${BASE_PATH}/communications`, data)
-  return response.data.data
+/**
+ * Create a new communication
+ * POST /api/crm/communications
+ * 
+ * Note: Exactly one of customer_id, supplier_id, lead_id, or opportunity_id
+ * must be provided. contact_id is optional.
+ */
+export async function createCommunication(data: CreateCommunication): Promise<APIResponse<Communication>> {
+  const response = await apiClient.post(`${BASE_PATH}/communications`, data);
+  return response.data;
 }
 
+/**
+ * Get communications with filters
+ * GET /api/crm/communications
+ */
 export async function getCommunications(
-  params: GetCommunicationsParams
-): Promise<PaginatedResponse<Communication>> {
-  const response = await apiClient.get(`${BASE_PATH}/communications`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      customer_id: params.customerId,
-      supplier_id: params.supplierId,
-      lead_id: params.leadId,
-      opportunity_id: params.opportunityId,
-      communication_type: params.communicationType,
-      direction: params.direction,
-    },
-  })
-  return response.data.data
+  organizationId: string,
+  filters?: CommunicationFilters
+): Promise<APIResponse<PaginatedResponse<Communication>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    customer_id: filters?.customer_id,
+    supplier_id: filters?.supplier_id,
+    lead_id: filters?.lead_id,
+    opportunity_id: filters?.opportunity_id,
+    communication_type: filters?.communication_type,
+    direction: filters?.direction,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/communications`, { params: queryParams });
+  return response.data;
 }
 
-export async function getCommunication(id: string): Promise<Communication> {
-  const response = await apiClient.get(`${BASE_PATH}/communications/${id}`)
-  return response.data.data
+/**
+ * Get communication by ID
+ * GET /api/crm/communications/{communication_id}
+ */
+export async function getCommunication(id: string): Promise<APIResponse<Communication>> {
+  const response = await apiClient.get(`${BASE_PATH}/communications/${id}`);
+  return response.data;
 }
 
-// ===== Activity API Calls =====
+// ============================================================================
+// Activity API
+// ============================================================================
 
-export async function createActivity(data: CreateActivityRequest): Promise<Activity> {
-  const response = await apiClient.post(`${BASE_PATH}/activities`, data)
-  return response.data.data
+/**
+ * Create a new activity
+ * POST /api/crm/activities
+ * 
+ * Note: Exactly one of customer_id, lead_id, or opportunity_id must be provided.
+ */
+export async function createActivity(data: CreateActivity): Promise<APIResponse<Activity>> {
+  const response = await apiClient.post(`${BASE_PATH}/activities`, data);
+  return response.data;
 }
 
+/**
+ * Get activities with filters
+ * GET /api/crm/activities
+ */
 export async function getActivities(
-  params: GetActivitiesParams
-): Promise<PaginatedResponse<Activity>> {
-  const response = await apiClient.get(`${BASE_PATH}/activities`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      status: params.status,
-      activity_type: params.activityType,
-      assigned_to: params.assignedTo,
-      customer_id: params.customerId,
-      due_date_start: params.dueDateStart,
-      due_date_end: params.dueDateEnd,
-    },
-  })
-  return response.data.data
+  organizationId: string,
+  filters?: ActivityFilters
+): Promise<APIResponse<PaginatedResponse<Activity>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    status: filters?.status,
+    activity_type: filters?.activity_type,
+    assigned_to: filters?.assigned_to,
+    customer_id: filters?.customer_id,
+    due_date_start: filters?.due_date_start,
+    due_date_end: filters?.due_date_end,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/activities`, { params: queryParams });
+  return response.data;
 }
 
-export async function getActivity(id: string): Promise<Activity> {
-  const response = await apiClient.get(`${BASE_PATH}/activities/${id}`)
-  return response.data.data
+/**
+ * Get activity by ID
+ * GET /api/crm/activities/{activity_id}
+ */
+export async function getActivity(id: string): Promise<APIResponse<Activity>> {
+  const response = await apiClient.get(`${BASE_PATH}/activities/${id}`);
+  return response.data;
 }
 
-export async function updateActivity(id: string, data: UpdateActivityRequest): Promise<Activity> {
-  const response = await apiClient.patch(`${BASE_PATH}/activities/${id}`, data)
-  return response.data.data
+/**
+ * Update an activity
+ * PATCH /api/crm/activities/{activity_id}
+ */
+export async function updateActivity(id: string, data: UpdateActivity): Promise<APIResponse<Activity>> {
+  const response = await apiClient.patch(`${BASE_PATH}/activities/${id}`, data);
+  return response.data;
 }
 
-// `completed_at` goes in the JSON body (ActivityCompleteRequest), not a
-// query parameter -- see the note on winOpportunity/loseOpportunity above.
-export async function completeActivity(id: string, completedAt?: string): Promise<Activity> {
-  const response = await apiClient.post(`${BASE_PATH}/activities/${id}/complete`, {
-    completed_at: completedAt,
-  })
-  return response.data.data
+/**
+ * Complete an activity
+ * POST /api/crm/activities/{activity_id}/complete
+ */
+export async function completeActivity(id: string, data: CompleteActivity): Promise<APIResponse<Activity>> {
+  const response = await apiClient.post(`${BASE_PATH}/activities/${id}/complete`, data);
+  return response.data;
 }
 
+/**
+ * Delete an activity
+ * DELETE /api/crm/activities/{activity_id}
+ */
 export async function deleteActivity(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/activities/${id}`)
+  await apiClient.delete(`${BASE_PATH}/activities/${id}`);
 }
 
-// ===== Note API Calls =====
+// ============================================================================
+// Note API
+// ============================================================================
 
-export async function createNote(data: CreateNoteRequest): Promise<Note> {
-  const response = await apiClient.post(`${BASE_PATH}/notes`, data)
-  return response.data.data
+/**
+ * Create a new note
+ * POST /api/crm/notes
+ * 
+ * Note: Exactly one of customer_id, lead_id, opportunity_id, or contact_id
+ * must be provided. Private notes are only visible to the creator.
+ */
+export async function createNote(data: CreateNote): Promise<APIResponse<Note>> {
+  const response = await apiClient.post(`${BASE_PATH}/notes`, data);
+  return response.data;
 }
 
-// Private notes the current user didn't create are excluded server-side
-// (CRMService.get_notes enforces this in the query itself), so the list
-// this returns is already scoped to what the caller is allowed to see.
-export async function getNotes(params: GetNotesParams): Promise<PaginatedResponse<Note>> {
-  const response = await apiClient.get(`${BASE_PATH}/notes`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      customer_id: params.customerId,
-      lead_id: params.leadId,
-      opportunity_id: params.opportunityId,
-      contact_id: params.contactId,
-      pinned: params.pinned,
-    },
-  })
-  return response.data.data
+/**
+ * Get notes with filters
+ * GET /api/crm/notes
+ * 
+ * Note: Private notes are filtered server-side based on the authenticated user.
+ */
+export async function getNotes(
+  organizationId: string,
+  filters?: NoteFilters
+): Promise<APIResponse<PaginatedResponse<Note>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    customer_id: filters?.customer_id,
+    lead_id: filters?.lead_id,
+    opportunity_id: filters?.opportunity_id,
+    contact_id: filters?.contact_id,
+    pinned: filters?.pinned,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/notes`, { params: queryParams });
+  return response.data;
 }
 
-// Returns 403 if the note is private and belongs to someone else
-// (CRMService.get_note) -- callers should handle that case explicitly
-// rather than treating it like a generic fetch failure.
-export async function getNote(id: string): Promise<Note> {
-  const response = await apiClient.get(`${BASE_PATH}/notes/${id}`)
-  return response.data.data
+/**
+ * Get note by ID
+ * GET /api/crm/notes/{note_id}
+ * 
+ * Note: Raises ForbiddenError if note is private and user is not the creator.
+ */
+export async function getNote(id: string): Promise<APIResponse<Note>> {
+  const response = await apiClient.get(`${BASE_PATH}/notes/${id}`);
+  return response.data;
 }
 
-export async function updateNote(id: string, data: UpdateNoteRequest): Promise<Note> {
-  const response = await apiClient.patch(`${BASE_PATH}/notes/${id}`, data)
-  return response.data.data
+/**
+ * Update a note
+ * PATCH /api/crm/notes/{note_id}
+ * 
+ * Note: Only the creator can update private notes.
+ */
+export async function updateNote(id: string, data: UpdateNote): Promise<APIResponse<Note>> {
+  const response = await apiClient.patch(`${BASE_PATH}/notes/${id}`, data);
+  return response.data;
 }
 
+/**
+ * Delete a note
+ * DELETE /api/crm/notes/{note_id}
+ */
 export async function deleteNote(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/notes/${id}`)
+  await apiClient.delete(`${BASE_PATH}/notes/${id}`);
 }
 
-// ===== Customer Group API Calls =====
+// ============================================================================
+// Customer Group API
+// ============================================================================
 
-export async function createGroup(data: CreateGroupRequest): Promise<CustomerGroup> {
-  const response = await apiClient.post(`${BASE_PATH}/groups`, data)
-  return response.data.data
+/**
+ * Create a new customer group
+ * POST /api/crm/groups
+ */
+export async function createGroup(data: CreateGroup): Promise<APIResponse<CustomerGroup>> {
+  const response = await apiClient.post(`${BASE_PATH}/groups`, data);
+  return response.data;
 }
 
+/**
+ * Get customer groups with filters
+ * GET /api/crm/groups
+ * 
+ * Note: Each group includes a customer_count (transient, not persisted).
+ */
 export async function getGroups(
-  params: GetCustomerGroupsParams
-): Promise<PaginatedResponse<CustomerGroup>> {
-  const response = await apiClient.get(`${BASE_PATH}/groups`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      include_inactive: params.includeInactive ?? false,
-    },
-  })
-  return response.data.data
+  organizationId: string,
+  filters?: GroupFilters
+): Promise<APIResponse<PaginatedResponse<CustomerGroup>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    include_inactive: filters?.include_inactive ?? false,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/groups`, { params: queryParams });
+  return response.data;
 }
 
-export async function getGroup(id: string): Promise<CustomerGroup> {
-  const response = await apiClient.get(`${BASE_PATH}/groups/${id}`)
-  return response.data.data
+/**
+ * Get customer group by ID
+ * GET /api/crm/groups/{group_id}
+ * 
+ * Note: Includes customer_count (transient, not persisted).
+ */
+export async function getGroup(id: string): Promise<APIResponse<CustomerGroup>> {
+  const response = await apiClient.get(`${BASE_PATH}/groups/${id}`);
+  return response.data;
 }
 
-export async function updateGroup(id: string, data: UpdateGroupRequest): Promise<CustomerGroup> {
-  const response = await apiClient.patch(`${BASE_PATH}/groups/${id}`, data)
-  return response.data.data
+/**
+ * Update a customer group
+ * PATCH /api/crm/groups/{group_id}
+ */
+export async function updateGroup(id: string, data: UpdateGroup): Promise<APIResponse<CustomerGroup>> {
+  const response = await apiClient.patch(`${BASE_PATH}/groups/${id}`, data);
+  return response.data;
 }
 
+/**
+ * Delete a customer group
+ * DELETE /api/crm/groups/{group_id}
+ */
 export async function deleteGroup(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/groups/${id}`)
+  await apiClient.delete(`${BASE_PATH}/groups/${id}`);
 }
 
+/**
+ * Add customers to a group
+ * POST /api/crm/groups/{group_id}/customers
+ */
 export async function addCustomersToGroup(
   groupId: string,
-  customerIds: string[]
-): Promise<{ added_count: number }> {
-  const response = await apiClient.post(`${BASE_PATH}/groups/${groupId}/customers`, {
-    customer_ids: customerIds,
-  })
-  return response.data.data
+  data: CustomerGroupAdd
+): Promise<APIResponse<{ added_count: number }>> {
+  const response = await apiClient.post(`${BASE_PATH}/groups/${groupId}/customers`, data);
+  return response.data;
 }
 
-// NOTE: `customer_ids` is sent as a repeated query parameter here
-// (`?customer_ids=a&customer_ids=b`), matching the backend's
-// `customer_ids: list[UUID] = Query(...)`. This depends on apiClient's
-// axios instance being configured with a paramsSerializer that repeats
-// array keys (the default `qs`/URLSearchParams behavior in most setups)
-// rather than bracket-suffixing them (`customer_ids[]=`) -- confirm that
-// against your actual apiClient config if removals stop working.
+/**
+ * Remove customers from a group
+ * DELETE /api/crm/groups/{group_id}/customers
+ */
 export async function removeCustomersFromGroup(
   groupId: string,
   customerIds: string[]
-): Promise<{ removed_count: number }> {
+): Promise<APIResponse<{ removed_count: number }>> {
   const response = await apiClient.delete(`${BASE_PATH}/groups/${groupId}/customers`, {
-    params: {
-      customer_ids: customerIds,
-    },
-  })
-  return response.data.data
+    params: { customer_ids: customerIds },
+  });
+  return response.data;
 }
 
-// ===== Customer Segment API Calls =====
+// ============================================================================
+// Customer Segment API
+// ============================================================================
 
-export async function createSegment(data: CreateCustomerSegmentRequest): Promise<CustomerSegment> {
-  const response = await apiClient.post(`${BASE_PATH}/segments`, data)
-  return response.data.data
+/**
+ * Create a new customer segment
+ * POST /api/crm/segments
+ */
+export async function createSegment(data: CreateSegment): Promise<APIResponse<CustomerSegment>> {
+  const response = await apiClient.post(`${BASE_PATH}/segments`, data);
+  return response.data;
 }
 
+/**
+ * Get customer segments with filters
+ * GET /api/crm/segments
+ * 
+ * Note: Each segment includes a customer_count (transient, recomputed on read).
+ */
 export async function getSegments(
-  params: GetCustomerSegmentsParams
-): Promise<PaginatedResponse<CustomerSegment>> {
-  const response = await apiClient.get(`${BASE_PATH}/segments`, {
-    params: {
-      organization_id: params.organizationId,
-      page: params.page ?? 1,
-      page_size: params.pageSize ?? 20,
-      include_inactive: params.includeInactive ?? false,
-    },
-  })
-  return response.data.data
+  organizationId: string,
+  filters?: SegmentFilters
+): Promise<APIResponse<PaginatedResponse<CustomerSegment>>> {
+  const queryParams = buildQueryParams({
+    organization_id: organizationId,
+    limit: filters?.limit ?? 100,
+    offset: filters?.offset ?? 0,
+    include_inactive: filters?.include_inactive ?? false,
+  });
+  
+  const response = await apiClient.get(`${BASE_PATH}/segments`, { params: queryParams });
+  return response.data;
 }
 
-export async function getSegment(id: string): Promise<CustomerSegment> {
-  const response = await apiClient.get(`${BASE_PATH}/segments/${id}`)
-  return response.data.data
+/**
+ * Get customer segment by ID
+ * GET /api/crm/segments/{segment_id}
+ * 
+ * Note: Includes customer_count (transient, recomputed on read).
+ */
+export async function getSegment(id: string): Promise<APIResponse<CustomerSegment>> {
+  const response = await apiClient.get(`${BASE_PATH}/segments/${id}`);
+  return response.data;
 }
 
-export async function updateSegment(
-  id: string,
-  data: UpdateCustomerSegmentRequest
-): Promise<CustomerSegment> {
-  const response = await apiClient.patch(`${BASE_PATH}/segments/${id}`, data)
-  return response.data.data
+/**
+ * Update a customer segment
+ * PATCH /api/crm/segments/{segment_id}
+ */
+export async function updateSegment(id: string, data: UpdateSegment): Promise<APIResponse<CustomerSegment>> {
+  const response = await apiClient.patch(`${BASE_PATH}/segments/${id}`, data);
+  return response.data;
 }
 
+/**
+ * Delete a customer segment
+ * DELETE /api/crm/segments/{segment_id}
+ */
 export async function deleteSegment(id: string): Promise<void> {
-  await apiClient.delete(`${BASE_PATH}/segments/${id}`)
+  await apiClient.delete(`${BASE_PATH}/segments/${id}`);
 }
 
-// ===== Pipeline Summary API Call =====
+// ============================================================================
+// Pipeline API
+// ============================================================================
 
+/**
+ * Get pipeline summary by stage
+ * GET /api/crm/pipeline/summary
+ * 
+ * Returns aggregated pipeline data grouped by opportunity stage.
+ */
 export async function getPipelineSummary(
   organizationId: string
-): Promise<Array<{ stage: string; count: number; total_value: number; avg_probability: number }>> {
+): Promise<APIResponse<PipelineStageSummary[]>> {
   const response = await apiClient.get(`${BASE_PATH}/pipeline/summary`, {
-    params: {
-      organization_id: organizationId,
-    },
-  })
-  return response.data.data
+    params: { organization_id: organizationId },
+  });
+  return response.data;
 }

@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { useForm, useFieldArray } from "react-hook-form"
+import { useState } from "react"
+import { useForm, useFieldArray, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,6 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-  FormDescription,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -45,18 +44,14 @@ export function OrderForm({ className }: OrderFormProps) {
 
   const [selectedProductPrices, setSelectedProductPrices] = useState<Record<string, number>>({})
 
-  const { data: customersData } = useCustomers({
-    organizationId: currentOrganization?.id || "",
-    page: 1,
-    pageSize: 100,
-  })
+  const { data: customersData } = useCustomers(currentOrganization?.id || "", { limit: 100, offset: 0 })
   const { data: productsData } = useProducts(currentOrganization?.id || "", 1, 100)
 
   const customers = customersData?.items || []
   const products = productsData?.items || []
 
   const form = useForm<CreateOrderFormValues>({
-    resolver: zodResolver(createOrderSchema),
+    resolver: zodResolver(createOrderSchema as never) as never,
     defaultValues: {
       customer_id: "",
       currency: "USD",
@@ -64,8 +59,8 @@ export function OrderForm({ className }: OrderFormProps) {
       billing_address: {},
       shipping_method: "",
       notes: "",
-      items: [{ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata: {} }],
-      metadata: {},
+      items: [{ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata_: {} }],
+      metadata_: {},
     },
   })
 
@@ -77,7 +72,6 @@ export function OrderForm({ className }: OrderFormProps) {
   const onSubmit = (data: CreateOrderFormValues) => {
     const submitData = {
       ...data,
-      organization_id: currentOrganization?.id,
       items: data.items.map((item) => ({
         ...item,
         unit_price: selectedProductPrices[item.product_id] || item.unit_price || 0,
@@ -98,7 +92,7 @@ export function OrderForm({ className }: OrderFormProps) {
   }
 
   // Calculate totals
-  const items = form.watch("items") || []
+  const items = useWatch({ control: form.control, name: "items" }) || []
   const subtotal = items.reduce((sum, item) => sum + (item.unit_price || 0) * (item.quantity || 0), 0)
 
   return (
@@ -173,7 +167,7 @@ export function OrderForm({ className }: OrderFormProps) {
               <FormItem>
                 <FormLabel>Shipping Method</FormLabel>
                 <FormControl>
-                  <Input placeholder="Standard, Express, etc." disabled={isPending} {...field} />
+                  <Input placeholder="Standard, Express, etc." disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -209,9 +203,10 @@ export function OrderForm({ className }: OrderFormProps) {
               <FormControl>
                 <Textarea
                   placeholder="Order notes"
-                  className="min-h-[60px]"
+                  className="min-h-15"
                   disabled={isPending}
                   {...field}
+                  value={String(field.value ?? "")}
                 />
               </FormControl>
               <FormMessage />
@@ -227,7 +222,7 @@ export function OrderForm({ className }: OrderFormProps) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => append({ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata: {} })}
+              onClick={() => append({ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata_: {} })}
               disabled={isPending}
             >
               <Plus className="mr-1 h-4 w-4" />

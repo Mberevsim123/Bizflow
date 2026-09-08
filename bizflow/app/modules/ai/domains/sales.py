@@ -1,12 +1,13 @@
 """Sales Operational Tools for BizFlow AI."""
 from typing import Any, Dict
+from uuid import UUID
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.ai.enums import ToolCategory, ToolRiskLevel
 from app.modules.ai.tools.base import BaseBizFlowTool, ToolContext
 from app.modules.ai.tools.registry import tool_registry
 from app.modules.sales.service import SalesService
-import UUID
 
 
 class GetSalesPerformanceSummaryTool(BaseBizFlowTool):
@@ -40,10 +41,7 @@ class GetSalesPerformanceSummaryTool(BaseBizFlowTool):
     ) -> Dict[str, Any]:
         sales_service = SalesService(db)
         period = arguments.get("period", "this_month")
-        metrics = await sales_service.get_summary_metrics(
-            organization_id=ctx.organization_id,
-            period=period,
-        )
+        metrics = await sales_service.get_order_summary(organization_id=ctx.organization_id)
         return {"period": period, "metrics": metrics}
 
 
@@ -88,9 +86,9 @@ class CreateSalesOrderTool(BaseBizFlowTool):
         sales_service = SalesService(db)
         order = await sales_service.create_order(
             organization_id=ctx.organization_id,
-            user_id=ctx.user_id,
             customer_id=UUID(arguments["customer_id"]),
             items=arguments["items"],
+            actor_id=ctx.user_id,
         )
         return {
             "order_id": str(order.id),

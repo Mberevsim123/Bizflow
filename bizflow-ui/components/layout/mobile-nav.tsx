@@ -24,7 +24,7 @@ const mobileNavItems: MobileNavItemData[] = [
   { name: "Sales", href: "/sales", icon: ShoppingCart },
   { name: "CRM", href: "/crm", icon: Users },
   { name: "Inventory", href: "/inventory", icon: Warehouse },
-  { name: "AI Assistant", href: "/ai", icon: Bot, badge: "AI" },
+  { name: "AI", href: "/ai", icon: Bot, badge: "AI" },
 ]
 
 interface MobileNavProps {
@@ -42,47 +42,67 @@ export function MobileNav({ className }: MobileNavProps) {
   return (
     <nav
       className={cn(
-        "fixed bottom-0 left-0 right-0 z-50 flex h-16 items-center justify-around border-t border-border/70 bg-card/95 backdrop-blur-md supports-backdrop-filter:bg-card/80 px-2 lg:hidden shadow-lg pb-safe",
+        "fixed bottom-0 left-0 right-0 z-50 lg:hidden",
         className
       )}
     >
-      {mobileNavItems.map((item) => {
-        const Icon = item.icon
-        const active = isActive(item.href)
+      {/* Subtle top gradient line for depth separation */}
+      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-border/60 to-transparent" />
 
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              "relative flex flex-1 flex-col items-center justify-center gap-1 py-1 text-[12px] font-medium transition-colors active:scale-95",
-              active
-                ? "text-primary font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {active && (
-              <span className="absolute -top-3.5 h-1 w-8 rounded-full bg-primary" />
-            )}
+      <div
+        className="flex h-16 items-center justify-around bg-card/95 backdrop-blur-xl supports-backdrop-filter:bg-card/80 px-1.5 shadow-[0_-8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_-8px_30px_rgba(0,0,0,0.15)]"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        {mobileNavItems.map((item) => {
+          const Icon = item.icon
+          const active = isActive(item.href)
 
-            <div className="relative">
-              <Icon
-                className={cn(
-                  "h-5 w-5 transition-transform duration-200",
-                  active ? "text-primary" : "text-muted-foreground"
-                )}
-              />
-              {item.badge && (
-                <span className="absolute -top-1 -right-2 flex h-3.5 px-1 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground uppercase shadow-2xs">
-                  {item.badge}
-                </span>
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                "group relative flex flex-1 flex-col items-center justify-center gap-1 py-2 mx-0.5 rounded-2xl transition-all duration-200 ease-out",
+                "min-h-[48px] [-webkit-tap-highlight-color:transparent]",
+                "active:scale-95",
+                active
+                  ? "text-primary"
+                  : "text-muted-foreground"
               )}
-            </div>
+            >
+              {/* Active background pill */}
+              {active && (
+                <span className="absolute inset-0 rounded-2xl bg-primary/10 transition-all duration-300 ease-out" />
+              )}
 
-            <span className="truncate">{item.name}</span>
-          </Link>
-        )
-      })}
+              <div className="relative flex items-center justify-center">
+                <Icon
+                  className={cn(
+                    "h-[22px] w-[22px] transition-all duration-200",
+                    active
+                      ? "text-primary scale-110"
+                      : "text-muted-foreground group-active:text-foreground"
+                  )}
+                />
+                {item.badge && (
+                  <span className="absolute -top-2 -right-3 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-bold text-primary-foreground shadow-sm ring-2 ring-card">
+                    {item.badge}
+                  </span>
+                )}
+              </div>
+
+              <span
+                className={cn(
+                  "text-[11px] leading-none transition-colors duration-200 z-10",
+                  active ? "font-semibold" : "font-medium"
+                )}
+              >
+                {item.name}
+              </span>
+            </Link>
+          )
+        })}
+      </div>
     </nav>
   )
 }

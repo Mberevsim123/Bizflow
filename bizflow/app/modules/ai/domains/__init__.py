@@ -1,13 +1,13 @@
 """Package initializer loading all operational domain tools into registry."""
 
-from app.modules.ai.tools.domains.crm import SearchCustomersTool, CreateCustomerTool
-from app.modules.ai.tools.domains.sales import GetSalesPerformanceSummaryTool, CreateSalesOrderTool
-from app.modules.ai.tools.domains.inventory import CheckStockLevelsTool
-from app.modules.ai.tools.domains.purchasing import CreatePurchaseOrderTool
-from app.modules.ai.tools.domains.catalog import SearchCatalogProductsTool
-from app.modules.ai.tools.domains.analytics import GetBusinessMetricsReportTool
-from app.modules.ai.tools.domains.audit import SearchAuditLogsTool
-from app.modules.ai.tools.domains.finance import GetOutstandingInvoicesSummaryTool
+from app.modules.ai.domains.analytics import GetBusinessMetricsReportTool
+from app.modules.ai.domains.audit import SearchAuditLogsTool
+from app.modules.ai.domains.catalog import SearchCatalogProductsTool
+from app.modules.ai.domains.crm import CreateCustomerTool, SearchCustomersTool
+from app.modules.ai.domains.finance import GetOutstandingInvoicesSummaryTool
+from app.modules.ai.domains.inventory import CheckStockLevelsTool
+from app.modules.ai.domains.purchasing import CreatePurchaseOrderTool
+from app.modules.ai.domains.sales import CreateSalesOrderTool, GetSalesPerformanceSummaryTool
 
 __all__ = [
     "SearchCustomersTool",

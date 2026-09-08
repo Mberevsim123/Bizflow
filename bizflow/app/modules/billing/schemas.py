@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from app.modules.billing.enums import (
     SubscriptionStatus,
@@ -16,6 +16,53 @@ from app.modules.billing.enums import (
     PaymentMethod,
     UsageUnit,
 )
+
+_MONEY_KWARGS = {"max_digits": 19, "decimal_places": 4}
+_METADATA_FIELD = Field(
+    None,
+    validation_alias=AliasChoices("metadata", "metadata_"),
+    serialization_alias="metadata",
+    description="Additional metadata",
+)
+
+
+def _strip_required(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("value cannot be blank")
+    return cleaned
+
+
+def _strip_optional(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _normalize_slug(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    import re
+    slug = re.sub(r"-+", "-", re.sub(r"[^a-zA-Z0-9-]", "", value.strip().lower().replace(" ", "-"))).strip("-")
+    return slug or "plan"
+
+
+def _normalize_currency(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    currency = value.strip().upper()
+    if len(currency) != 3 or not currency.isalpha():
+        raise ValueError("Currency must be a 3-letter ISO code")
+    return currency
+
+
+def _optional_tz_aware(value: datetime | None) -> datetime | None:
+    if value is not None and value.tzinfo is None:
+        raise ValueError("datetime must be timezone-aware")
+    return value
 
 
 # ===== Subscription Plan Schemas =====
@@ -35,26 +82,18 @@ class SubscriptionPlanCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255, description="Plan name")
     slug: Optional[str] = Field(None, min_length=1, max_length=100, description="URL-friendly identifier")
     description: Optional[str] = Field(None, max_length=1000, description="Plan description")
-    price: Decimal = Field(0, ge=0, description="Plan price")
+    price: Decimal = Field(Decimal("0"), ge=0, **_MONEY_KWARGS, description="Plan price")
     billing_period: BillingPeriod = Field(BillingPeriod.MONTHLY, description="Billing period")
     trial_days: int = Field(0, ge=0, description="Trial period in days")
     is_active: bool = Field(True, description="Whether the plan is active")
     is_default: bool = Field(False, description="Whether this is the default plan")
     features: Optional[list[dict[str, Any]]] = Field(None, description="Plan features")
     limits: Optional[dict[str, Any]] = Field(None, description="Usage limits")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
 
-    @field_validator("slug")
-    @classmethod
-    def validate_slug(cls, value: Optional[str]) -> Optional[str]:
-        """Validate and normalize slug."""
-        if value is None:
-            return None
-        import re
-        slug = re.sub(r'[^a-zA-Z0-9-]', '', value.lower().replace(' ', '-'))
-        if not slug:
-            slug = "plan"
-        return slug
+    _normalize_name = field_validator("name", mode="before")(_strip_required)
+    _normalize_slug = field_validator("slug", mode="before")(_normalize_slug)
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
 
 
 class SubscriptionPlanUpdateRequest(BaseModel):
@@ -62,14 +101,17 @@ class SubscriptionPlanUpdateRequest(BaseModel):
 
     name: Optional[str] = Field(None, min_length=1, max_length=255, description="Plan name")
     description: Optional[str] = Field(None, max_length=1000, description="Plan description")
-    price: Optional[Decimal] = Field(None, ge=0, description="Plan price")
+    price: Optional[Decimal] = Field(None, ge=0, **_MONEY_KWARGS, description="Plan price")
     billing_period: Optional[BillingPeriod] = Field(None, description="Billing period")
     trial_days: Optional[int] = Field(None, ge=0, description="Trial period in days")
     is_active: Optional[bool] = Field(None, description="Whether the plan is active")
     is_default: Optional[bool] = Field(None, description="Whether this is the default plan")
     features: Optional[list[dict[str, Any]]] = Field(None, description="Plan features")
     limits: Optional[dict[str, Any]] = Field(None, description="Usage limits")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+
+    _normalize_name = field_validator("name", mode="before")(_strip_optional)
+    _normalize_description = field_validator("description", mode="before")(_strip_optional)
 
 
 class SubscriptionPlanResponse(BaseModel):
@@ -87,7 +129,7 @@ class SubscriptionPlanResponse(BaseModel):
     is_default: bool
     features: list[dict[str, Any]]
     limits: dict[str, Any]
-    metadata: Optional[dict[str, Any]]
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 
@@ -113,13 +155,11 @@ class SubscriptionCreateRequest(BaseModel):
     billing_day: int = Field(1, ge=1, le=28, description="Day of month for billing")
     currency: str = Field("USD", min_length=3, max_length=3, description="Currency code")
     discount: float = Field(0, ge=0, le=100, description="Discount percentage")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
 
-    @field_validator("currency")
-    @classmethod
-    def validate_currency(cls, value: str) -> str:
-        """Validate currency code."""
-        return value.upper()
+    _normalize_currency = field_validator("currency", mode="before")(_normalize_currency)
+    _validate_start_date = field_validator("start_date")(_optional_tz_aware)
+    _validate_trial_end_date = field_validator("trial_end_date")(_optional_tz_aware)
 
 
 class SubscriptionUpdateRequest(BaseModel):
@@ -129,7 +169,7 @@ class SubscriptionUpdateRequest(BaseModel):
     auto_renew: Optional[bool] = Field(None, description="Whether to auto-renew")
     billing_day: Optional[int] = Field(None, ge=1, le=28, description="Day of month for billing")
     discount: Optional[float] = Field(None, ge=0, le=100, description="Discount percentage")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
 
 
 class SubscriptionResponse(BaseModel):
@@ -148,7 +188,7 @@ class SubscriptionResponse(BaseModel):
     billing_day: int
     currency: str
     discount: float
-    metadata: Optional[dict[str, Any]]
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 
@@ -181,7 +221,7 @@ class SubscriptionUsageResponse(BaseModel):
     period_start: datetime
     period_end: datetime
     limit: Optional[float]
-    metadata: Optional[dict[str, Any]]
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 
@@ -199,6 +239,15 @@ class SubscriptionUsageReportRequest(BaseModel):
     start_date: Optional[datetime] = Field(None, description="Start date")
     end_date: Optional[datetime] = Field(None, description="End date")
 
+    _validate_start_date = field_validator("start_date")(_optional_tz_aware)
+    _validate_end_date = field_validator("end_date")(_optional_tz_aware)
+
+    @model_validator(mode="after")
+    def validate_period(self) -> "SubscriptionUsageReportRequest":
+        if self.start_date and self.end_date and self.end_date <= self.start_date:
+            raise ValueError("end_date must be after start_date")
+        return self
+
 
 # ===== Invoice Schemas =====
 
@@ -207,10 +256,12 @@ class BillingInvoiceItemCreateRequest(BaseModel):
 
     description: str = Field(..., min_length=1, max_length=500, description="Item description")
     quantity: int = Field(1, ge=1, description="Quantity")
-    unit_price: Decimal = Field(..., gt=0, description="Unit price")
-    tax: Decimal = Field(0, ge=0, description="Tax amount")
-    discount: Decimal = Field(0, ge=0, description="Discount amount")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    unit_price: Decimal = Field(..., gt=0, **_MONEY_KWARGS, description="Unit price")
+    tax: Decimal = Field(Decimal("0"), ge=0, **_MONEY_KWARGS, description="Tax amount")
+    discount: Decimal = Field(Decimal("0"), ge=0, **_MONEY_KWARGS, description="Discount amount")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+
+    _normalize_description = field_validator("description", mode="before")(_strip_required)
 
 
 class BillingInvoiceCreateRequest(BaseModel):
@@ -222,13 +273,11 @@ class BillingInvoiceCreateRequest(BaseModel):
     currency: str = Field("USD", min_length=3, max_length=3, description="Currency code")
     notes: Optional[str] = Field(None, max_length=1000, description="Additional notes")
     items: list[BillingInvoiceItemCreateRequest] = Field(..., min_length=1, description="Invoice items")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
 
-    @field_validator("currency")
-    @classmethod
-    def validate_currency(cls, value: str) -> str:
-        """Validate currency code."""
-        return value.upper()
+    _normalize_currency = field_validator("currency", mode="before")(_normalize_currency)
+    _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
+    _validate_due_date = field_validator("due_date")(_optional_tz_aware)
 
 
 class BillingInvoiceItemResponse(BaseModel):
@@ -243,7 +292,7 @@ class BillingInvoiceItemResponse(BaseModel):
     tax: Decimal
     discount: Decimal
     total: Decimal
-    metadata: Optional[dict[str, Any]]
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -268,7 +317,7 @@ class BillingInvoiceResponse(BaseModel):
     balance_due: Decimal
     currency: str
     notes: Optional[str]
-    metadata: Optional[dict[str, Any]]
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 
@@ -297,7 +346,11 @@ class PaymentRequest(BaseModel):
     transaction_id: Optional[str] = Field(None, max_length=255, description="External transaction ID")
     payment_date: Optional[datetime] = Field(None, description="Payment date")
     notes: Optional[str] = Field(None, max_length=500, description="Additional notes")
-    metadata: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+
+    _normalize_transaction_id = field_validator("transaction_id", mode="before")(_strip_optional)
+    _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
+    _validate_payment_date = field_validator("payment_date")(_optional_tz_aware)
 
 
 class PaymentResponse(BaseModel):
@@ -315,7 +368,7 @@ class PaymentResponse(BaseModel):
     transaction_id: Optional[str]
     payment_date: datetime
     notes: Optional[str]
-    metadata: Optional[dict[str, Any]]
+    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
     created_at: datetime
     updated_at: datetime
 

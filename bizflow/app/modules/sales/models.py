@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -32,7 +32,6 @@ from app.common.enums import (
     SalesQuotationStatus,
     FulfillmentStatus,
     DiscountType,
-    TaxCalculationType,
 )
 
 if TYPE_CHECKING:
@@ -187,6 +186,13 @@ class SalesQuotation(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "quotation_number", name="uq_sales_quotations_org_number"),
+        CheckConstraint("char_length(currency) = 3", name="ck_sales_quotations_currency_length"),
+        CheckConstraint("exchange_rate IS NULL OR exchange_rate > 0", name="ck_sales_quotations_exchange_rate_positive"),
+        CheckConstraint("subtotal >= 0", name="ck_sales_quotations_subtotal_non_negative"),
+        CheckConstraint("tax_total >= 0", name="ck_sales_quotations_tax_total_non_negative"),
+        CheckConstraint("discount_total >= 0", name="ck_sales_quotations_discount_total_non_negative"),
+        CheckConstraint("total >= 0", name="ck_sales_quotations_total_non_negative"),
         Index("ix_sales_quotations_organization_id", "organization_id"),
         Index("ix_sales_quotations_customer_id", "customer_id"),
         Index("ix_sales_quotations_quotation_number", "quotation_number"),
@@ -345,6 +351,14 @@ class SalesQuotationItem(Base):
     variant: Mapped[Optional["ProductVariant"]] = relationship(lazy="selectin", viewonly=True)
 
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_sales_quotation_items_quantity_positive"),
+        CheckConstraint("unit_price >= 0", name="ck_sales_quotation_items_unit_price_non_negative"),
+        CheckConstraint("discount_value IS NULL OR discount_value >= 0", name="ck_sales_quotation_items_discount_value_non_negative"),
+        CheckConstraint("tax_rate IS NULL OR (tax_rate >= 0 AND tax_rate <= 100)", name="ck_sales_quotation_items_tax_rate_range"),
+        CheckConstraint("subtotal >= 0", name="ck_sales_quotation_items_subtotal_non_negative"),
+        CheckConstraint("discount_amount >= 0", name="ck_sales_quotation_items_discount_amount_non_negative"),
+        CheckConstraint("tax_amount >= 0", name="ck_sales_quotation_items_tax_amount_non_negative"),
+        CheckConstraint("total >= 0", name="ck_sales_quotation_items_total_non_negative"),
         Index("ix_sales_quotation_items_quotation_id", "quotation_id"),
         Index("ix_sales_quotation_items_product_id", "product_id"),
         Index("ix_sales_quotation_items_variant_id", "variant_id"),
@@ -563,6 +577,16 @@ class SalesOrder(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "order_number", name="uq_sales_orders_org_number"),
+        CheckConstraint("char_length(currency) = 3", name="ck_sales_orders_currency_length"),
+        CheckConstraint("exchange_rate IS NULL OR exchange_rate > 0", name="ck_sales_orders_exchange_rate_positive"),
+        CheckConstraint("subtotal >= 0", name="ck_sales_orders_subtotal_non_negative"),
+        CheckConstraint("tax_total >= 0", name="ck_sales_orders_tax_total_non_negative"),
+        CheckConstraint("discount_total >= 0", name="ck_sales_orders_discount_total_non_negative"),
+        CheckConstraint("total >= 0", name="ck_sales_orders_total_non_negative"),
+        CheckConstraint("paid_amount >= 0", name="ck_sales_orders_paid_amount_non_negative"),
+        CheckConstraint("balance_due >= 0", name="ck_sales_orders_balance_due_non_negative"),
+        CheckConstraint("paid_amount <= total", name="ck_sales_orders_paid_not_above_total"),
         Index("ix_sales_orders_organization_id", "organization_id"),
         Index("ix_sales_orders_customer_id", "customer_id"),
         Index("ix_sales_orders_order_number", "order_number"),
@@ -752,6 +776,18 @@ class SalesOrderItem(Base):
     variant: Mapped[Optional["ProductVariant"]] = relationship(lazy="selectin", viewonly=True)
 
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_sales_order_items_quantity_positive"),
+        CheckConstraint("quantity_shipped >= 0", name="ck_sales_order_items_quantity_shipped_non_negative"),
+        CheckConstraint("quantity_invoiced >= 0", name="ck_sales_order_items_quantity_invoiced_non_negative"),
+        CheckConstraint("quantity_shipped <= quantity", name="ck_sales_order_items_quantity_shipped_not_above_quantity"),
+        CheckConstraint("quantity_invoiced <= quantity", name="ck_sales_order_items_quantity_invoiced_not_above_quantity"),
+        CheckConstraint("unit_price >= 0", name="ck_sales_order_items_unit_price_non_negative"),
+        CheckConstraint("discount_value IS NULL OR discount_value >= 0", name="ck_sales_order_items_discount_value_non_negative"),
+        CheckConstraint("tax_rate IS NULL OR (tax_rate >= 0 AND tax_rate <= 100)", name="ck_sales_order_items_tax_rate_range"),
+        CheckConstraint("subtotal >= 0", name="ck_sales_order_items_subtotal_non_negative"),
+        CheckConstraint("discount_amount >= 0", name="ck_sales_order_items_discount_amount_non_negative"),
+        CheckConstraint("tax_amount >= 0", name="ck_sales_order_items_tax_amount_non_negative"),
+        CheckConstraint("total >= 0", name="ck_sales_order_items_total_non_negative"),
         Index("ix_sales_order_items_order_id", "order_id"),
         Index("ix_sales_order_items_product_id", "product_id"),
         Index("ix_sales_order_items_variant_id", "variant_id"),
@@ -946,6 +982,16 @@ class Invoice(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "invoice_number", name="uq_invoices_org_number"),
+        CheckConstraint("char_length(currency) = 3", name="ck_invoices_currency_length"),
+        CheckConstraint("exchange_rate IS NULL OR exchange_rate > 0", name="ck_invoices_exchange_rate_positive"),
+        CheckConstraint("subtotal >= 0", name="ck_invoices_subtotal_non_negative"),
+        CheckConstraint("tax_total >= 0", name="ck_invoices_tax_total_non_negative"),
+        CheckConstraint("discount_total >= 0", name="ck_invoices_discount_total_non_negative"),
+        CheckConstraint("total >= 0", name="ck_invoices_total_non_negative"),
+        CheckConstraint("paid_amount >= 0", name="ck_invoices_paid_amount_non_negative"),
+        CheckConstraint("balance_due >= 0", name="ck_invoices_balance_due_non_negative"),
+        CheckConstraint("paid_amount <= total", name="ck_invoices_paid_not_above_total"),
         Index("ix_invoices_organization_id", "organization_id"),
         Index("ix_invoices_customer_id", "customer_id"),
         Index("ix_invoices_order_id", "order_id"),
@@ -1105,6 +1151,14 @@ class InvoiceItem(Base):
     variant: Mapped[Optional["ProductVariant"]] = relationship(lazy="selectin", viewonly=True)
 
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_invoice_items_quantity_positive"),
+        CheckConstraint("unit_price >= 0", name="ck_invoice_items_unit_price_non_negative"),
+        CheckConstraint("discount_value IS NULL OR discount_value >= 0", name="ck_invoice_items_discount_value_non_negative"),
+        CheckConstraint("tax_rate IS NULL OR (tax_rate >= 0 AND tax_rate <= 100)", name="ck_invoice_items_tax_rate_range"),
+        CheckConstraint("subtotal >= 0", name="ck_invoice_items_subtotal_non_negative"),
+        CheckConstraint("discount_amount >= 0", name="ck_invoice_items_discount_amount_non_negative"),
+        CheckConstraint("tax_amount >= 0", name="ck_invoice_items_tax_amount_non_negative"),
+        CheckConstraint("total >= 0", name="ck_invoice_items_total_non_negative"),
         Index("ix_invoice_items_invoice_id", "invoice_id"),
         Index("ix_invoice_items_product_id", "product_id"),
         Index("ix_invoice_items_variant_id", "variant_id"),
@@ -1253,6 +1307,13 @@ class OrderFulfillment(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("organization_id", "fulfillment_number", name="uq_order_fulfillments_org_number"),
+        CheckConstraint("shipping_cost IS NULL OR shipping_cost >= 0", name="ck_order_fulfillments_shipping_cost_non_negative"),
+        CheckConstraint(
+            "(status != 'SHIPPED' OR shipped_at IS NOT NULL) AND "
+            "(status != 'DELIVERED' OR (shipped_at IS NOT NULL AND delivered_at IS NOT NULL))",
+            name="ck_order_fulfillments_status_timestamps",
+        ),
         Index("ix_order_fulfillments_organization_id", "organization_id"),
         Index("ix_order_fulfillments_order_id", "order_id"),
         Index("ix_order_fulfillments_warehouse_id", "warehouse_id"),
@@ -1366,6 +1427,7 @@ class FulfillmentItem(Base):
     variant: Mapped[Optional["ProductVariant"]] = relationship(lazy="selectin", viewonly=True)
 
     __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_fulfillment_items_quantity_positive"),
         Index("ix_fulfillment_items_fulfillment_id", "fulfillment_id"),
         Index("ix_fulfillment_items_order_item_id", "order_item_id"),
         Index("ix_fulfillment_items_product_id", "product_id"),

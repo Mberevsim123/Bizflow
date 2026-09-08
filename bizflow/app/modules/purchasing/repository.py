@@ -50,15 +50,31 @@ class PurchaseRequisitionRepository:
         logger.info("purchase_requisition_created", requisition_id=str(requisition.id))
         return requisition
 
-    async def get_by_id(self, requisition_id: UUID) -> Optional[PurchaseRequisition]:
+    async def get_by_id(
+        self,
+        requisition_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[PurchaseRequisition]:
         """Get a requisition by ID."""
         stmt = select(PurchaseRequisition).where(PurchaseRequisition.id == requisition_id)
+        if organization_id is not None:
+            stmt = stmt.where(PurchaseRequisition.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(PurchaseRequisition.items).selectinload(PurchaseRequisitionItem.product),
+            selectinload(PurchaseRequisition.items).selectinload(PurchaseRequisitionItem.variant),
+            selectinload(PurchaseRequisition.requested_by_user),
+            selectinload(PurchaseRequisition.approved_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, requisition_id: UUID) -> PurchaseRequisition:
+    async def get_by_id_or_raise(
+        self,
+        requisition_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> PurchaseRequisition:
         """Get a requisition by ID or raise ResourceNotFoundError."""
-        requisition = await self.get_by_id(requisition_id)
+        requisition = await self.get_by_id(requisition_id, organization_id)
         if requisition is None:
             raise ResourceNotFoundError("PurchaseRequisition", str(requisition_id))
         return requisition
@@ -153,15 +169,35 @@ class PurchaseOrderRepository:
         logger.info("purchase_order_created", order_id=str(order.id))
         return order
 
-    async def get_by_id(self, order_id: UUID) -> Optional[PurchaseOrder]:
+    async def get_by_id(
+        self,
+        order_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[PurchaseOrder]:
         """Get an order by ID."""
         stmt = select(PurchaseOrder).where(PurchaseOrder.id == order_id)
+        if organization_id is not None:
+            stmt = stmt.where(PurchaseOrder.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(PurchaseOrder.supplier),
+            selectinload(PurchaseOrder.items).selectinload(PurchaseOrderItem.product),
+            selectinload(PurchaseOrder.items).selectinload(PurchaseOrderItem.variant),
+            selectinload(PurchaseOrder.receipts),
+            selectinload(PurchaseOrder.returns),
+            selectinload(PurchaseOrder.created_by_user),
+            selectinload(PurchaseOrder.approved_by_user),
+            selectinload(PurchaseOrder.received_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, order_id: UUID) -> PurchaseOrder:
+    async def get_by_id_or_raise(
+        self,
+        order_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> PurchaseOrder:
         """Get an order by ID or raise ResourceNotFoundError."""
-        order = await self.get_by_id(order_id)
+        order = await self.get_by_id(order_id, organization_id)
         if order is None:
             raise ResourceNotFoundError("PurchaseOrder", str(order_id))
         return order
@@ -329,15 +365,32 @@ class GoodsReceiptRepository:
         logger.info("goods_receipt_created", receipt_id=str(receipt.id))
         return receipt
 
-    async def get_by_id(self, receipt_id: UUID) -> Optional[GoodsReceipt]:
+    async def get_by_id(
+        self,
+        receipt_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[GoodsReceipt]:
         """Get a receipt by ID."""
         stmt = select(GoodsReceipt).where(GoodsReceipt.id == receipt_id)
+        if organization_id is not None:
+            stmt = stmt.where(GoodsReceipt.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(GoodsReceipt.order),
+            selectinload(GoodsReceipt.warehouse),
+            selectinload(GoodsReceipt.items).selectinload(GoodsReceiptItem.product),
+            selectinload(GoodsReceipt.items).selectinload(GoodsReceiptItem.variant),
+            selectinload(GoodsReceipt.received_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, receipt_id: UUID) -> GoodsReceipt:
+    async def get_by_id_or_raise(
+        self,
+        receipt_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> GoodsReceipt:
         """Get a receipt by ID or raise ResourceNotFoundError."""
-        receipt = await self.get_by_id(receipt_id)
+        receipt = await self.get_by_id(receipt_id, organization_id)
         if receipt is None:
             raise ResourceNotFoundError("GoodsReceipt", str(receipt_id))
         return receipt
@@ -425,15 +478,33 @@ class PurchaseReturnRepository:
         logger.info("purchase_return_created", return_id=str(return_.id))
         return return_
 
-    async def get_by_id(self, return_id: UUID) -> Optional[PurchaseReturn]:
+    async def get_by_id(
+        self,
+        return_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[PurchaseReturn]:
         """Get a return by ID."""
         stmt = select(PurchaseReturn).where(PurchaseReturn.id == return_id)
+        if organization_id is not None:
+            stmt = stmt.where(PurchaseReturn.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(PurchaseReturn.order),
+            selectinload(PurchaseReturn.supplier),
+            selectinload(PurchaseReturn.items).selectinload(PurchaseReturnItem.product),
+            selectinload(PurchaseReturn.items).selectinload(PurchaseReturnItem.variant),
+            selectinload(PurchaseReturn.created_by_user),
+            selectinload(PurchaseReturn.approved_by_user),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, return_id: UUID) -> PurchaseReturn:
+    async def get_by_id_or_raise(
+        self,
+        return_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> PurchaseReturn:
         """Get a return by ID or raise ResourceNotFoundError."""
-        return_ = await self.get_by_id(return_id)
+        return_ = await self.get_by_id(return_id, organization_id)
         if return_ is None:
             raise ResourceNotFoundError("PurchaseReturn", str(return_id))
         return return_

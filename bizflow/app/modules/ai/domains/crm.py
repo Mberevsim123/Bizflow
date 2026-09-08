@@ -1,6 +1,5 @@
 """CRM Operational Tools for BizFlow AI."""
-from typing import Any, Dict, Optional
-from uuid import UUID
+from typing import Any, Dict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,13 +36,13 @@ class SearchCustomersTool(BaseBizFlowTool):
         arguments: Dict[str, Any],
     ) -> Dict[str, Any]:
         crm_service = CRMService(db)
-        query_str = arguments.get("query", "")
-        limit = arguments.get("limit", 10)
+        query_str = str(arguments.get("query", "")).strip()
+        limit = max(1, min(int(arguments.get("limit", 10) or 10), 25))
 
         # Execute read via domain application service
-        customers = await crm_service.search_customers(
+        customers, _ = await crm_service.get_customers(
             organization_id=ctx.organization_id,
-            query=query_str,
+            search=query_str,
             limit=limit,
         )
         return {
@@ -51,7 +50,7 @@ class SearchCustomersTool(BaseBizFlowTool):
             "customers": [
                 {
                     "id": str(c.id),
-                    "name": getattr(c, "name", ""),
+                    "name": getattr(c, "display_name", ""),
                     "email": getattr(c, "email", ""),
                     "company": getattr(c, "company_name", ""),
                 }
@@ -68,7 +67,7 @@ class CreateCustomerTool(BaseBizFlowTool):
     category = ToolCategory.CRM
     risk_level = ToolRiskLevel.MEDIUM
     requires_confirmation = True
-    required_permission = "crm.customer.write"
+    required_permission = "crm.customer.create"
 
     def get_parameters_schema(self) -> Dict[str, Any]:
         return {
@@ -89,15 +88,19 @@ class CreateCustomerTool(BaseBizFlowTool):
         arguments: Dict[str, Any],
     ) -> Dict[str, Any]:
         crm_service = CRMService(db)
+        display_name = str(arguments.get("name", "")).strip()
         customer = await crm_service.create_customer(
             organization_id=ctx.organization_id,
-            user_id=ctx.user_id,
-            payload=arguments,
+            display_name=display_name,
+            actor_id=ctx.user_id,
+            email=arguments.get("email"),
+            phone=arguments.get("phone"),
+            company_name=arguments.get("company_name"),
         )
         return {
             "success": True,
             "customer_id": str(customer.id),
-            "message": f"Customer '{customer.name}' created successfully.",
+            "message": f"Customer '{customer.display_name}' created successfully.",
         }
 
 

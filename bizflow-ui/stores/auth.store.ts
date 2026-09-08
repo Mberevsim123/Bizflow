@@ -1,7 +1,11 @@
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import type { User } from "@/types/api.types"
+import type { User } from "@/features/identity/types"
 import { clearAuth } from "@/lib/api-client"
+
+type PersistedAuthState = Partial<AuthState> & {
+  permissions?: string[] | Set<string>
+}
 
 export interface AuthState {
   user: User | null
@@ -90,7 +94,7 @@ export const useAuthStore = create<AuthState>()(
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {
-          const partialState = state as any
+          const partialState = state as PersistedAuthState
           if (Array.isArray(partialState.permissions)) {
             state.permissions = new Set(partialState.permissions)
           }

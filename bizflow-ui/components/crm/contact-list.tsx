@@ -31,11 +31,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { useQuery } from "@tanstack/react-query"
-import { apiClient } from "@/lib/api-client"
 import { useOrganizationStore } from "@/stores"
-import { cn, formatDate, useDebounce } from "@/lib"
+import { cn, useDebounce } from "@/lib"
 import { CRM_ROUTES } from "@/features/crm/constants"
+import { useContacts, useDeleteContact } from "@/features/crm/hooks"
+import type { Contact } from "@/features/crm/schemas"
 
 interface ContactListProps {
   className?: string
@@ -52,37 +52,24 @@ export function ContactList({ className, customerId, supplierId }: ContactListPr
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["contacts", currentOrganization?.id, customerId, supplierId, page, debouncedSearch],
-    queryFn: async () => {
-      const response = await apiClient.get("/crm/contacts", {
-        params: {
-          organization_id: currentOrganization?.id,
-          customer_id: customerId,
-          supplier_id: supplierId,
-          page,
-          page_size: pageSize,
-          search: debouncedSearch || undefined,
-        },
-      })
-      return response.data.data
+  const { data, isLoading, isError } = useContacts(
+    currentOrganization?.id || "",
+    {
+      customer_id: customerId,
+      supplier_id: supplierId,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      search: debouncedSearch || undefined,
     },
-    enabled: !!currentOrganization?.id,
-  })
-
-  // Delete mutation placeholder
-  const deleteMutation = useQuery({
-    queryKey: ["delete-contact"],
-    queryFn: async () => {},
-    enabled: false,
-  })
+  )
+  const deleteMutation = useDeleteContact()
 
   const contacts = data?.items || []
   const totalPages = data?.pages || 1
 
   const handleDelete = () => {
-    // Implement delete logic
-    setDeleteId(null)
+    if (!deleteId) return
+    deleteMutation.mutate(deleteId, { onSettled: () => setDeleteId(null) })
   }
 
   if (isLoading) {
@@ -142,7 +129,7 @@ export function ContactList({ className, customerId, supplierId }: ContactListPr
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {contacts.map((contact: any) => (
+                {contacts.map((contact: Contact) => (
                   <TableRow key={contact.id}>
                     <TableCell className="font-medium">
                       {contact.first_name} {contact.last_name}
@@ -168,11 +155,11 @@ export function ContactList({ className, customerId, supplierId }: ContactListPr
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.CONTACT_DETAIL(contact.id))}>
                             <Eye className="mr-2 h-4 w-4" />
                             View
                           </DropdownMenuItem>
-                          <DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.CONTACT_EDIT(contact.id))}>
                             <Edit className="mr-2 h-4 w-4" />
                             Edit
                           </DropdownMenuItem>
@@ -225,7 +212,7 @@ export function ContactList({ className, customerId, supplierId }: ContactListPr
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} className="bg-destructive">
+            <AlertDialogAction onClick={handleDelete} disabled={deleteMutation.isPending} className="bg-destructive">
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

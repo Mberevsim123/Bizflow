@@ -1,6 +1,5 @@
 """Provider Factory for Dynamic AI Provider Resolution."""
 from typing import Any, Optional
-from uuid import UUID
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -28,7 +27,7 @@ class AIProviderFactory:
             try:
                 provider_type = AIProviderEnum(provider_type.lower())
             except ValueError:
-                provider_type = AIProviderEnum.GEMINI
+                raise ProviderExecutionException(f"Unsupported AI provider type: {provider_type}")
 
         effective_key = api_key or (settings.ai_api_key.get_secret_value() if settings.ai_api_key else "")
         if not effective_key:
@@ -56,4 +55,4 @@ class AIProviderFactory:
         try:
             return AIProviderEnum(str(raw_provider).lower())
         except ValueError:
-            return AIProviderEnum.GEMINI
+            raise ProviderExecutionException(f"Unsupported default AI provider configured: {raw_provider}")

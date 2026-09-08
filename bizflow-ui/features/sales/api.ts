@@ -15,18 +15,16 @@ import type {
   SalesOrderUpdateRequest,
   SalesOrderStatusUpdateRequest,
   InvoiceResponse,
-  InvoiceDetailResponse,
   InvoiceCreateRequest,
   InvoiceUpdateRequest,
   OrderFulfillmentResponse,
   OrderFulfillmentCreateRequest,
-  FulfillmentShipRequest,
   QuotationQueryParams,
   OrderQueryParams,
   InvoiceQueryParams,
+  FulfillmentQueryParams,
   PaginatedResponse,
   OrderSummary,
-  PaymentResponse,
 } from "./types";
 
 // ============================================================================
@@ -211,8 +209,8 @@ export const fulfillmentApi = {
     return response.data.data;
   },
 
-  getList: async (params?: any): Promise<PaginatedResponse<OrderFulfillmentResponse>> => {
-    const response = await apiClient.get<{ data: PaginatedResponse<OrderFulfillmentResponse> }>(
+  getList: async (params?: FulfillmentQueryParams): Promise<PaginatedResponse<OrderFulfillmentResponse>> => {
+     const response = await apiClient.get<{ data: PaginatedResponse<OrderFulfillmentResponse> }>(
       "/sales/fulfillments",
       { params }
     );

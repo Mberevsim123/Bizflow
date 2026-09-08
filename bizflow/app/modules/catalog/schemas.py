@@ -1,7 +1,7 @@
 """Catalog module Pydantic schemas for request/response validation."""
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -275,6 +275,7 @@ class ProductVariantResponse(BaseModel):
     """Product variant response schema."""
 
     id: UUID
+    organization_id: UUID
     product_id: UUID
     sku: str
     name: str

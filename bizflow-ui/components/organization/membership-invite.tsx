@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { Send, X } from "lucide-react"
 import { useInviteMember } from "@/features/organization/hooks"
-import { inviteSchema } from "@/features/organization/schemas"
+import { inviteSchema, type InviteFormValues } from "@/features/organization/schemas"
 import { MEMBERSHIP_ROLES } from "@/features/organization/constants"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -13,13 +13,6 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
-
-type FormValues = {
-  email?: string
-  phone_number?: string
-  role: string
-  message?: string
-}
 
 interface MembershipInviteProps {
   organizationId: string
@@ -36,8 +29,8 @@ export function MembershipInvite({
 }: MembershipInviteProps) {
   const inviteMember = useInviteMember()
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(inviteSchema),
+  const form = useForm<InviteFormValues>({
+    resolver: zodResolver(inviteSchema as never) as never,
     defaultValues: {
       email: "",
       phone_number: "",
@@ -48,7 +41,7 @@ export function MembershipInvite({
 
   const isLoading = inviteMember.isPending
 
-  const onSubmit = async (values: FormValues) => {
+  const onSubmit = async (values: InviteFormValues) => {
     try {
       await inviteMember.mutateAsync({
         orgId: organizationId,

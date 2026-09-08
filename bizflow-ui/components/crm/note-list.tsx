@@ -11,10 +11,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { useQuery } from "@tanstack/react-query"
-import { apiClient } from "@/lib/api-client"
 import { cn, formatDate } from "@/lib/utils"
 import { useOrganizationStore } from "@/stores"
+import { useDeleteNote, useNotes } from "@/features/crm/hooks"
+import type { Note } from "@/features/crm/schemas"
 
 interface NoteListProps {
   customerId?: string
@@ -26,22 +26,12 @@ export function NoteList({ customerId, className }: NoteListProps) {
   const [page] = useState(1)
   const pageSize = 20
 
-  // Note: This would use a proper hook once implemented
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["notes", currentOrganization?.id, customerId],
-    queryFn: async () => {
-      const response = await apiClient.get("/crm/notes", {
-        params: {
-          organization_id: currentOrganization?.id,
-          customer_id: customerId,
-          page,
-          page_size: pageSize,
-        },
-      })
-      return response.data.data
-    },
-    enabled: !!currentOrganization?.id,
+  const { data, isLoading, isError } = useNotes(currentOrganization?.id || "", {
+    customer_id: customerId,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
   })
+  const deleteMutation = useDeleteNote()
 
   const notes = data?.items || []
 
@@ -73,7 +63,7 @@ export function NoteList({ customerId, className }: NoteListProps) {
 
   return (
     <div className={cn("space-y-4", className)}>
-      {notes.map((note: any) => (
+      {notes.map((note: Note) => (
         <div
           key={note.id}
           className="rounded-lg border p-4"
@@ -113,7 +103,11 @@ export function NoteList({ customerId, className }: NoteListProps) {
                   <Edit className="mr-2 h-4 w-4" />
                   Edit
                 </DropdownMenuItem>
-                <DropdownMenuItem className="text-destructive">
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => deleteMutation.mutate(note.id)}
+                  disabled={deleteMutation.isPending}
+                >
                   <Trash2 className="mr-2 h-4 w-4" />
                   Delete
                 </DropdownMenuItem>

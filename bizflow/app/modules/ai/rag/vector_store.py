@@ -3,11 +3,12 @@
 Provides tenant-isolated vector indexing and similarity search.
 """
 from abc import ABC, abstractmethod
+from importlib.util import find_spec
 from typing import Any, List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Float, String, cast, func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -18,11 +19,7 @@ from app.modules.ai.models import AIFile, AIFileChunk
 logger = get_logger(__name__)
 
 # Check pgvector driver presence
-try:
-    from pgvector.sqlalchemy import Vector
-    HAS_PGVECTOR = True
-except ImportError:
-    HAS_PGVECTOR = False
+HAS_PGVECTOR = find_spec("pgvector") is not None and find_spec("pgvector.sqlalchemy") is not None
 
 
 class VectorSearchResult(BaseModel):

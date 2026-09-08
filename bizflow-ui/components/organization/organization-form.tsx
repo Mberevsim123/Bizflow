@@ -2,10 +2,16 @@
 
 import { useRouter } from "next/navigation"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
-import { Save, X } from "lucide-react"
+import { useForm, type Resolver } from "react-hook-form"
+import { Save, X, Building2 } from "lucide-react"
 import { useCreateOrganization, useUpdateOrganization } from "@/features/organization/hooks"
 import { ORGANIZATION_ROUTES } from "@/features/organization/constants"
+import {
+  createOrganizationSchema,
+  updateOrganizationSchema,
+  type CreateOrganizationFormValues,
+  type UpdateOrganizationFormValues,
+} from "@/features/organization/schemas"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
@@ -13,19 +19,8 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import type { Organization } from "@/features/organization/types"
-import { z } from "zod"
 
-// Single unified schema - keeps it simple
-const organizationFormSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters").max(255).optional(),
-  slug: z.string().min(2, "Slug must be at least 2 characters").max(100).optional(),
-  description: z.string().max(1000).optional(),
-  // logo_url: removed - not needed for create, handled in edit separately
-  // status: removed - domain state, use actions
-  // settings: removed - separate settings experience
-})
-
-type FormValues = z.infer<typeof organizationFormSchema>
+type FormValues = CreateOrganizationFormValues & UpdateOrganizationFormValues
 
 interface OrganizationFormProps {
   initialData?: Organization
@@ -39,12 +34,16 @@ export function OrganizationForm({ initialData, mode, className }: OrganizationF
 
   const createOrg = useCreateOrganization()
   const updateOrg = useUpdateOrganization()
-
-  const form = useForm<FormValues>({
-    resolver: zodResolver(organizationFormSchema),
+  const form = useForm<FormValues, unknown, FormValues>({
+    resolver: (
+      isEdit
+        ? zodResolver(updateOrganizationSchema)
+        : zodResolver(createOrganizationSchema)
+    ) as Resolver<FormValues>,
     defaultValues: isEdit
       ? {
           name: initialData?.name || "",
+          logo_url: initialData?.logo_url || "",
           description: initialData?.description || "",
         }
       : {
@@ -59,9 +58,11 @@ export function OrganizationForm({ initialData, mode, className }: OrganizationF
   const onSubmit = async (values: FormValues) => {
     try {
       if (isEdit && initialData) {
-        const updateData: Record<string, unknown> = {}
-        if (values.name) updateData.name = values.name
-        if (values.description !== undefined) updateData.description = values.description
+        const updateData = {
+          name: values.name,
+          description: values.description,
+          logo_url: values.logo_url,
+        }
 
         await updateOrg.mutateAsync({
           id: initialData.id,
@@ -94,12 +95,19 @@ export function OrganizationForm({ initialData, mode, className }: OrganizationF
   }
 
   return (
-    <Card className={cn("max-w-2xl", className)}>
+    <Card className={cn("max-w-3xl", className)}>
       <CardHeader>
-        <CardTitle>{isEdit ? "Edit Organization" : "Create Organization"}</CardTitle>
-        <CardDescription>
-          {isEdit ? "Update your organization details" : "Create your first organization to get started"}
-        </CardDescription>
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border bg-muted">
+            <Building2 className="h-5 w-5 text-muted-foreground" />
+          </div>
+          <div className="space-y-1">
+            <CardTitle>{isEdit ? "Edit Organization" : "Create Organization"}</CardTitle>
+            <CardDescription>
+              {isEdit ? "Update the legal and display details for this organization." : "Create a tenant workspace for teams, operations, and records."}
+            </CardDescription>
+          </div>
+        </div>
       </CardHeader>
 
       <Form {...form}>
@@ -112,7 +120,7 @@ export function OrganizationForm({ initialData, mode, className }: OrganizationF
                 <FormItem>
                   <FormLabel>Organization Name {!isEdit && "*"}</FormLabel>
                   <FormControl>
-                    <Input placeholder="e.g., Acme Inc." {...field} value={field.value || ""} />
+                    <Input placeholder="Acme Trading Ltd" {...field} value={field.value || ""} disabled={isLoading} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -131,10 +139,27 @@ export function OrganizationForm({ initialData, mode, className }: OrganizationF
                         placeholder="e.g., acme-inc (auto-generated if empty)"
                         {...field}
                         value={field.value || ""}
+                        disabled={isLoading}
                         onChange={(e) => field.onChange(e.target.value.toLowerCase().replace(/\s+/g, "-"))}
                       />
                     </FormControl>
                     <FormDescription>URL-friendly identifier</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+
+            {isEdit && (
+              <FormField
+                control={form.control}
+                name="logo_url"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Logo URL</FormLabel>
+                    <FormControl>
+                      <Input placeholder="https://example.com/logo.png" {...field} value={field.value || ""} disabled={isLoading} />
+                    </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -153,6 +178,7 @@ export function OrganizationForm({ initialData, mode, className }: OrganizationF
                       className="min-h-[100px]"
                       {...field}
                       value={field.value || ""}
+                      disabled={isLoading}
                     />
                   </FormControl>
                   <FormMessage />

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { Plus, Building2, Users, Warehouse, GitBranch } from "lucide-react"
 import { useOrganizations } from "@/features/organization/hooks"
@@ -11,29 +11,30 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import type { OrganizationDetail } from "@/features/organization/types"
 
 interface OrganizationListProps {
   className?: string
 }
 
+function getHttpStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined
+  return "response" in error
+    ? (error as { response?: { status?: number } }).response?.status
+    : undefined
+}
+
 export function OrganizationList({ className }: OrganizationListProps) {
   const router = useRouter()
-  const { data: rawData, isLoading, error } = useOrganizations()
+  const { data, isLoading, error } = useOrganizations()
   const { setOrganizations, setFirstTimeUser } = useOrganizationStore()
 
-  // Safely resolve organizations array across envelope structures
-  // ({ items: [...] } vs { data: { items: [...] } } vs { data: [...] } vs [...])
-  const organizations: any[] = Array.isArray(rawData)
-    ? rawData
-    : Array.isArray((rawData as any)?.data)
-    ? (rawData as any).data
-    : Array.isArray((rawData as any)?.items)
-    ? (rawData as any).items
-    : Array.isArray((rawData as any)?.data?.items)
-    ? (rawData as any).data.items
-    : []
+  const organizations = useMemo(
+    () => data?.items ?? [],
+    [data?.items]
+  )
 
-  const isForbidden = error && (error as any)?.response?.status === 403
+  const isForbidden = getHttpStatus(error) === 403
   const hasNoOrganizations = !isLoading && organizations.length === 0
   const isFirstTimeUser = isForbidden || hasNoOrganizations
 
@@ -79,7 +80,7 @@ export function OrganizationList({ className }: OrganizationListProps) {
         <Building2 className="mx-auto h-16 w-16 text-muted-foreground/50" />
         <h3 className="mt-4 text-lg font-semibold">Welcome to BizFlow</h3>
         <p className="text-sm text-muted-foreground max-w-md mx-auto">
-          You don't have any organizations yet. Create your first organization to get started.
+          You don&apos;t have any organizations yet. Create your first organization to get started.
         </p>
         <Button 
           onClick={() => router.push(ORGANIZATION_ROUTES.CREATE)} 
@@ -108,9 +109,10 @@ export function OrganizationList({ className }: OrganizationListProps) {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {organizations.map((org) => {
-          const memberCount = org.memberships?.length ?? org.members_count ?? 0
-          const branchCount = org.branches?.length ?? org.branches_count ?? 0
-          const warehouseCount = org.warehouses?.length ?? org.warehouses_count ?? 0
+          const detailedOrg = org as Partial<OrganizationDetail>
+          const memberCount = detailedOrg.memberships?.length ?? 0
+          const branchCount = detailedOrg.branches?.length ?? 0
+          const warehouseCount = detailedOrg.warehouses?.length ?? 0
 
           return (
             <Card

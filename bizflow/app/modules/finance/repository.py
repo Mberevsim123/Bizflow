@@ -23,9 +23,7 @@ from app.modules.finance.models import (
     JournalEntryLine,
     FinancialPeriod,
     Receivable,
-    ReceivablePayment,
     Payable,
-    PayablePayment,
 )
 from app.common.enums import (
     AccountType,
@@ -132,6 +130,12 @@ class AccountRepository:
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all()), total
+
+    async def get_ids_by_organization(self, organization_id: UUID) -> list[UUID]:
+        """Get all account IDs for a tenant without page-size truncation."""
+        stmt = select(Account.id).where(Account.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
 
     async def get_tree(self, organization_id: UUID) -> list[Account]:
         """Get the account tree for an organization."""
@@ -289,6 +293,22 @@ class FinancialPeriodRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all()), total
 
+    async def has_overlap(
+        self,
+        organization_id: UUID,
+        start_date: Any,
+        end_date: Any,
+    ) -> bool:
+        """Check whether a proposed period overlaps any existing tenant period."""
+        stmt = select(
+            func.count()
+        ).select_from(FinancialPeriod).where(
+            FinancialPeriod.organization_id == organization_id,
+            FinancialPeriod.start_date < end_date,
+            FinancialPeriod.end_date > start_date,
+        )
+        return bool(await self._session.scalar(stmt))
+
     async def update(self, period: FinancialPeriod, **kwargs: Any) -> FinancialPeriod:
         """Update a period's non-lifecycle fields.
 
@@ -333,9 +353,18 @@ class JournalEntryRepository:
 
     async def get_by_id(self, entry_id: UUID, organization_id: UUID) -> Optional[JournalEntry]:
         """Get a journal entry by ID, scoped to the owning organization."""
-        stmt = select(JournalEntry).where(
-            JournalEntry.id == entry_id,
-            JournalEntry.organization_id == organization_id,
+        stmt = (
+            select(JournalEntry)
+            .where(
+                JournalEntry.id == entry_id,
+                JournalEntry.organization_id == organization_id,
+            )
+            .options(
+                selectinload(JournalEntry.lines).selectinload(JournalEntryLine.account),
+                selectinload(JournalEntry.period),
+                selectinload(JournalEntry.created_by_user),
+                selectinload(JournalEntry.posted_by_user),
+            )
         )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
@@ -475,7 +504,7 @@ class AccountBalanceRepository:
         stmt = select(AccountBalance).where(
             AccountBalance.account_id == account_id,
             AccountBalance.period_id == period_id,
-        )
+        ).options(selectinload(AccountBalance.account))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 

@@ -57,10 +57,9 @@ export function SupplierList({ className }: SupplierListProps) {
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useSuppliers({
-    organizationId: currentOrganization?.id || "",
-    page,
-    pageSize,
+  const { data, isLoading, isError } = useSuppliers(currentOrganization?.id || "", {
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     status: status || undefined,
     search: debouncedSearch || undefined,
   })
@@ -165,7 +164,7 @@ export function SupplierList({ className }: SupplierListProps) {
                     <TableRow
                       key={supplier.id}
                       className="cursor-pointer hover:bg-muted/50"
-                      onClick={() => router.push(`${CRM_ROUTES.SUPPLIERS}/${supplier.id}`)}
+                      onClick={() => router.push(CRM_ROUTES.SUPPLIER_DETAIL(supplier.id))}
                     >
                       <TableCell className="font-medium">
                         <div>
@@ -190,11 +189,11 @@ export function SupplierList({ className }: SupplierListProps) {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.SUPPLIERS}/${supplier.id}`)}>
+                            <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.SUPPLIER_DETAIL(supplier.id))}>
                               <Eye className="mr-2 h-4 w-4" />
                               View
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => router.push(`${CRM_ROUTES.SUPPLIERS}/${supplier.id}/edit`)}>
+                            <DropdownMenuItem onClick={() => router.push(CRM_ROUTES.SUPPLIER_EDIT(supplier.id))}>
                               <Edit className="mr-2 h-4 w-4" />
                               Edit
                             </DropdownMenuItem>

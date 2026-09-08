@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     JSON,
@@ -39,7 +40,7 @@ from app.common.enums import (
 if TYPE_CHECKING:
     from app.modules.organization.models import Organization
     from app.modules.crm.models import Customer, Supplier
-    from app.modules.sales.models import SalesOrder, Invoice
+    from app.modules.sales.models import Invoice
     from app.modules.purchasing.models import PurchaseOrder
     from app.modules.identity.models import User
 
@@ -805,6 +806,8 @@ class Receivable(Base):
     payments: Mapped[list["ReceivablePayment"]] = relationship(
         back_populates="receivable",
         cascade="all, delete-orphan",
+        primaryjoin="and_(Receivable.id == ReceivablePayment.receivable_id, Receivable.organization_id == ReceivablePayment.organization_id)",
+        foreign_keys="[ReceivablePayment.receivable_id, ReceivablePayment.organization_id]",
         lazy="selectin",
     )
 
@@ -822,10 +825,19 @@ class Receivable(Base):
             "reference_number",
             name="uq_receivables_org_reference_number",
         ),
+        UniqueConstraint(
+            "organization_id",
+            "id",
+            name="uq_receivables_org_id",
+        ),
         CheckConstraint("amount > 0", name="ck_receivables_amount_positive"),
         CheckConstraint(
             "amount_paid >= 0 AND balance >= 0",
             name="ck_receivables_nonnegative",
+        ),
+        CheckConstraint(
+            "amount_paid <= amount AND balance <= amount AND amount_paid + balance = amount",
+            name="ck_receivables_payment_balance_consistent",
         ),
     )
 
@@ -952,7 +964,12 @@ class ReceivablePayment(Base):
     )
 
     # Relationships
-    receivable: Mapped["Receivable"] = relationship(back_populates="payments", lazy="selectin")
+    receivable: Mapped["Receivable"] = relationship(
+        back_populates="payments",
+        primaryjoin="and_(ReceivablePayment.receivable_id == Receivable.id, ReceivablePayment.organization_id == Receivable.organization_id)",
+        foreign_keys="[ReceivablePayment.receivable_id, ReceivablePayment.organization_id]",
+        lazy="selectin",
+    )
     organization: Mapped["Organization"] = relationship(lazy="selectin", viewonly=True)
     created_by_user: Mapped[Optional["User"]] = relationship(
         foreign_keys=[created_by],
@@ -970,6 +987,12 @@ class ReceivablePayment(Base):
             "organization_id",
             "payment_number",
             name="uq_receivable_payments_org_payment_number",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "receivable_id"],
+            ["receivables.organization_id", "receivables.id"],
+            ondelete="CASCADE",
+            name="fk_receivable_payments_receivable_tenant_match",
         ),
         CheckConstraint("amount > 0", name="ck_receivable_payments_amount_positive"),
     )
@@ -1099,6 +1122,8 @@ class Payable(Base):
     payments: Mapped[list["PayablePayment"]] = relationship(
         back_populates="payable",
         cascade="all, delete-orphan",
+        primaryjoin="and_(Payable.id == PayablePayment.payable_id, Payable.organization_id == PayablePayment.organization_id)",
+        foreign_keys="[PayablePayment.payable_id, PayablePayment.organization_id]",
         lazy="selectin",
     )
 
@@ -1116,10 +1141,19 @@ class Payable(Base):
             "reference_number",
             name="uq_payables_org_reference_number",
         ),
+        UniqueConstraint(
+            "organization_id",
+            "id",
+            name="uq_payables_org_id",
+        ),
         CheckConstraint("amount > 0", name="ck_payables_amount_positive"),
         CheckConstraint(
             "amount_paid >= 0 AND balance >= 0",
             name="ck_payables_nonnegative",
+        ),
+        CheckConstraint(
+            "amount_paid <= amount AND balance <= amount AND amount_paid + balance = amount",
+            name="ck_payables_payment_balance_consistent",
         ),
     )
 
@@ -1246,7 +1280,12 @@ class PayablePayment(Base):
     )
 
     # Relationships
-    payable: Mapped["Payable"] = relationship(back_populates="payments", lazy="selectin")
+    payable: Mapped["Payable"] = relationship(
+        back_populates="payments",
+        primaryjoin="and_(PayablePayment.payable_id == Payable.id, PayablePayment.organization_id == Payable.organization_id)",
+        foreign_keys="[PayablePayment.payable_id, PayablePayment.organization_id]",
+        lazy="selectin",
+    )
     organization: Mapped["Organization"] = relationship(lazy="selectin", viewonly=True)
     created_by_user: Mapped[Optional["User"]] = relationship(
         foreign_keys=[created_by],
@@ -1264,6 +1303,12 @@ class PayablePayment(Base):
             "organization_id",
             "payment_number",
             name="uq_payable_payments_org_payment_number",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "payable_id"],
+            ["payables.organization_id", "payables.id"],
+            ondelete="CASCADE",
+            name="fk_payable_payments_payable_tenant_match",
         ),
         CheckConstraint("amount > 0", name="ck_payable_payments_amount_positive"),
     )

@@ -68,6 +68,17 @@ class UserRepository:
             raise ResourceNotFoundError("User", str(user_id))
         return user
 
+    async def get_by_ids(self, user_ids: set[UUID], include_deleted: bool = False) -> dict[UUID, User]:
+        """Fetch users by IDs in one query, keyed by user ID."""
+        if not user_ids:
+            return {}
+
+        query = select(User).where(User.id.in_(user_ids))
+        if not include_deleted:
+            query = query.where(User.deleted_at.is_(None))
+        result = await self.session.execute(query)
+        return {user.id: user for user in result.scalars().all()}
+
     async def get_by_email(self, email: str, include_deleted: bool = False) -> User | None:
         """Get a user by email, aligning with lower(email) functional index."""
         norm_email = normalize_email(email)
@@ -134,7 +145,7 @@ class UserRepository:
     async def soft_delete(self, user: User) -> None:
         """Soft delete a user and cascade revoke active sessions transactionally."""
         user.soft_delete()
-        
+
         # Transactionally invalidate active sessions in single SQL bulk command
         now = utc_now()
         await self.session.execute(
@@ -244,7 +255,7 @@ class UserSessionRepository:
         )
         result = await self.session.execute(query)
         # Set comprehension for efficient deduplicated lookup
-        return {s for s in result.scalars().all()}
+        return set(result.scalars().all())
 
     async def revoke_by_id(self, session_id: UUID, reason: str = "User logout") -> bool:
         """Revoke a session by ID directly in the database."""

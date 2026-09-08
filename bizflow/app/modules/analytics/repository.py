@@ -4,7 +4,6 @@ Provides data access operations for analytics, reports, and dashboards.
 """
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, Optional, Tuple
 from uuid import UUID
 
@@ -14,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import ResourceNotFoundError
 from app.core.logging import get_logger
+from app.common.utils import utc_now
 from app.modules.analytics.models import (
     AnalyticsReport,
     ReportSchedule,
@@ -21,7 +21,7 @@ from app.modules.analytics.models import (
     AnalyticsDashboard,
     DashboardWidget,
 )
-from app.modules.analytics.enums import ReportStatus, ReportFormat, ReportFrequency, WidgetType
+from app.modules.analytics.enums import ReportStatus
 
 logger = get_logger(__name__)
 
@@ -41,15 +41,29 @@ class AnalyticsReportRepository:
         logger.info("analytics_report_created", report_id=str(report.id))
         return report
 
-    async def get_by_id(self, report_id: UUID) -> Optional[AnalyticsReport]:
+    async def get_by_id(
+        self,
+        report_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[AnalyticsReport]:
         """Get a report by ID."""
         stmt = select(AnalyticsReport).where(AnalyticsReport.id == report_id)
+        if organization_id:
+            stmt = stmt.where(AnalyticsReport.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(AnalyticsReport.schedules),
+            selectinload(AnalyticsReport.exports),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, report_id: UUID) -> AnalyticsReport:
+    async def get_by_id_or_raise(
+        self,
+        report_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> AnalyticsReport:
         """Get a report by ID or raise ResourceNotFoundError."""
-        report = await self.get_by_id(report_id)
+        report = await self.get_by_id(report_id, organization_id)
         if report is None:
             raise ResourceNotFoundError("AnalyticsReport", str(report_id))
         return report
@@ -113,7 +127,7 @@ class AnalyticsReportRepository:
 
     async def cleanup_expired(self) -> int:
         """Delete expired reports."""
-        now = datetime.utcnow()
+        now = utc_now()
         stmt = select(AnalyticsReport).where(
             AnalyticsReport.expires_at < now,
             AnalyticsReport.status == ReportStatus.COMPLETED,
@@ -146,28 +160,98 @@ class ReportScheduleRepository:
         logger.info("report_schedule_created", schedule_id=str(schedule.id))
         return schedule
 
-    async def get_by_id(self, schedule_id: UUID) -> Optional[ReportSchedule]:
+    async def get_by_id(
+        self,
+        schedule_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[ReportSchedule]:
         """Get a schedule by ID."""
-        stmt = select(ReportSchedule).where(ReportSchedule.id == schedule_id)
+        stmt = (
+            select(ReportSchedule)
+            .join(AnalyticsReport, AnalyticsReport.id == ReportSchedule.report_id)
+            .where(ReportSchedule.id == schedule_id)
+            .options(selectinload(ReportSchedule.report))
+        )
+        if organization_id:
+            stmt = stmt.where(AnalyticsReport.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_report(self, report_id: UUID) -> list[ReportSchedule]:
+    async def get_by_id_or_raise(
+        self,
+        schedule_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> ReportSchedule:
+        """Get a schedule by ID or raise ResourceNotFoundError."""
+        schedule = await self.get_by_id(schedule_id, organization_id)
+        if schedule is None:
+            raise ResourceNotFoundError("ReportSchedule", str(schedule_id))
+        return schedule
+
+    async def get_by_report(
+        self,
+        report_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[ReportSchedule]:
         """Get schedules for a report."""
-        stmt = select(ReportSchedule).where(
-            ReportSchedule.report_id == report_id,
-            ReportSchedule.is_active.is_(True),
+        stmt = (
+            select(ReportSchedule)
+            .join(AnalyticsReport, AnalyticsReport.id == ReportSchedule.report_id)
+            .where(
+                ReportSchedule.report_id == report_id,
+                ReportSchedule.is_active.is_(True),
+            )
+            .options(selectinload(ReportSchedule.report))
         )
+        if organization_id:
+            stmt = stmt.where(AnalyticsReport.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_by_organization(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        include_inactive: bool = False,
+    ) -> Tuple[list[ReportSchedule], int]:
+        """Get schedules for an organization through their owning reports."""
+        conditions = [AnalyticsReport.organization_id == organization_id]
+        if not include_inactive:
+            conditions.append(ReportSchedule.is_active.is_(True))
+
+        count_stmt = (
+            select(func.count())
+            .select_from(ReportSchedule)
+            .join(AnalyticsReport, AnalyticsReport.id == ReportSchedule.report_id)
+            .where(and_(*conditions))
+        )
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(ReportSchedule)
+            .join(AnalyticsReport, AnalyticsReport.id == ReportSchedule.report_id)
+            .where(and_(*conditions))
+            .options(selectinload(ReportSchedule.report))
+            .offset(offset)
+            .limit(limit)
+            .order_by(ReportSchedule.next_run_at.asc().nullslast(), ReportSchedule.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
     async def get_pending_schedules(self, limit: int = 100) -> list[ReportSchedule]:
         """Get schedules that are due to run."""
-        now = datetime.utcnow()
-        stmt = select(ReportSchedule).where(
-            ReportSchedule.is_active.is_(True),
-            ReportSchedule.next_run_at <= now,
-        ).limit(limit)
+        now = utc_now()
+        stmt = (
+            select(ReportSchedule)
+            .where(
+                ReportSchedule.is_active.is_(True),
+                ReportSchedule.next_run_at <= now,
+            )
+            .options(selectinload(ReportSchedule.report))
+            .limit(limit)
+        )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -203,17 +287,49 @@ class ReportExportRepository:
         logger.info("report_export_created", export_id=str(export.id))
         return export
 
-    async def get_by_id(self, export_id: UUID) -> Optional[ReportExport]:
+    async def get_by_id(
+        self,
+        export_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[ReportExport]:
         """Get an export by ID."""
-        stmt = select(ReportExport).where(ReportExport.id == export_id)
+        stmt = (
+            select(ReportExport)
+            .join(AnalyticsReport, AnalyticsReport.id == ReportExport.report_id)
+            .where(ReportExport.id == export_id)
+            .options(selectinload(ReportExport.report))
+        )
+        if organization_id:
+            stmt = stmt.where(AnalyticsReport.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_report(self, report_id: UUID) -> list[ReportExport]:
+    async def get_by_id_or_raise(
+        self,
+        export_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> ReportExport:
+        """Get an export by ID or raise ResourceNotFoundError."""
+        export = await self.get_by_id(export_id, organization_id)
+        if export is None:
+            raise ResourceNotFoundError("ReportExport", str(export_id))
+        return export
+
+    async def get_by_report(
+        self,
+        report_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[ReportExport]:
         """Get exports for a report."""
-        stmt = select(ReportExport).where(
-            ReportExport.report_id == report_id,
-        ).order_by(ReportExport.created_at.desc())
+        stmt = (
+            select(ReportExport)
+            .join(AnalyticsReport, AnalyticsReport.id == ReportExport.report_id)
+            .where(ReportExport.report_id == report_id)
+            .options(selectinload(ReportExport.report))
+            .order_by(ReportExport.created_at.desc())
+        )
+        if organization_id:
+            stmt = stmt.where(AnalyticsReport.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -247,15 +363,26 @@ class AnalyticsDashboardRepository:
         logger.info("analytics_dashboard_created", dashboard_id=str(dashboard.id))
         return dashboard
 
-    async def get_by_id(self, dashboard_id: UUID) -> Optional[AnalyticsDashboard]:
+    async def get_by_id(
+        self,
+        dashboard_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[AnalyticsDashboard]:
         """Get a dashboard by ID."""
         stmt = select(AnalyticsDashboard).where(AnalyticsDashboard.id == dashboard_id)
+        if organization_id:
+            stmt = stmt.where(AnalyticsDashboard.organization_id == organization_id)
+        stmt = stmt.options(selectinload(AnalyticsDashboard.widgets))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, dashboard_id: UUID) -> AnalyticsDashboard:
+    async def get_by_id_or_raise(
+        self,
+        dashboard_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> AnalyticsDashboard:
         """Get a dashboard by ID or raise ResourceNotFoundError."""
-        dashboard = await self.get_by_id(dashboard_id)
+        dashboard = await self.get_by_id(dashboard_id, organization_id)
         if dashboard is None:
             raise ResourceNotFoundError("AnalyticsDashboard", str(dashboard_id))
         return dashboard
@@ -327,24 +454,48 @@ class DashboardWidgetRepository:
         logger.info("dashboard_widget_created", widget_id=str(widget.id))
         return widget
 
-    async def get_by_id(self, widget_id: UUID) -> Optional[DashboardWidget]:
+    async def get_by_id(
+        self,
+        widget_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[DashboardWidget]:
         """Get a widget by ID."""
-        stmt = select(DashboardWidget).where(DashboardWidget.id == widget_id)
+        stmt = (
+            select(DashboardWidget)
+            .join(AnalyticsDashboard, AnalyticsDashboard.id == DashboardWidget.dashboard_id)
+            .where(DashboardWidget.id == widget_id)
+            .options(selectinload(DashboardWidget.dashboard))
+        )
+        if organization_id:
+            stmt = stmt.where(AnalyticsDashboard.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, widget_id: UUID) -> DashboardWidget:
+    async def get_by_id_or_raise(
+        self,
+        widget_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> DashboardWidget:
         """Get a widget by ID or raise ResourceNotFoundError."""
-        widget = await self.get_by_id(widget_id)
+        widget = await self.get_by_id(widget_id, organization_id)
         if widget is None:
             raise ResourceNotFoundError("DashboardWidget", str(widget_id))
         return widget
 
-    async def get_by_dashboard(self, dashboard_id: UUID) -> list[DashboardWidget]:
+    async def get_by_dashboard(
+        self,
+        dashboard_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[DashboardWidget]:
         """Get widgets for a dashboard."""
-        stmt = select(DashboardWidget).where(
-            DashboardWidget.dashboard_id == dashboard_id,
-        ).order_by(DashboardWidget.order)
+        stmt = (
+            select(DashboardWidget)
+            .join(AnalyticsDashboard, AnalyticsDashboard.id == DashboardWidget.dashboard_id)
+            .where(DashboardWidget.dashboard_id == dashboard_id)
+            .order_by(DashboardWidget.order)
+        )
+        if organization_id:
+            stmt = stmt.where(AnalyticsDashboard.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -363,9 +514,14 @@ class DashboardWidgetRepository:
         await self._session.flush()
         logger.info("dashboard_widget_deleted", widget_id=str(widget.id))
 
-    async def reorder(self, dashboard_id: UUID, widget_order: list[UUID]) -> None:
+    async def reorder(
+        self,
+        dashboard_id: UUID,
+        widget_order: list[UUID],
+        organization_id: Optional[UUID] = None,
+    ) -> None:
         """Reorder widgets in a dashboard."""
-        widgets = await self.get_by_dashboard(dashboard_id)
+        widgets = await self.get_by_dashboard(dashboard_id, organization_id)
         widget_map = {str(w.id): w for w in widgets}
 
         for idx, widget_id in enumerate(widget_order):

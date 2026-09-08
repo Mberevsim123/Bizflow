@@ -1,112 +1,475 @@
-'use client';
 
-import React from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
+
+import {
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
+
+import {
+  BarChart3,
+  Menu,
+  MessageSquare,
+  Settings,
+} from "lucide-react";
+
 import {
   AIChatConsole,
   AIConfigManagement,
   AIUsageDashboard,
-} from '@/components/ai';
-import { MessageSquare, Settings, BarChart3 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+} from "@/components/ai";
+
+import { Button } from "@/components/ui/button";
+
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/components/ui/select';
-import { AIProvider } from '@/features/ai/types';
-import { AI_PROVIDERS, DEFAULT_AI_PROVIDER } from '@/features/ai/constants';
+} from "@/components/ui/select";
+
+import type { AIProvider } from "@/features/ai/types";
+
+import {
+  AI_PROVIDERS,
+  DEFAULT_AI_PROVIDER,
+} from "@/features/ai/constants";
+
+import { cn } from "@/lib/utils";
+
+// =============================================================================
+// Workspace tabs
+// =============================================================================
 
 const TABS = [
-  { value: 'chat', label: 'Assistant', icon: MessageSquare },
-  { value: 'configs', label: 'Configs', icon: Settings },
-  { value: 'usage', label: 'Usage', icon: BarChart3 },
+  {
+    value: "chat",
+    label: "Assistant",
+    icon: MessageSquare,
+  },
+  {
+    value: "configs",
+    label: "Configs",
+    icon: Settings,
+  },
+  {
+    value: "usage",
+    label: "Usage",
+    icon: BarChart3,
+  },
 ] as const;
+
+type AITab =
+  (typeof TABS)[number]["value"];
+
+function isAITab(
+  value: string | null
+): value is AITab {
+  return TABS.some(
+    (tab) =>
+      tab.value === value
+  );
+}
+
+// =============================================================================
+// Page
+// =============================================================================
 
 export default function AIPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const currentTab = searchParams.get('tab') || 'chat';
-  const activeConversationId = searchParams.get('conversation_id') || undefined;
 
-  const handleTabChange = (val: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('tab', val);
-    router.push(`/ai?${params.toString()}`);
-  };
+  const searchParams =
+    useSearchParams();
+
+  const tabParam =
+    searchParams.get("tab");
+
+  const currentTab: AITab =
+    isAITab(tabParam)
+      ? tabParam
+      : "chat";
+
+  const activeConversationId =
+    searchParams.get(
+      "conversation_id"
+    ) ?? undefined;
+
+  const [
+    provider,
+    setProvider,
+  ] =
+    useState<AIProvider>(
+      DEFAULT_AI_PROVIDER
+    );
+
+  const [
+    mobileChatSidebarOpen,
+    setMobileChatSidebarOpen,
+  ] =
+    useState(false);
+
+  // ===========================================================================
+  // Search parameter utilities
+  // ===========================================================================
+
+  const createSearchParams =
+    useCallback(
+      (
+        updates: Record<
+          string,
+          string | null
+        >
+      ) => {
+        const params =
+          new URLSearchParams(
+            searchParams.toString()
+          );
+
+        for (
+          const [
+            key,
+            value,
+          ] of Object.entries(
+            updates
+          )
+        ) {
+          if (
+            value === null
+          ) {
+            params.delete(
+              key
+            );
+
+            continue;
+          }
+
+          params.set(
+            key,
+            value
+          );
+        }
+
+        return params;
+      },
+      [searchParams]
+    );
+
+  // ===========================================================================
+  // Workspace navigation
+  // ===========================================================================
+
+  /**
+   * Changing workspace tabs is explicit navigation and should therefore create
+   * a browser-history entry.
+   */
+  const handleTabChange =
+    useCallback(
+      (
+        tab: AITab
+      ) => {
+        if (
+          tab ===
+          currentTab
+        ) {
+          return;
+        }
+
+        const params =
+          createSearchParams({
+            tab,
+          });
+
+        const query =
+          params.toString();
+
+        router.push(
+          query
+            ? `/ai?${query}`
+            : "/ai"
+        );
+      },
+      [
+        createSearchParams,
+        currentTab,
+        router,
+      ]
+    );
+
+  /**
+   * Conversation selection represents state inside the Assistant workspace.
+   *
+   * Use `replace` rather than `push` so streamed conversation establishment,
+   * new-chat actions and sidebar selections do not flood browser history.
+   */
+  const handleConversationChange =
+    useCallback(
+      (
+        conversationId?:
+          string
+      ) => {
+        const nextConversationId =
+          conversationId ??
+          null;
+
+        const currentConversationId =
+          activeConversationId ??
+          null;
+
+        if (
+          nextConversationId ===
+          currentConversationId
+        ) {
+          return;
+        }
+
+        const params =
+          createSearchParams({
+            tab: "chat",
+
+            conversation_id:
+              nextConversationId,
+          });
+
+        const query =
+          params.toString();
+
+        router.replace(
+          query
+            ? `/ai?${query}`
+            : "/ai",
+          {
+            scroll: false,
+          }
+        );
+      },
+      [
+        activeConversationId,
+        createSearchParams,
+        router,
+      ]
+    );
+
+  const handleProviderChange =
+    useCallback(
+      (
+        nextProvider:
+          string
+      ) => {
+        setProvider(
+          nextProvider as AIProvider
+        );
+      },
+      []
+    );
+
+  // ===========================================================================
+  // Mobile workspace behavior
+  // ===========================================================================
+
+  /**
+   * Conversation history only belongs to the Assistant tab.
+   *
+   * Close the mobile drawer when navigating to another AI workspace section.
+   */
+  useEffect(() => {
+    if (
+      currentTab !==
+        "chat" &&
+      mobileChatSidebarOpen
+    ) {
+      setMobileChatSidebarOpen(
+        false
+      );
+    }
+  }, [
+    currentTab,
+    mobileChatSidebarOpen,
+  ]);
+
+  // ===========================================================================
+  // Render
+  // ===========================================================================
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] bg-background">
-      {/* ═══════════════════════════════════════════════════════════════
-          Minimal Top Bar — no card bg, no heavy borders, just a hairline
-          ═══════════════════════════════════════════════════════════════ */}
-      <header className="h-12 shrink-0 border-b border-border/30 px-6 flex items-center justify-between">
-        {/* Left: Clean text tabs with active underline */}
-        <nav className="flex items-center h-full">
-          {TABS.map((tab) => {
-            const isActive = currentTab === tab.value;
-            return (
-              <button
-                key={tab.value}
-                onClick={() => handleTabChange(tab.value)}
-                className={cn(
-                  'relative h-full px-4 text-sm font-medium transition-colors',
-                  'flex items-center gap-2 outline-none',
-                  isActive
-                    ? 'text-foreground'
-                    : 'text-muted-foreground/70 hover:text-foreground/90'
-                )}
-              >
-                <tab.icon className="h-4 w-4" />
-                <span>{tab.label}</span>
-                {isActive && (
-                  <span className="absolute bottom-0 left-3 right-3 h-[2px] bg-primary rounded-full" />
-                )}
-              </button>
-            );
-          })}
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+      {/* ------------------------------------------------------------------ */}
+      {/* Workspace toolbar                                                   */}
+      {/* ------------------------------------------------------------------ */}
+
+      <div className="flex shrink-0 items-center justify-between gap-3 pb-3">
+        <nav
+          aria-label="AI workspace"
+          className={cn(
+            "flex min-w-0 items-center gap-1 overflow-x-auto",
+            "[-ms-overflow-style:none]",
+            "[scrollbar-width:none]",
+            "[&::-webkit-scrollbar]:hidden"
+          )}
+        >
+          {TABS.map(
+            (tab) => {
+              const isActive =
+                currentTab ===
+                tab.value;
+
+              const Icon =
+                tab.icon;
+
+              return (
+                <button
+                  key={
+                    tab.value
+                  }
+                  type="button"
+                  onClick={() =>
+                    handleTabChange(
+                      tab.value
+                    )
+                  }
+                  aria-current={
+                    isActive
+                      ? "page"
+                      : undefined
+                  }
+                  className={cn(
+                    "inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3",
+                    "text-sm font-medium outline-none transition-colors",
+                    "focus-visible:ring-2 focus-visible:ring-ring",
+                    "focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                    isActive
+                      ? "bg-muted text-foreground"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+
+                  <span className="hidden sm:inline">
+                    {
+                      tab.label
+                    }
+                  </span>
+                </button>
+              );
+            }
+          )}
         </nav>
 
-        {/* Right: AI Provider — minimal, moved from console header */}
-        <div className="flex items-center gap-3">
-          <span className="text-[11px] font-medium text-muted-foreground/50 uppercase tracking-wider hidden sm:inline">
-            Model
-          </span>
-          <Select defaultValue={DEFAULT_AI_PROVIDER}>
-            <SelectTrigger className="h-8 w-44 text-xs font-medium bg-transparent border-border/40 hover:border-border/80 transition-colors">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {AI_PROVIDERS.map((p) => (
-                <SelectItem key={p.value} value={p.value} className="text-xs">
-                  {p.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </header>
+        {currentTab ===
+          "chat" && (
+          <div className="flex shrink-0 items-center gap-2">
+            {/* Mobile conversation history */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Open conversation history"
+              onClick={() =>
+                setMobileChatSidebarOpen(
+                  true
+                )
+              }
+              className="h-8 w-8 shrink-0 rounded-lg md:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </Button>
 
-      {/* ═══════════════════════════════════════════════════════════════
-          Main Body — fills remaining height, no extra padding
-          ═══════════════════════════════════════════════════════════════ */}
-      <main className="flex-1 overflow-hidden relative">
-        {currentTab === 'chat' && (
-          <AIChatConsole initialConversationId={activeConversationId} />
+            {/* AI provider */}
+            <Select
+              value={
+                provider
+              }
+              onValueChange={
+                handleProviderChange
+              }
+            >
+              <SelectTrigger
+                aria-label="AI provider"
+                className={cn(
+                  "h-8 w-32 shrink-0 rounded-lg",
+                  "border-border/50 bg-transparent text-xs font-medium shadow-none",
+                  "transition-colors hover:border-border",
+                  "focus:ring-1 focus:ring-ring",
+                  "sm:w-40"
+                )}
+              >
+                <SelectValue />
+              </SelectTrigger>
+
+              <SelectContent align="end">
+                {AI_PROVIDERS.map(
+                  (
+                    providerOption
+                  ) => (
+                    <SelectItem
+                      key={
+                        providerOption.value
+                      }
+                      value={
+                        providerOption.value
+                      }
+                      className="text-xs"
+                    >
+                      {
+                        providerOption.label
+                      }
+                    </SelectItem>
+                  )
+                )}
+              </SelectContent>
+            </Select>
+          </div>
         )}
-        {currentTab === 'configs' && (
-          <div className="h-full overflow-y-auto">
+      </div>
+
+      {/* ------------------------------------------------------------------ */}
+      {/* Workspace content                                                   */}
+      {/* ------------------------------------------------------------------ */}
+
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        {currentTab ===
+          "chat" && (
+          <div className="h-full min-h-0 min-w-0 overflow-hidden">
+            <AIChatConsole
+              initialConversationId={
+                activeConversationId
+              }
+              provider={
+                provider
+              }
+              mobileSidebarOpen={
+                mobileChatSidebarOpen
+              }
+              onMobileSidebarChange={
+                setMobileChatSidebarOpen
+              }
+              onConversationChange={
+                handleConversationChange
+              }
+            />
+          </div>
+        )}
+
+        {currentTab ===
+          "configs" && (
+          <div className="h-full min-h-0 overflow-y-auto overscroll-contain">
             <AIConfigManagement />
           </div>
         )}
-        {currentTab === 'usage' && (
-          <div className="h-full overflow-y-auto">
+
+        {currentTab ===
+          "usage" && (
+          <div className="h-full min-h-0 overflow-y-auto overscroll-contain">
             <AIUsageDashboard />
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </section>
   );
 }

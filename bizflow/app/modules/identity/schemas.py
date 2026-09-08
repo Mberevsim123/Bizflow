@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.common.enums import AccountStatus, LoginMethod, PhoneVerificationStatus
+from app.modules.identity.models import validate_password_strength
 
 # Shared E.164 Regex Pattern (+ followed by 7-15 digits, no leading zero after country code)
 E164_REGEX = r"^\+[1-9]\d{6,14}$"
@@ -37,19 +38,20 @@ def validate_e164_phone(value: str | None) -> str | None:
     return cleaned
 
 
-def validate_password_strength(value: str) -> str:
-    """Validate password meets security complexity requirements."""
-    if len(value) < 8:
-        raise ValueError("Password must be at least 8 characters long")
-    if not re.search(r"[A-Z]", value):
-        raise ValueError("Password must contain at least one uppercase letter")
-    if not re.search(r"[a-z]", value):
-        raise ValueError("Password must contain at least one lowercase letter")
-    if not re.search(r"[0-9]", value):
-        raise ValueError("Password must contain at least one digit")
-    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', value):
-        raise ValueError("Password must contain at least one special character")
-    return value
+def strip_required(value: str) -> str:
+    """Trim required string fields and reject blank values."""
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("value cannot be blank")
+    return cleaned
+
+
+def strip_optional(value: str | None) -> str | None:
+    """Trim optional string fields and normalize blanks to None."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
 
 
 # ===== Request Schemas =====
@@ -83,6 +85,11 @@ class UserRegisterRequest(BaseModel):
     def check_password_strength(cls, value: str) -> str:
         """Enforce password strength policy."""
         return validate_password_strength(value)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def normalize_full_name(cls, value: str | None) -> str | None:
+        return strip_optional(value)
 
     @model_validator(mode="after")
     def validate_at_least_one_identifier(self) -> "UserRegisterRequest":
@@ -122,6 +129,8 @@ class TokenRefreshRequest(BaseModel):
     """Token refresh request schema."""
 
     refresh_token: str = Field(..., description="JWT refresh token")
+
+    _normalize_refresh_token = field_validator("refresh_token", mode="before")(strip_required)
 
 
 class PasswordChangeRequest(BaseModel):
@@ -174,6 +183,8 @@ class EmailVerificationRequest(BaseModel):
 
     token: str = Field(..., description="Email verification token")
 
+    _normalize_token = field_validator("token", mode="before")(strip_required)
+
 
 class PhoneVerificationRequest(BaseModel):
     """Phone verification request schema."""
@@ -202,6 +213,14 @@ class PhoneVerificationConfirmRequest(BaseModel):
         if not phone:
             raise ValueError("Phone number is required")
         return phone
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_code(cls, value: str) -> str:
+        code = strip_required(value)
+        if not code.isdigit():
+            raise ValueError("Verification code must contain only digits")
+        return code
 
 
 class SendVerificationCodeRequest(BaseModel):

@@ -94,6 +94,7 @@ export interface IChatRequest {
   model?: string | null;
   context?: Record<string, any> | null;
   file_ids?: string[] | null;
+  use_rag?: boolean;
   stream?: boolean;
 }
 
@@ -115,7 +116,7 @@ export interface IAIToolCallResponse {
 
 export interface IChatResponse {
   conversation_id: string;
-  title?: string;
+  title: string;
   message: IMessage;
   usage?: IAIUsageResponse | null;
   tool_calls?: IAIToolCallResponse[] | null;
@@ -260,11 +261,12 @@ export interface IQueryResponse {
 }
 
 export interface StreamChunkPayload {
-  type: 'chunk' | 'complete' | 'error' | 'tool_call';
+  type: 'conversation' | 'chunk' | 'complete' | 'error' | 'tool_call';
   content?: string;
   message_id?: string;
   conversation_id?: string;
   title?: string;
+  is_new?: boolean;
   error?: string;
   tool_calls?: IAIToolCallResponse[];
 }

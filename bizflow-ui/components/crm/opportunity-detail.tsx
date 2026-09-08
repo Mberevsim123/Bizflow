@@ -57,7 +57,7 @@ export function OpportunityDetail({ id }: OpportunityDetailProps) {
 
   const handleWin = () => {
     winMutation.mutate(
-      { id },
+      { id, data: {} },
       {
         onSuccess: () => {
           setShowWinDialog(false)
@@ -68,7 +68,7 @@ export function OpportunityDetail({ id }: OpportunityDetailProps) {
 
   const handleLose = (reason: string) => {
     loseMutation.mutate(
-      { id, lossReason: reason },
+      { id, data: { loss_reason: reason } },
       {
         onSuccess: () => {
           setShowLoseDialog(false)
@@ -103,7 +103,7 @@ export function OpportunityDetail({ id }: OpportunityDetailProps) {
 
   const stageColor = OPPORTUNITY_STAGE_COLORS[opportunity.stage] || "bg-gray-100 text-gray-700"
   const stageLabel = OPPORTUNITY_STAGES.find((s) => s.value === opportunity.stage)?.label || opportunity.stage
-  const isClosed = opportunity.stage === "closed_won" || opportunity.stage === "closed_lost"
+  const isClosed = opportunity.stage === "CLOSED_WON" || opportunity.stage === "CLOSED_LOST"
   const canModify = !isClosed
 
   return (
@@ -165,7 +165,7 @@ export function OpportunityDetail({ id }: OpportunityDetailProps) {
             </>
           )}
           <Button variant="outline" asChild>
-            <Link href={`${CRM_ROUTES.OPPORTUNITIES}/${opportunity.id}/edit`}>
+            <Link href={CRM_ROUTES.OPPORTUNITY_EDIT(opportunity.id)}>
               <Edit className="mr-2 h-4 w-4" />
               Edit
             </Link>

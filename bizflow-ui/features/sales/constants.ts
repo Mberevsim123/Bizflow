@@ -9,6 +9,9 @@ import {
   InvoiceStatus,
   FulfillmentStatus,
 } from "./types";
+import type { Route } from "next";
+
+const salesRoute = (path: string) => path as Route;
 
 // ============================================================================
 // Status Options
@@ -58,6 +61,10 @@ export const FULFILLMENT_STATUS_OPTIONS = [
   { value: FulfillmentStatus.PARTIALLY_SHIPPED, label: "Partially Shipped" },
   { value: FulfillmentStatus.FAILED, label: "Failed" },
 ];
+
+export const QUOTATION_STATUSES = QUOTATION_STATUS_OPTIONS;
+export const ORDER_STATUSES = ORDER_STATUS_OPTIONS;
+export const INVOICE_STATUSES = INVOICE_STATUS_OPTIONS;
 
 // ============================================================================
 // Status Color Maps - Tailwind classes
@@ -137,13 +144,18 @@ export const VALIDATION_LIMITS = {
 // ============================================================================
 
 export const SALES_ROUTES = {
-  ROOT: "/sales",
-  QUOTATIONS: "/sales/quotations",
-  NEW_QUOTATION: "/sales/quotations/new",
-  ORDERS: "/sales/orders",
-  NEW_ORDER: "/sales/orders/new",
-  INVOICES: "/sales/invoices",
-  NEW_INVOICE: "/sales/invoices/new",
-  CUSTOMERS: "/sales/customers",
-  FULFILLMENTS: "/sales/fulfillments",
+  ROOT: salesRoute("/sales"),
+  QUOTATIONS: salesRoute("/sales/quotations"),
+  NEW_QUOTATION: salesRoute("/sales/quotations/new"),
+  QUOTATION_CREATE: salesRoute("/sales/quotations/new"),
+  QUOTATION_DETAIL: (id: string) => salesRoute(`/sales/quotations/${id}`),
+  ORDERS: salesRoute("/sales/orders"),
+  NEW_ORDER: salesRoute("/sales/orders/new"),
+  ORDER_CREATE: salesRoute("/sales/orders/new"),
+  ORDER_DETAIL: (id: string) => salesRoute(`/sales/orders/${id}`),
+  INVOICES: salesRoute("/sales/invoices"),
+  INVOICE_DETAIL: (id: string) => salesRoute(`/sales/invoices/${id}`),
+  CUSTOMERS: salesRoute("/sales/customers"),
+  FULFILLMENTS: salesRoute("/sales/fulfillments"),
+  FULFILLMENT_DETAIL: (id: string) => salesRoute(`/sales/fulfillments/${id}`),
 } as const;

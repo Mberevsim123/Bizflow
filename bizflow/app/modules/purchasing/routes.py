@@ -1,42 +1,39 @@
 """Purchasing module HTTP routes.
 
-Provides REST API endpoints for purchasing management with tenant isolation
-and canonical Access authorization.
+Provides REST API endpoints for purchasing management with strict tenant isolation,
+clean service-layer encapsulation, and canonical authorization enforcement.
 """
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.enums import PurchaseOrderStatus, ReceiptStatus, RequisitionStatus, ReturnStatus
+from app.common.pagination import PaginationParams
+from app.common.responses import APIResponse
 from app.core.dependencies import (
     get_actor_context,
     get_current_organization_id,
     get_db,
     require_permission,
 )
-from app.common.enums import PurchaseOrderStatus, RequisitionStatus
-from app.common.pagination import PaginationParams
-from app.common.responses import APIResponse
-from app.core.exceptions import ValidationError
 from app.core.logging import get_logger
 from app.modules.access.service import ActorContext
 from app.modules.purchasing.schemas import (
     GoodsReceiptCreateRequest,
     GoodsReceiptResponse,
-    PurchaseOrderApproveRequest,
     PurchaseOrderCreateRequest,
     PurchaseOrderDetailResponse,
     PurchaseOrderResponse,
     PurchaseOrderUpdateRequest,
-    PurchaseRequisitionApproveRequest,
     PurchaseRequisitionCreateRequest,
     PurchaseRequisitionResponse,
     PurchaseRequisitionUpdateRequest,
-    PurchaseReturnApproveRequest,
     PurchaseReturnCreateRequest,
     PurchaseReturnResponse,
     PurchasingSummaryResponse,
@@ -46,6 +43,16 @@ from app.modules.purchasing.service import PurchasingService
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/purchasing", tags=["Purchasing"])
+
+
+# ===== Dynamic Local Schemas =====
+
+class ConvertRequisitionToOrderRequest(BaseModel):
+    """Payload schema for converting a requisition to a purchase order."""
+
+    supplier_id: UUID = Field(..., description="Target Supplier ID")
+    notes: Optional[str] = Field(None, max_length=1000, description="Order notes")
+    expected_delivery_date: Optional[datetime] = Field(None, description="Expected delivery date")
 
 
 # ===== Purchase Requisition Endpoints =====
@@ -63,7 +70,7 @@ async def create_requisition(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseRequisitionResponse]:
-    """Create a new purchase requisition."""
+    """Create a new purchase requisition within tenant context."""
     service = PurchasingService(session)
 
     requisition = await service.create_requisition(
@@ -76,7 +83,7 @@ async def create_requisition(
         required_date=request_data.required_date,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -87,22 +94,22 @@ async def create_requisition(
 
 @router.get(
     "/requisitions",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List purchase requisitions",
     dependencies=[Depends(require_permission("purchasing.requisition.read"))],
 )
 async def get_requisitions(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[RequisitionStatus] = Query(None, description="Filter by status"),
     requested_by: Optional[UUID] = Query(None, description="Filter by requester"),
     priority: Optional[str] = Query(None, description="Filter by priority"),
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
     search: Optional[str] = Query(None, description="Search by number or title"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
-    """List purchase requisitions with filters."""
+) -> APIResponse[dict[str, Any]]:
+    """List purchase requisitions with paginated response and domain filters."""
     service = PurchasingService(session)
 
     requisitions, total = await service.get_requisitions(
@@ -139,12 +146,16 @@ async def get_requisitions(
 )
 async def get_requisition(
     requisition_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseRequisitionResponse]:
-    """Get requisition details."""
+    """Get scoped requisition details."""
     service = PurchasingService(session)
 
-    requisition = await service.get_requisition(requisition_id)
+    requisition = await service.get_requisition(
+        requisition_id=requisition_id,
+        organization_id=organization_id,
+    )
 
     return APIResponse(
         data=PurchaseRequisitionResponse.model_validate(requisition),
@@ -161,19 +172,16 @@ async def get_requisition(
 async def update_requisition(
     requisition_id: UUID,
     request_data: PurchaseRequisitionUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseRequisitionResponse]:
-    """Update a requisition."""
+    """Update a requisition with domain and state validation via service layer."""
     service = PurchasingService(session)
 
-    requisition = await service._requisition_repo.get_by_id_or_raise(requisition_id)
-
-    if requisition.status not in [RequisitionStatus.DRAFT, RequisitionStatus.PENDING_APPROVAL]:
-        raise ValidationError(f"Cannot update requisition with status {requisition.status}")
-
-    updated_requisition = await service._requisition_repo.update(
-        requisition,
-        **request_data.model_dump(exclude_unset=True),
+    updated_requisition = await service.update_requisition(
+        requisition_id=requisition_id,
+        organization_id=organization_id,
+        update_data=request_data.model_dump(exclude_unset=True),
     )
 
     return APIResponse(
@@ -191,15 +199,17 @@ async def update_requisition(
 )
 async def approve_requisition(
     requisition_id: UUID,
-    request_data: PurchaseRequisitionApproveRequest,
+    actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseRequisitionResponse]:
-    """Approve a purchase requisition."""
+    """Approve a requisition using authenticated actor context."""
     service = PurchasingService(session)
 
     requisition = await service.approve_requisition(
         requisition_id=requisition_id,
-        approved_by=request_data.approved_by,
+        organization_id=organization_id,
+        approved_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -211,26 +221,26 @@ async def approve_requisition(
 @router.post(
     "/requisitions/{requisition_id}/convert",
     status_code=status.HTTP_201_CREATED,
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="Convert requisition to order",
     dependencies=[Depends(require_permission("purchasing.order.create"))],
 )
 async def convert_requisition_to_order(
     requisition_id: UUID,
+    request_data: ConvertRequisitionToOrderRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
-    supplier_id: UUID = Query(..., description="Supplier ID"),
-    notes: Optional[str] = Query(None, description="Order notes"),
-    expected_delivery_date: Optional[datetime] = Query(None, description="Expected delivery date"),
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
-    """Convert a requisition to a purchase order."""
+) -> APIResponse[dict[str, Any]]:
+    """Convert a requisition to a purchase order using JSON request payload."""
     service = PurchasingService(session)
 
     requisition, order = await service.create_order_from_requisition(
         requisition_id=requisition_id,
-        supplier_id=supplier_id,
-        notes=notes,
-        expected_delivery_date=expected_delivery_date,
+        organization_id=organization_id,
+        supplier_id=request_data.supplier_id,
+        notes=request_data.notes,
+        expected_delivery_date=request_data.expected_delivery_date,
         actor_id=actor.actor_id,
     )
 
@@ -258,7 +268,7 @@ async def create_order(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderResponse]:
-    """Create a new purchase order."""
+    """Create a purchase order within current tenant boundary."""
     service = PurchasingService(session)
 
     order = await service.create_order(
@@ -274,7 +284,7 @@ async def create_order(
         payment_terms=request_data.payment_terms,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -285,21 +295,21 @@ async def create_order(
 
 @router.get(
     "/orders",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List purchase orders",
     dependencies=[Depends(require_permission("purchasing.order.read"))],
 )
 async def get_orders(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[PurchaseOrderStatus] = Query(None, description="Filter by status"),
     supplier_id: Optional[UUID] = Query(None, description="Filter by supplier"),
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
     search: Optional[str] = Query(None, description="Search by number or supplier"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
-    """List purchase orders with filters."""
+) -> APIResponse[dict[str, Any]]:
+    """List purchase orders with pagination and multi-criteria filters."""
     service = PurchasingService(session)
 
     orders, total = await service.get_orders(
@@ -335,22 +345,19 @@ async def get_orders(
 )
 async def get_order(
     order_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderDetailResponse]:
-    """Get order details with relationships."""
+    """Get aggregated order details including receipts and returns."""
     service = PurchasingService(session)
 
-    order = await service.get_order(order_id)
-
-    receipts = await service._receipt_repo.get_by_order(order_id)
-    returns = await service._return_repo.get_by_order(order_id)
-
-    response = PurchaseOrderDetailResponse.model_validate(order)
-    response.receipts = [GoodsReceiptResponse.model_validate(r) for r in receipts]
-    response.returns = [PurchaseReturnResponse.model_validate(r) for r in returns]
+    order_details = await service.get_order_details(
+        order_id=order_id,
+        organization_id=organization_id,
+    )
 
     return APIResponse(
-        data=response,
+        data=PurchaseOrderDetailResponse.model_validate(order_details),
         message="Order retrieved",
     )
 
@@ -364,19 +371,16 @@ async def get_order(
 async def update_order(
     order_id: UUID,
     request_data: PurchaseOrderUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderResponse]:
-    """Update a purchase order."""
+    """Update a purchase order safely via service boundary."""
     service = PurchasingService(session)
 
-    order = await service._order_repo.get_by_id_or_raise(order_id)
-
-    if order.status in [PurchaseOrderStatus.CANCELLED, PurchaseOrderStatus.CLOSED]:
-        raise ValidationError(f"Cannot update a {order.status} order")
-
-    updated_order = await service._order_repo.update(
-        order,
-        **request_data.model_dump(exclude_unset=True),
+    updated_order = await service.update_order(
+        order_id=order_id,
+        organization_id=organization_id,
+        update_data=request_data.model_dump(exclude_unset=True),
     )
 
     return APIResponse(
@@ -394,15 +398,17 @@ async def update_order(
 )
 async def approve_order(
     order_id: UUID,
-    request_data: PurchaseOrderApproveRequest,
+    actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderResponse]:
-    """Approve a purchase order."""
+    """Approve a purchase order using authenticated actor context."""
     service = PurchasingService(session)
 
     order = await service.approve_order(
         order_id=order_id,
-        approved_by=request_data.approved_by,
+        organization_id=organization_id,
+        approved_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -420,18 +426,16 @@ async def approve_order(
 )
 async def send_order(
     order_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderResponse]:
-    """Mark an order as sent to supplier."""
+    """Mark an order as sent to supplier via service encapsulation."""
     service = PurchasingService(session)
 
-    order = await service._order_repo.get_by_id_or_raise(order_id)
-
-    if order.status != PurchaseOrderStatus.APPROVED:
-        raise ValidationError(f"Cannot send order with status {order.status}")
-
-    order.send()
-    await session.flush()
+    order = await service.send_order(
+        order_id=order_id,
+        organization_id=organization_id,
+    )
 
     return APIResponse(
         data=PurchaseOrderResponse.model_validate(order),
@@ -448,18 +452,16 @@ async def send_order(
 )
 async def acknowledge_order(
     order_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderResponse]:
-    """Mark an order as acknowledged by supplier."""
+    """Mark an order as acknowledged by supplier through service layer."""
     service = PurchasingService(session)
 
-    order = await service._order_repo.get_by_id_or_raise(order_id)
-
-    if order.status != PurchaseOrderStatus.SENT:
-        raise ValidationError(f"Cannot acknowledge order with status {order.status}")
-
-    order.acknowledge()
-    await session.flush()
+    order = await service.acknowledge_order(
+        order_id=order_id,
+        organization_id=organization_id,
+    )
 
     return APIResponse(
         data=PurchaseOrderResponse.model_validate(order),
@@ -476,21 +478,16 @@ async def acknowledge_order(
 )
 async def cancel_order(
     order_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseOrderResponse]:
-    """Cancel a purchase order."""
+    """Cancel a purchase order safely within current tenant."""
     service = PurchasingService(session)
 
-    order = await service._order_repo.get_by_id_or_raise(order_id)
-
-    if order.status in [PurchaseOrderStatus.CANCELLED, PurchaseOrderStatus.CLOSED]:
-        raise ValidationError(f"Order is already {order.status}")
-
-    if order.status in [PurchaseOrderStatus.RECEIVED, PurchaseOrderStatus.PARTIALLY_RECEIVED]:
-        raise ValidationError("Cannot cancel an order that has been received")
-
-    order.cancel()
-    await session.flush()
+    order = await service.cancel_order(
+        order_id=order_id,
+        organization_id=organization_id,
+    )
 
     return APIResponse(
         data=PurchaseOrderResponse.model_validate(order),
@@ -511,6 +508,7 @@ async def create_receipt(
     order_id: UUID,
     request_data: GoodsReceiptCreateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[GoodsReceiptResponse]:
     """Create a goods receipt for a purchase order."""
@@ -518,12 +516,13 @@ async def create_receipt(
 
     receipt = await service.create_receipt(
         order_id=order_id,
+        organization_id=organization_id,
         warehouse_id=request_data.warehouse_id,
         items=[item.model_dump() for item in request_data.items],
         receipt_date=request_data.receipt_date,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -534,21 +533,21 @@ async def create_receipt(
 
 @router.get(
     "/receipts",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List goods receipts",
     dependencies=[Depends(require_permission("purchasing.receipt.read"))],
 )
 async def get_receipts(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[ReceiptStatus] = Query(None, description="Filter by status"),
     order_id: Optional[UUID] = Query(None, description="Filter by order"),
     warehouse_id: Optional[UUID] = Query(None, description="Filter by warehouse"),
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
-    """List goods receipts with filters."""
+) -> APIResponse[dict[str, Any]]:
+    """List goods receipts with tenant isolation."""
     service = PurchasingService(session)
 
     receipts, total = await service.get_receipts(
@@ -584,12 +583,16 @@ async def get_receipts(
 )
 async def get_receipt(
     receipt_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[GoodsReceiptResponse]:
-    """Get goods receipt details."""
+    """Get scoped goods receipt details."""
     service = PurchasingService(session)
 
-    receipt = await service.get_receipt(receipt_id)
+    receipt = await service.get_receipt(
+        receipt_id=receipt_id,
+        organization_id=organization_id,
+    )
 
     return APIResponse(
         data=GoodsReceiptResponse.model_validate(receipt),
@@ -610,19 +613,21 @@ async def create_return(
     order_id: UUID,
     request_data: PurchaseReturnCreateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseReturnResponse]:
-    """Create a purchase return."""
+    """Create a purchase return scoped to organization."""
     service = PurchasingService(session)
 
     return_ = await service.create_return(
         order_id=order_id,
+        organization_id=organization_id,
         reason=request_data.reason,
         items=[item.model_dump() for item in request_data.items],
         return_date=request_data.return_date,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -633,24 +638,24 @@ async def create_return(
 
 @router.get(
     "/returns",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List purchase returns",
     dependencies=[Depends(require_permission("purchasing.return.read"))],
 )
 async def get_returns(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[ReturnStatus] = Query(None, description="Filter by status"),
     supplier_id: Optional[UUID] = Query(None, description="Filter by supplier"),
     order_id: Optional[UUID] = Query(None, description="Filter by order"),
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[dict]:
-    """List purchase returns with filters."""
+) -> APIResponse[dict[str, Any]]:
+    """List purchase returns via service encapsulation."""
     service = PurchasingService(session)
 
-    returns, total = await service._return_repo.get_by_organization(
+    returns, total = await service.get_returns(
         organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -684,15 +689,17 @@ async def get_returns(
 )
 async def approve_return(
     return_id: UUID,
-    request_data: PurchaseReturnApproveRequest,
+    actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseReturnResponse]:
-    """Approve a purchase return."""
+    """Approve a purchase return using actor session context."""
     service = PurchasingService(session)
 
     return_ = await service.approve_return(
         return_id=return_id,
-        approved_by=request_data.approved_by,
+        organization_id=organization_id,
+        approved_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -711,13 +718,15 @@ async def approve_return(
 async def credit_return(
     return_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchaseReturnResponse]:
-    """Mark a return as credited."""
+    """Mark a return as credited via service encapsulation."""
     service = PurchasingService(session)
 
     return_ = await service.mark_return_credited(
         return_id=return_id,
+        organization_id=organization_id,
         actor_id=actor.actor_id,
     )
 
@@ -739,7 +748,7 @@ async def get_purchasing_summary(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PurchasingSummaryResponse]:
-    """Get purchasing summary statistics."""
+    """Get purchasing summary metrics scoped to organization."""
     service = PurchasingService(session)
 
     summary = await service.get_purchase_summary(

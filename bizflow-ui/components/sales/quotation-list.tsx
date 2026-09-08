@@ -29,9 +29,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useQuotations } from "@/features/sales/hooks"
-import { QUOTATION_STATUS_COLORS, QUOTATION_STATUSES, SALES_ROUTES } from "@/features/sales/constants"
-import { useOrganizationStore } from "@/stores"
+import { QUOTATION_STATUS_COLORS, QUOTATION_STATUS_OPTIONS, SALES_ROUTES } from "@/features/sales/constants"
 import { cn, formatDate, formatCurrency, useDebounce } from "@/lib"
+import { SalesQuotationStatus } from "@/features/sales/types"
 
 interface QuotationListProps {
   className?: string
@@ -39,17 +39,16 @@ interface QuotationListProps {
 
 export function QuotationList({ className }: QuotationListProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const [page, setPage] = useState(1)
-  const [status, setStatus] = useState<string>("")
+  const [status, setStatus] = useState<SalesQuotationStatus | "">("")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
   const { data, isLoading, isError } = useQuotations({
-    organizationId: currentOrganization?.id || "",
     page,
-    pageSize,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
     status: status || undefined,
     search: debouncedSearch || undefined,
   })
@@ -91,13 +90,13 @@ export function QuotationList({ className }: QuotationListProps) {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <Select value={status} onValueChange={setStatus}>
+          <Select value={status} onValueChange={(value) => setStatus(value as SalesQuotationStatus | "")}>
           <SelectTrigger className="w-40">
             <SelectValue placeholder="All Status" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="">All Status</SelectItem>
-            {QUOTATION_STATUSES.map((s) => (
+            {QUOTATION_STATUS_OPTIONS.map((s) => (
               <SelectItem key={s.value} value={s.value}>
                 {s.label}
               </SelectItem>

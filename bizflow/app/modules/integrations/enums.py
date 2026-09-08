@@ -20,6 +20,30 @@ class IntegrationType(str, Enum):
     OTHER = "other"
 
 
+SUPPORTED_PROVIDERS: dict[IntegrationType, set[str]] = {
+    IntegrationType.PAYMENT: {
+        "stripe",
+        "paystack",
+        "flutterwave",
+        "monnify",
+        "adyen",
+        "square",
+    },
+    IntegrationType.EMAIL: {"sendgrid", "mailgun", "postmark", "resend", "ses"},
+    IntegrationType.SMS: {"twilio", "termii", "africastalking"},
+    IntegrationType.CRM: {"hubspot", "salesforce", "zoho"},
+    IntegrationType.ERP: {"quickbooks", "xero", "netsuite"},
+    IntegrationType.ECOMMERCE: {"shopify", "woocommerce"},
+    IntegrationType.MARKETING: {"mailchimp", "hubspot"},
+    IntegrationType.ANALYTICS: {"google_analytics", "mixpanel", "segment"},
+    IntegrationType.STORAGE: {"s3", "gcs", "azure_blob"},
+    IntegrationType.AI: {"openai", "gemini", "anthropic"},
+    IntegrationType.AUTHENTICATION: {"google", "microsoft", "github", "okta", "auth0"},
+    IntegrationType.WEBHOOK: {"generic"},
+    IntegrationType.OTHER: set(),
+}
+
+
 class IntegrationStatus(str, Enum):
     """Integration status states."""
 

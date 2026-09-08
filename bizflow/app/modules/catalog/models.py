@@ -147,13 +147,14 @@ class Category(Base):
         cls,
         organization_id: UUID,
         name: str,
-        slug: str,
+        slug: Optional[str] = None,
         description: Optional[str] = None,
         parent_id: Optional[UUID] = None,
         display_order: int = 0,
         **kwargs: Any,
     ) -> "Category":
-        clean_slug = re.sub(r"[^a-zA-Z0-9-]", "", slug.lower().replace(" ", "-"))
+        slug_source = slug or name
+        clean_slug = re.sub(r"[^a-zA-Z0-9-]", "", slug_source.lower().replace(" ", "-"))
         return cls(
             organization_id=organization_id,
             name=name.strip(),
@@ -366,13 +367,14 @@ class Product(Base):
         organization_id: UUID,
         sku: str,
         name: str,
-        slug: str,
+        slug: Optional[str] = None,
         category_id: Optional[UUID] = None,
         description: Optional[str] = None,
         status: ProductStatus = ProductStatus.DRAFT,
         **kwargs: Any,
     ) -> "Product":
-        clean_slug = re.sub(r"[^a-zA-Z0-9-]", "", slug.lower().replace(" ", "-"))
+        slug_source = slug or name
+        clean_slug = re.sub(r"[^a-zA-Z0-9-]", "", slug_source.lower().replace(" ", "-"))
         return cls(
             organization_id=organization_id,
             sku=sku.strip().upper(),
@@ -413,6 +415,11 @@ class ProductVariant(Base):
         ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         doc="Parent product ID",
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        doc="Associated organization ID for tenant-scoped variant uniqueness",
     )
     sku: Mapped[str] = mapped_column(
         String(50),
@@ -502,15 +509,17 @@ class ProductVariant(Base):
 
     __table_args__ = (
         Index("ix_product_variants_product_id", "product_id"),
+        Index("ix_product_variants_organization_id", "organization_id"),
         Index("ix_product_variants_sku", "sku"),
         Index("ix_product_variants_is_active", "is_active"),
-        UniqueConstraint("sku", name="uq_product_variants_sku"),
+        UniqueConstraint("organization_id", "sku", name="uq_product_variants_org_sku"),
     )
 
     @classmethod
     def create(
         cls,
         product_id: UUID,
+        organization_id: UUID,
         sku: str,
         name: str,
         attributes: dict[str, Any],
@@ -518,6 +527,7 @@ class ProductVariant(Base):
     ) -> "ProductVariant":
         return cls(
             product_id=product_id,
+            organization_id=organization_id,
             sku=sku.strip().upper(),
             name=name.strip(),
             attributes=attributes,
@@ -721,13 +731,14 @@ class PriceList(Base):
         cls,
         organization_id: UUID,
         name: str,
-        slug: str,
+        slug: Optional[str] = None,
         description: Optional[str] = None,
         is_default: bool = False,
         currency: str = "USD",
         **kwargs: Any,
     ) -> "PriceList":
-        clean_slug = re.sub(r"[^a-zA-Z0-9-]", "", slug.lower().replace(" ", "-"))
+        slug_source = slug or name
+        clean_slug = re.sub(r"[^a-zA-Z0-9-]", "", slug_source.lower().replace(" ", "-"))
         return cls(
             organization_id=organization_id,
             name=name.strip(),

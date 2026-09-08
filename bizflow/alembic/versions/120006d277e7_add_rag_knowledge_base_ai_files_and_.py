@@ -379,14 +379,15 @@ def upgrade() -> None:
     # AI CONVERSATIONS
     # ------------------------------------------------------------------
 
+    # Add nullable first
     op.add_column(
         'ai_conversations',
-        sa.Column(
-            'title_generated',
-            sa.Boolean(),
-            nullable=False,
-        ),
+        sa.Column('title_generated', sa.Boolean(), nullable=True)
     )
+    # Backfill existing rows
+    op.execute("UPDATE ai_conversations SET title_generated = false WHERE title_generated IS NULL")
+# Then enforce NOT NULL
+    op.alter_column('ai_conversations', 'title_generated', nullable=False)
 
     op.add_column(
         'ai_conversations',

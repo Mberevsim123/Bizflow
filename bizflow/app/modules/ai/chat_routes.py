@@ -17,11 +17,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.pagination import PaginationParams
 from app.common.responses import APIResponse
 from app.core.database import get_db_context
-from app.core.dependencies import get_current_organization_id, get_current_user_id, get_db
-from app.core.exceptions import ValidationError
+from app.core.dependencies import (
+    get_current_organization_id,
+    get_current_user_id,
+    get_db,
+    require_permission,
+)
 from app.core.logging import get_logger
+from app.modules.access.models import ScopeType
 from app.modules.ai.chat_service import AIChatService
-from app.modules.ai.enums import MessageRole
+from app.modules.ai.enums import AIProvider, MessageRole
 from app.modules.ai.schemas import (
     ChatRequest,
     ChatResponse,
@@ -43,6 +48,11 @@ def _create_stream_response(
     user_id: UUID,
     organization_id: UUID,
     message: str,
+    title: Optional[str] = None,
+    provider: Optional[AIProvider] = None,
+    model: Optional[str] = None,
+    context: Optional[dict] = None,
+    file_ids: Optional[list[UUID]] = None,
     use_rag: bool = True,
 ) -> StreamingResponse:
     """Generates an SSE stream with client disconnection guards and safe JSON serialization.
@@ -70,12 +80,20 @@ def _create_stream_response(
                     user_id=user_id,
                     organization_id=organization_id,
                     content=message,
+                    title=title,
+                    provider=provider,
+                    model=model,
+                    context=context,
+                    file_ids=file_ids,
                     use_rag=use_rag,
                 ):
                     yield f"data: {json.dumps(chunk, default=str)}\n\n"
             yield "data: [DONE]\n\n"
         except asyncio.CancelledError:
-            logger.info("Client disconnected from chat stream", conversation_id=str(conversation_id))
+            logger.info(
+                "Client disconnected from chat stream",
+                conversation_id=str(conversation_id),
+            )
             raise
         except Exception as err:
             logger.error(f"Stream generation failed: {err}")
@@ -99,6 +117,9 @@ def _create_stream_response(
     status_code=status.HTTP_201_CREATED,
     response_model=APIResponse[ConversationResponse],
     summary="Create a new conversation thread",
+    dependencies=[
+        Depends(require_permission("ai.conversation.create", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def create_conversation(
     request_data: ConversationCreateRequest,
@@ -114,6 +135,7 @@ async def create_conversation(
         provider=request_data.provider,
         model=request_data.model,
         context=request_data.context,
+        metadata=request_data.metadata_,
     )
     return APIResponse(
         data=ConversationResponse.model_validate(conversation),
@@ -125,6 +147,9 @@ async def create_conversation(
     "/conversations/active",
     response_model=APIResponse[dict],
     summary="Get active conversations for current user",
+    dependencies=[
+        Depends(require_permission("ai.conversation.read", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def get_active_conversations(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -156,6 +181,9 @@ async def get_active_conversations(
     "/conversations",
     response_model=APIResponse[dict],
     summary="List tenant AI conversations",
+    dependencies=[
+        Depends(require_permission("ai.conversation.read", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def get_conversations(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
@@ -197,6 +225,9 @@ async def get_conversations(
     "/conversations/{conversation_id}",
     response_model=APIResponse[ConversationResponse],
     summary="Get conversation details",
+    dependencies=[
+        Depends(require_permission("ai.conversation.read", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def get_conversation(
     conversation_id: UUID,
@@ -216,6 +247,9 @@ async def get_conversation(
     "/conversations/{conversation_id}/messages",
     response_model=APIResponse[dict],
     summary="Get messages for a conversation thread",
+    dependencies=[
+        Depends(require_permission("ai.conversation.read", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def get_conversation_messages(
     conversation_id: UUID,
@@ -226,11 +260,10 @@ async def get_conversation_messages(
     role: Optional[MessageRole] = Query(None, description="Filter messages by role"),
 ) -> APIResponse[dict]:
     service = AIChatService(session)
-    # Ensure tenant & ownership access
-    await service.get_conversation(conversation_id, user_id, organization_id)
-
-    messages, total = await service._conversation_repo.get_messages(
+    messages, total = await service.get_conversation_messages(
         conversation_id=conversation_id,
+        user_id=user_id,
+        organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
         role=role,
@@ -252,6 +285,9 @@ async def get_conversation_messages(
     "/conversations/{conversation_id}",
     response_model=APIResponse[ConversationResponse],
     summary="Update conversation metadata or title",
+    dependencies=[
+        Depends(require_permission("ai.conversation.update", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def update_conversation(
     conversation_id: UUID,
@@ -261,10 +297,13 @@ async def update_conversation(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> APIResponse[ConversationResponse]:
     service = AIChatService(session)
-    conversation = await service.get_conversation(conversation_id, user_id, organization_id)
-    if request_data.title:
-        conversation.title = request_data.title.strip()
-    await session.commit()
+    conversation = await service.update_conversation(
+        conversation_id=conversation_id,
+        user_id=user_id,
+        organization_id=organization_id,
+        title=request_data.title,
+        status=request_data.status,
+    )
     return APIResponse(
         data=ConversationResponse.model_validate(conversation),
         message="Conversation updated successfully.",
@@ -275,6 +314,9 @@ async def update_conversation(
     "/conversations/{conversation_id}/archive",
     response_model=APIResponse[ConversationResponse],
     summary="Archive a conversation",
+    dependencies=[
+        Depends(require_permission("ai.conversation.archive", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def archive_conversation(
     conversation_id: UUID,
@@ -284,7 +326,6 @@ async def archive_conversation(
 ) -> APIResponse[ConversationResponse]:
     service = AIChatService(session)
     conversation = await service.archive_conversation(conversation_id, user_id, organization_id)
-    await session.commit()
     return APIResponse(
         data=ConversationResponse.model_validate(conversation),
         message="Conversation archived successfully.",
@@ -295,6 +336,9 @@ async def archive_conversation(
     "/conversations/{conversation_id}/restore",
     response_model=APIResponse[ConversationResponse],
     summary="Restore an archived conversation",
+    dependencies=[
+        Depends(require_permission("ai.conversation.restore", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def restore_conversation(
     conversation_id: UUID,
@@ -304,7 +348,6 @@ async def restore_conversation(
 ) -> APIResponse[ConversationResponse]:
     service = AIChatService(session)
     conversation = await service.restore_conversation(conversation_id, user_id, organization_id)
-    await session.commit()
     return APIResponse(
         data=ConversationResponse.model_validate(conversation),
         message="Conversation restored successfully.",
@@ -316,6 +359,9 @@ async def restore_conversation(
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete a conversation",
+    dependencies=[
+        Depends(require_permission("ai.conversation.delete", scope_type=ScopeType.ORGANIZATION))
+    ],
 )
 async def delete_conversation(
     conversation_id: UUID,
@@ -325,8 +371,12 @@ async def delete_conversation(
     hard_delete: bool = Query(False, description="Permanently delete thread"),
 ) -> None:
     service = AIChatService(session)
-    await service.delete_conversation(conversation_id, user_id, organization_id, hard_delete=hard_delete)
-    await session.commit()
+    await service.delete_conversation(
+        conversation_id,
+        user_id,
+        organization_id,
+        hard_delete=hard_delete,
+    )
 
 
 @chat_router.post(
@@ -334,6 +384,7 @@ async def delete_conversation(
     status_code=status.HTTP_200_OK,
     response_model=None,
     summary="Send a chat message (Supports Standard & Streaming Response)",
+    dependencies=[Depends(require_permission("ai.chat.send", scope_type=ScopeType.ORGANIZATION))],
 )
 async def chat(
     request_data: ChatRequest,
@@ -350,6 +401,12 @@ async def chat(
             user_id=user_id,
             organization_id=organization_id,
             message=request_data.message,
+            title=request_data.title,
+            provider=request_data.provider,
+            model=request_data.model,
+            context=request_data.context,
+            file_ids=request_data.file_ids,
+            use_rag=request_data.use_rag,
         )
 
     service = AIChatService(session)
@@ -363,13 +420,13 @@ async def chat(
         model=request_data.model,
         context=request_data.context,
         file_ids=request_data.file_ids,
+        use_rag=request_data.use_rag,
     )
-    await session.commit()
-
     return APIResponse(
         data=ChatResponse(
             conversation_id=result["conversation_id"],
             message=MessageResponse.model_validate(result["message"]),
+            title=result["title"],
             usage=result["usage"],
             tool_calls=result.get("tool_calls"),
             rag_sources=result.get("rag_sources"),
@@ -385,6 +442,7 @@ async def chat(
     "/query",
     response_model=APIResponse[QueryResponse],
     summary="Ask a business RAG query",
+    dependencies=[Depends(require_permission("ai.query.ask", scope_type=ScopeType.ORGANIZATION))],
 )
 async def query_business_knowledge(
     request_data: QueryRequest,
@@ -400,7 +458,6 @@ async def query_business_knowledge(
         content=request_data.query,
         use_rag=request_data.use_rag,
     )
-    await session.commit()
     return APIResponse(
         data=QueryResponse(
             answer=result["message"].content,

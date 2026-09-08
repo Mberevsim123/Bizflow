@@ -1,199 +1,143 @@
-import { apiClient } from "@/lib/api-client"
+import { apiClient } from '@/lib/api-client';
+import type { APIResponse, PaginatedResponse } from '@/lib/api-types';
 import type {
-  PurchaseRequisition,
-  PurchaseOrder,
+  ConvertRequisitionPayload,
   GoodsReceipt,
+  OrderFilterParams,
+  PurchaseOrder,
+  PurchaseOrderDetail,
+  PurchaseRequisition,
   PurchaseReturn,
-  CreateRequisitionRequest,
-  UpdateRequisitionRequest,
-  CreateOrderRequest,
-  UpdateOrderRequest,
-  CreateReceiptRequest,
-  CreateReturnRequest,
-} from "./types"
-import type { PaginatedResponse } from "@/types/api.types"
+  PurchasingSummary,
+  ReceiptFilterParams,
+  RequisitionFilterParams,
+  ReturnFilterParams,
+} from './types';
+import type {
+  CreateOrderInput,
+  CreateReceiptInput,
+  CreateRequisitionInput,
+  CreateReturnInput,
+  UpdateOrderInput,
+  UpdateRequisitionInput,
+} from './schemas';
 
-const BASE_PATH = "/purchasing"
+export const purchasingApi = {
+  // Requisitions
+  getRequisitions: async (params?: RequisitionFilterParams): Promise<PaginatedResponse<PurchaseRequisition>> => {
+    const response = await apiClient.get<APIResponse<PaginatedResponse<PurchaseRequisition>>>('/purchasing/requisitions', { params });
+    return response.data.data;
+  },
 
-// ===== Requisition API Calls =====
+  getRequisition: async (id: string): Promise<PurchaseRequisition> => {
+    const response = await apiClient.get<APIResponse<PurchaseRequisition>>(`/purchasing/requisitions/${id}`);
+    return response.data.data;
+  },
 
-export async function createRequisition(data: CreateRequisitionRequest): Promise<PurchaseRequisition> {
-  const response = await apiClient.post(`${BASE_PATH}/requisitions`, data)
-  return response.data.data
-}
+  createRequisition: async (payload: CreateRequisitionInput): Promise<PurchaseRequisition> => {
+    const response = await apiClient.post<APIResponse<PurchaseRequisition>>('/purchasing/requisitions', payload);
+    return response.data.data;
+  },
 
-export async function getRequisitions(
-  organizationId: string,
-  page: number = 1,
-  pageSize: number = 20,
-  status?: string,
-  requestedBy?: string,
-  priority?: string,
-  search?: string
-): Promise<PaginatedResponse<PurchaseRequisition>> {
-  const response = await apiClient.get(`${BASE_PATH}/requisitions`, {
-    params: {
-      organization_id: organizationId,
-      page,
-      page_size: pageSize,
-      status,
-      requested_by: requestedBy,
-      priority,
-      search,
-    },
-  })
-  return response.data.data
-}
+  updateRequisition: async (id: string, payload: UpdateRequisitionInput): Promise<PurchaseRequisition> => {
+    const response = await apiClient.patch<APIResponse<PurchaseRequisition>>(`/purchasing/requisitions/${id}`, payload);
+    return response.data.data;
+  },
 
-export async function getRequisition(id: string): Promise<PurchaseRequisition> {
-  const response = await apiClient.get(`${BASE_PATH}/requisitions/${id}`)
-  return response.data.data
-}
+  approveRequisition: async (id: string): Promise<PurchaseRequisition> => {
+    const response = await apiClient.post<APIResponse<PurchaseRequisition>>(`/purchasing/requisitions/${id}/approve`);
+    return response.data.data;
+  },
 
-export async function updateRequisition(id: string, data: UpdateRequisitionRequest): Promise<PurchaseRequisition> {
-  const response = await apiClient.patch(`${BASE_PATH}/requisitions/${id}`, data)
-  return response.data.data
-}
+  convertRequisition: async (id: string, payload: ConvertRequisitionPayload): Promise<{ requisition: PurchaseRequisition; order: PurchaseOrder }> => {
+    const response = await apiClient.post<APIResponse<{ requisition: PurchaseRequisition; order: PurchaseOrder }>>(
+      `/purchasing/requisitions/${id}/convert`,
+      payload
+    );
+    return response.data.data;
+  },
 
-export async function approveRequisition(id: string, approvedBy: string): Promise<PurchaseRequisition> {
-  const response = await apiClient.post(`${BASE_PATH}/requisitions/${id}/approve`, { approved_by: approvedBy })
-  return response.data.data
-}
+  // Purchase Orders
+  getOrders: async (params?: OrderFilterParams): Promise<PaginatedResponse<PurchaseOrder>> => {
+    const response = await apiClient.get<APIResponse<PaginatedResponse<PurchaseOrder>>>('/purchasing/orders', { params });
+    return response.data.data;
+  },
 
-export async function convertRequisitionToOrder(requisitionId: string, supplierId: string): Promise<{ requisition: PurchaseRequisition; order: PurchaseOrder }> {
-  const response = await apiClient.post(`${BASE_PATH}/requisitions/${requisitionId}/convert`, { supplier_id: supplierId })
-  return response.data.data
-}
+  getOrder: async (id: string): Promise<PurchaseOrderDetail> => {
+    const response = await apiClient.get<APIResponse<PurchaseOrderDetail>>(`/purchasing/orders/${id}`);
+    return response.data.data;
+  },
 
-// ===== Order API Calls =====
+  createOrder: async (payload: CreateOrderInput): Promise<PurchaseOrder> => {
+    const response = await apiClient.post<APIResponse<PurchaseOrder>>('/purchasing/orders', payload);
+    return response.data.data;
+  },
 
-export async function createOrder(data: CreateOrderRequest): Promise<PurchaseOrder> {
-  const response = await apiClient.post(`${BASE_PATH}/orders`, data)
-  return response.data.data
-}
+  updateOrder: async (id: string, payload: UpdateOrderInput): Promise<PurchaseOrder> => {
+    const response = await apiClient.patch<APIResponse<PurchaseOrder>>(`/purchasing/orders/${id}`, payload);
+    return response.data.data;
+  },
 
-export async function getOrders(
-  organizationId: string,
-  page: number = 1,
-  pageSize: number = 20,
-  status?: string,
-  supplierId?: string,
-  startDate?: string,
-  endDate?: string,
-  search?: string
-): Promise<PaginatedResponse<PurchaseOrder>> {
-  const response = await apiClient.get(`${BASE_PATH}/orders`, {
-    params: {
-      organization_id: organizationId,
-      page,
-      page_size: pageSize,
-      status,
-      supplier_id: supplierId,
-      start_date: startDate,
-      end_date: endDate,
-      search,
-    },
-  })
-  return response.data.data
-}
+  approveOrder: async (id: string): Promise<PurchaseOrder> => {
+    const response = await apiClient.post<APIResponse<PurchaseOrder>>(`/purchasing/orders/${id}/approve`);
+    return response.data.data;
+  },
 
-export async function getOrder(id: string): Promise<PurchaseOrder> {
-  const response = await apiClient.get(`${BASE_PATH}/orders/${id}`)
-  return response.data.data
-}
+  sendOrder: async (id: string): Promise<PurchaseOrder> => {
+    const response = await apiClient.post<APIResponse<PurchaseOrder>>(`/purchasing/orders/${id}/send`);
+    return response.data.data;
+  },
 
-export async function updateOrder(id: string, data: UpdateOrderRequest): Promise<PurchaseOrder> {
-  const response = await apiClient.patch(`${BASE_PATH}/orders/${id}`, data)
-  return response.data.data
-}
+  acknowledgeOrder: async (id: string): Promise<PurchaseOrder> => {
+    const response = await apiClient.post<APIResponse<PurchaseOrder>>(`/purchasing/orders/${id}/acknowledge`);
+    return response.data.data;
+  },
 
-export async function approveOrder(id: string, approvedBy: string): Promise<PurchaseOrder> {
-  const response = await apiClient.post(`${BASE_PATH}/orders/${id}/approve`, { approved_by: approvedBy })
-  return response.data.data
-}
+  cancelOrder: async (id: string): Promise<PurchaseOrder> => {
+    const response = await apiClient.post<APIResponse<PurchaseOrder>>(`/purchasing/orders/${id}/cancel`);
+    return response.data.data;
+  },
 
-export async function sendOrder(id: string): Promise<PurchaseOrder> {
-  const response = await apiClient.post(`${BASE_PATH}/orders/${id}/send`)
-  return response.data.data
-}
+  // Goods Receipts
+  createReceipt: async (orderId: string, payload: CreateReceiptInput): Promise<GoodsReceipt> => {
+    const response = await apiClient.post<APIResponse<GoodsReceipt>>(`/purchasing/orders/${orderId}/receipts`, payload);
+    return response.data.data;
+  },
 
-export async function acknowledgeOrder(id: string): Promise<PurchaseOrder> {
-  const response = await apiClient.post(`${BASE_PATH}/orders/${id}/acknowledge`)
-  return response.data.data
-}
+  getReceipts: async (params?: ReceiptFilterParams): Promise<PaginatedResponse<GoodsReceipt>> => {
+    const response = await apiClient.get<APIResponse<PaginatedResponse<GoodsReceipt>>>('/purchasing/receipts', { params });
+    return response.data.data;
+  },
 
-export async function cancelOrder(id: string): Promise<PurchaseOrder> {
-  const response = await apiClient.post(`${BASE_PATH}/orders/${id}/cancel`)
-  return response.data.data
-}
+  getReceipt: async (id: string): Promise<GoodsReceipt> => {
+    const response = await apiClient.get<APIResponse<GoodsReceipt>>(`/purchasing/receipts/${id}`);
+    return response.data.data;
+  },
 
-// ===== Receipt API Calls =====
+  // Purchase Returns
+  createReturn: async (orderId: string, payload: CreateReturnInput): Promise<PurchaseReturn> => {
+    const response = await apiClient.post<APIResponse<PurchaseReturn>>(`/purchasing/orders/${orderId}/returns`, payload);
+    return response.data.data;
+  },
 
-export async function createReceipt(orderId: string, data: CreateReceiptRequest): Promise<GoodsReceipt> {
-  const response = await apiClient.post(`${BASE_PATH}/orders/${orderId}/receipts`, data)
-  return response.data.data
-}
+  getReturns: async (params?: ReturnFilterParams): Promise<PaginatedResponse<PurchaseReturn>> => {
+    const response = await apiClient.get<APIResponse<PaginatedResponse<PurchaseReturn>>>('/purchasing/returns', { params });
+    return response.data.data;
+  },
 
-export async function getReceipts(
-  organizationId: string,
-  page: number = 1,
-  pageSize: number = 20,
-  status?: string,
-  orderId?: string,
-  warehouseId?: string
-): Promise<PaginatedResponse<GoodsReceipt>> {
-  const response = await apiClient.get(`${BASE_PATH}/receipts`, {
-    params: {
-      organization_id: organizationId,
-      page,
-      page_size: pageSize,
-      status,
-      order_id: orderId,
-      warehouse_id: warehouseId,
-    },
-  })
-  return response.data.data
-}
+  approveReturn: async (id: string): Promise<PurchaseReturn> => {
+    const response = await apiClient.post<APIResponse<PurchaseReturn>>(`/purchasing/returns/${id}/approve`);
+    return response.data.data;
+  },
 
-export async function getReceipt(id: string): Promise<GoodsReceipt> {
-  const response = await apiClient.get(`${BASE_PATH}/receipts/${id}`)
-  return response.data.data
-}
+  creditReturn: async (id: string): Promise<PurchaseReturn> => {
+    const response = await apiClient.post<APIResponse<PurchaseReturn>>(`/purchasing/returns/${id}/credit`);
+    return response.data.data;
+  },
 
-// ===== Return API Calls =====
-
-export async function createReturn(orderId: string, data: CreateReturnRequest): Promise<PurchaseReturn> {
-  const response = await apiClient.post(`${BASE_PATH}/orders/${orderId}/returns`, data)
-  return response.data.data
-}
-
-export async function getReturns(
-  organizationId: string,
-  page: number = 1,
-  pageSize: number = 20,
-  status?: string,
-  supplierId?: string,
-  orderId?: string
-): Promise<PaginatedResponse<PurchaseReturn>> {
-  const response = await apiClient.get(`${BASE_PATH}/returns`, {
-    params: {
-      organization_id: organizationId,
-      page,
-      page_size: pageSize,
-      status,
-      supplier_id: supplierId,
-      order_id: orderId,
-    },
-  })
-  return response.data.data
-}
-
-export async function approveReturn(id: string, approvedBy: string): Promise<PurchaseReturn> {
-  const response = await apiClient.post(`${BASE_PATH}/returns/${id}/approve`, { approved_by: approvedBy })
-  return response.data.data
-}
-
-export async function creditReturn(id: string): Promise<PurchaseReturn> {
-  const response = await apiClient.post(`${BASE_PATH}/returns/${id}/credit`)
-  return response.data.data
-}
+  // Metrics Summary
+  getSummary: async (): Promise<PurchasingSummary> => {
+    const response = await apiClient.get<APIResponse<PurchasingSummary>>('/purchasing/summary');
+    return response.data.data;
+  },
+};

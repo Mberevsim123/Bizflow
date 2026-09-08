@@ -1,6 +1,7 @@
 """OpenAI Provider Implementation."""
-from typing import Any, AsyncGenerator, Dict, List, Optional
 import json
+from json import JSONDecodeError
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -18,12 +19,22 @@ class OpenAIProvider(AIProvider):
         super().__init__(api_key=api_key, model=effective_model, **kwargs)
         self._client = None
 
+    def _require_api_key(self) -> None:
+        if not self.api_key:
+            raise ProviderExecutionException("OpenAI API key is required for provider execution.")
+
     def _get_client(self):
         """Lazy-load the AsyncOpenAI client."""
+        self._require_api_key()
         if self._client is None:
             try:
                 from openai import AsyncOpenAI
-                self._client = AsyncOpenAI(api_key=self.api_key)
+
+                self._client = AsyncOpenAI(
+                    api_key=self.api_key,
+                    timeout=getattr(settings, "ai_timeout", 60),
+                    max_retries=getattr(settings, "ai_max_retries", 3),
+                )
             except ImportError:
                 logger.error("openai package is not installed")
                 raise ProviderExecutionException("OpenAI SDK missing. Install via `pip install openai`.")
@@ -40,9 +51,12 @@ class OpenAIProvider(AIProvider):
             formatted.append({"role": "system", "content": system_prompt})
 
         for msg in messages:
+            content = str(msg.get("content", "") or "").strip()
+            if not content:
+                continue
             formatted.append({
                 "role": msg.get("role", "user"),
-                "content": msg.get("content", ""),
+                "content": content,
             })
         return formatted
 
@@ -50,17 +64,20 @@ class OpenAIProvider(AIProvider):
         """Converts tool schemas to OpenAI tool call signatures."""
         if not tools:
             return None
-        return [
-            {
+        formatted = []
+        for tool in tools:
+            name = str(tool.get("name", "")).strip()
+            if not name:
+                continue
+            formatted.append({
                 "type": "function",
                 "function": {
-                    "name": tool["name"],
+                    "name": name,
                     "description": tool.get("description", ""),
                     "parameters": tool.get("parameters", {}),
                 },
-            }
-            for tool in tools
-        ]
+            })
+        return formatted or None
 
     async def generate_response(
         self,
@@ -93,7 +110,12 @@ class OpenAIProvider(AIProvider):
             tool_calls_payload: List[ToolCallPayload] = []
             if message.tool_calls:
                 for tc in message.tool_calls:
-                    args = json.loads(tc.function.arguments) if tc.function.arguments else {}
+                    try:
+                        args = json.loads(tc.function.arguments) if tc.function.arguments else {}
+                    except JSONDecodeError as exc:
+                        raise ProviderExecutionException(
+                            f"OpenAI returned invalid JSON arguments for tool '{tc.function.name}'."
+                        ) from exc
                     tool_calls_payload.append(
                         ToolCallPayload(
                             id=tc.id,
@@ -128,6 +150,13 @@ class OpenAIProvider(AIProvider):
         **kwargs: Any,
     ) -> AsyncGenerator[str, None]:
         """Streams response tokens from OpenAI API."""
+        if tools:
+            logger.info(
+                "openai_stream_tools_ignored",
+                reason="Tool execution is not supported for streamed responses; use the non-streaming path.",
+                tool_count=len(tools),
+            )
+
         try:
             client = self._get_client()
             formatted_messages = self._format_messages(messages, system_prompt)

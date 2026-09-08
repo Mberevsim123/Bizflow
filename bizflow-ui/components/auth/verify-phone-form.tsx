@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef, Suspense } from "react"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useSearchParams, useRouter } from "next/navigation"
 import Link from "next/link"
@@ -38,7 +38,6 @@ function VerifyPhoneContent({ className }: VerifyPhoneFormProps) {
   const searchParams = useSearchParams()
   const router = useRouter()
   const [countdown, setCountdown] = useState(60)
-  const [canResend, setCanResend] = useState(false)
   const hasSentInitialCode = useRef(false)
 
   const phone = searchParams.get("phone") || searchParams.get("phoneNumber") || ""
@@ -47,12 +46,13 @@ function VerifyPhoneContent({ className }: VerifyPhoneFormProps) {
   const confirmVerificationMutation = useConfirmPhoneVerification()
 
   const form = useForm<ConfirmPhoneFormValues>({
-    resolver: zodResolver(confirmPhoneSchema),
+    resolver: zodResolver(confirmPhoneSchema as never) as never,
     defaultValues: {
       phone_number: phone,
       code: "",
     },
   })
+  const verificationCode = useWatch({ control: form.control, name: "code" }) || ""
 
   // Ensure form stays in sync if query param resolves late
   useEffect(() => {
@@ -72,22 +72,19 @@ function VerifyPhoneContent({ className }: VerifyPhoneFormProps) {
       hasSentInitialCode.current = true
       sendVerificationMutation.mutate({ phone_number: phone })
     }
-  }, [phone, router])
+  }, [phone, router, sendVerificationMutation])
 
   // Countdown timer logic
   useEffect(() => {
     let timer: NodeJS.Timeout
     if (countdown > 0) {
       timer = setTimeout(() => setCountdown((prev) => prev - 1), 1000)
-    } else {
-      setCanResend(true)
     }
     return () => clearTimeout(timer)
   }, [countdown])
 
   const handleResend = () => {
-    if (!canResend) return
-    setCanResend(false)
+    if (countdown > 0) return
     setCountdown(60)
     sendVerificationMutation.mutate({ phone_number: phone })
   }
@@ -200,7 +197,7 @@ function VerifyPhoneContent({ className }: VerifyPhoneFormProps) {
             <Button
               type="submit"
               className="w-full h-10 font-semibold shadow-md transition-all duration-200"
-              disabled={confirmVerificationMutation.isPending || form.watch("code").length < 4}
+                      disabled={confirmVerificationMutation.isPending || verificationCode.length < 4}
             >
               {confirmVerificationMutation.isPending ? (
                 <>
@@ -223,14 +220,14 @@ function VerifyPhoneContent({ className }: VerifyPhoneFormProps) {
                 size="sm"
                 className="text-xs text-muted-foreground hover:text-foreground"
                 onClick={handleResend}
-                disabled={!canResend || sendVerificationMutation.isPending}
+                disabled={countdown > 0 || sendVerificationMutation.isPending}
               >
                 {sendVerificationMutation.isPending ? (
                   <>
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                     Sending Code...
                   </>
-                ) : canResend ? (
+                ) : countdown === 0 ? (
                   <>
                     <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
                     Resend Code

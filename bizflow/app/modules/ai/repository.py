@@ -20,7 +20,6 @@ from app.modules.ai.enums import (
     ConversationStatus,
     FileProcessingStatus,
     MessageRole,
-    ToolExecutionStatus,
 )
 from app.modules.ai.models import (
     AIConfig,
@@ -52,6 +51,13 @@ def generate_default_title(content: Optional[str] = None) -> str:
 
 class ConversationRepository:
     """Repository for Conversation and Message database operations."""
+
+    SORT_COLUMNS = {
+        "created_at": Conversation.created_at,
+        "updated_at": Conversation.updated_at,
+        "last_message_at": Conversation.last_message_at,
+        "title": Conversation.title,
+    }
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -181,7 +187,7 @@ class ConversationRepository:
         count_stmt = select(func.count()).select_from(Conversation).where(and_(*conditions))
         total = await self._session.scalar(count_stmt) or 0
 
-        order_column = getattr(Conversation, sort_by, Conversation.updated_at)
+        order_column = self.SORT_COLUMNS.get(sort_by, Conversation.updated_at)
         order = order_column.desc() if sort_desc else order_column.asc()
 
         stmt = (
@@ -269,9 +275,13 @@ class ConversationRepository:
         offset: int = 0,
         role: Optional[MessageRole] = None,
         include_summaries: bool = True,
+        exclude_system: bool = False,
     ) -> Tuple[List[Message], int]:
-        """Get messages for a conversation with pagination."""
+        """Get messages for a conversation with filtering and pagination."""
         conditions = [Message.conversation_id == conversation_id]
+
+        if exclude_system:
+            conditions.append(Message.role != MessageRole.SYSTEM)
         if role:
             conditions.append(Message.role == role)
         if not include_summaries:
@@ -416,43 +426,111 @@ class ConversationRepository:
 
 
 class AIFileRepository:
-    """Repository for AIFile operations enforcing strict security scopes."""
+    """
+    Repository for AI file persistence and conversation attachments.
+
+    Enforces organization boundaries, user ownership, conversation ownership,
+    and idempotent conversation-file associations.
+    """
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    # -------------------------------------------------------------------------
+    # File persistence
+    # -------------------------------------------------------------------------
+
     async def create(self, **kwargs: Any) -> AIFile:
-        """Create a new file tracking record."""
+        """Create and flush a new AI file record."""
         ai_file = AIFile(**kwargs)
         self._session.add(ai_file)
         await self._session.flush()
-        logger.info("ai_file_created", file_id=str(ai_file.id), organization_id=str(ai_file.organization_id))
+
+        logger.info(
+            "ai_file_created",
+            file_id=str(ai_file.id),
+            organization_id=str(ai_file.organization_id),
+            user_id=str(ai_file.user_id),
+            scope=ai_file.scope.value,
+        )
         return ai_file
 
-    async def get_by_id(self, file_id: UUID, organization_id: Optional[UUID] = None) -> Optional[AIFile]:
-        """Retrieve a file by ID within tenant boundary."""
+    async def get_by_id(
+        self,
+        file_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[AIFile]:
+        """Retrieve a file by ID, optionally constrained to an organization."""
         stmt = select(AIFile).where(AIFile.id == file_id)
-        if organization_id:
+
+        if organization_id is not None:
             stmt = stmt.where(AIFile.organization_id == organization_id)
+
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, file_id: UUID, organization_id: Optional[UUID] = None) -> AIFile:
+    async def get_by_id_or_raise(
+        self,
+        file_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> AIFile:
         """Retrieve a file or raise ResourceNotFoundError."""
-        file_record = await self.get_by_id(file_id, organization_id)
-        if not file_record:
-            raise ResourceNotFoundError("AIFile", str(file_id))
-        return file_record
-
-    async def get_by_checksum(self, organization_id: UUID, checksum: str) -> Optional[AIFile]:
-        """Find duplicate file within the tenant organization by SHA-256 binary hash."""
-        stmt = select(AIFile).where(
-            AIFile.organization_id == organization_id,
-            AIFile.checksum == checksum,
-            AIFile.processing_status != FileProcessingStatus.FAILED,
+        ai_file = await self.get_by_id(
+            file_id=file_id,
+            organization_id=organization_id,
         )
+
+        if ai_file is None:
+            raise ResourceNotFoundError("AIFile", str(file_id))
+
+        return ai_file
+
+    # -------------------------------------------------------------------------
+    # Checksum and deduplication
+    # -------------------------------------------------------------------------
+
+    async def get_by_checksum(
+        self,
+        organization_id: UUID,
+        checksum: str,
+    ) -> Optional[AIFile]:
+        """Return the newest reusable file matching a tenant checksum."""
+        stmt = (
+            select(AIFile)
+            .where(
+                AIFile.organization_id == organization_id,
+                AIFile.checksum == checksum,
+                AIFile.processing_status != FileProcessingStatus.FAILED,
+            )
+            .order_by(AIFile.created_at.desc())
+            .limit(1)
+        )
+
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def list_by_checksum(
+        self,
+        organization_id: UUID,
+        checksum: str,
+    ) -> List[AIFile]:
+        """Return reusable checksum candidates within an organization."""
+        stmt = (
+            select(AIFile)
+            .where(
+                AIFile.organization_id == organization_id,
+                AIFile.checksum == checksum,
+                AIFile.processing_status != FileProcessingStatus.FAILED,
+            )
+            .order_by(AIFile.created_at.desc())
+        )
+
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    # -------------------------------------------------------------------------
+    # File listing
+    # -------------------------------------------------------------------------
 
     async def list_files(
         self,
@@ -463,40 +541,221 @@ class AIFileRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> Tuple[List[AIFile], int]:
-        """List files matching tenant security criteria."""
+        """List files matching tenant and optional ownership criteria."""
         conditions = [AIFile.organization_id == organization_id]
-        if scope:
+
+        if scope is not None:
             conditions.append(AIFile.scope == scope)
-        if user_id:
+
+        if user_id is not None:
             conditions.append(AIFile.user_id == user_id)
-        if status:
+
+        if status is not None:
             conditions.append(AIFile.processing_status == status)
 
-        count_stmt = select(func.count()).select_from(AIFile).where(and_(*conditions))
+        predicate = and_(*conditions)
+
+        count_stmt = (
+            select(func.count())
+            .select_from(AIFile)
+            .where(predicate)
+        )
         total = await self._session.scalar(count_stmt) or 0
 
         stmt = (
             select(AIFile)
-            .where(and_(*conditions))
+            .where(predicate)
+            .order_by(AIFile.created_at.desc())
             .offset(offset)
             .limit(limit)
-            .order_by(AIFile.created_at.desc())
         )
+
         result = await self._session.execute(stmt)
         return list(result.scalars().all()), total
 
-    async def attach_to_conversation(self, conversation_id: UUID, file_id: UUID) -> ConversationFile:
-        """Link an existing file to a conversation."""
-        assoc = ConversationFile(conversation_id=conversation_id, file_id=file_id)
-        self._session.add(assoc)
-        await self._session.flush()
-        return assoc
+    # -------------------------------------------------------------------------
+    # Conversation attachments
+    # -------------------------------------------------------------------------
+
+    async def get_conversation_link(
+        self,
+        conversation_id: UUID,
+        file_id: UUID,
+    ) -> Optional[ConversationFile]:
+        """Return an existing conversation-file association."""
+        stmt = select(ConversationFile).where(
+            ConversationFile.conversation_id == conversation_id,
+            ConversationFile.file_id == file_id,
+        )
+
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def is_attached_to_conversation(
+        self,
+        conversation_id: UUID,
+        file_id: UUID,
+    ) -> bool:
+        """Return whether a file is already attached to a conversation."""
+        stmt = (
+            select(ConversationFile.id)
+            .where(
+                ConversationFile.conversation_id == conversation_id,
+                ConversationFile.file_id == file_id,
+            )
+            .limit(1)
+        )
+
+        return await self._session.scalar(stmt) is not None
+
+    async def attach_to_conversation(
+        self,
+        conversation_id: UUID,
+        file_id: UUID,
+    ) -> ConversationFile:
+        """
+        Idempotently create a conversation-file association.
+
+        Authorization must be established before calling this persistence
+        primitive.
+        """
+        existing = await self.get_conversation_link(
+            conversation_id=conversation_id,
+            file_id=file_id,
+        )
+        if existing is not None:
+            return existing
+
+        association = ConversationFile(
+            conversation_id=conversation_id,
+            file_id=file_id,
+        )
+
+        try:
+            # Use a savepoint so a concurrent duplicate insert does not roll
+            # back the caller's surrounding transaction.
+            async with self._session.begin_nested():
+                self._session.add(association)
+                await self._session.flush()
+
+            logger.info(
+                "ai_file_attached_to_conversation",
+                conversation_id=str(conversation_id),
+                file_id=str(file_id),
+            )
+            return association
+
+        except IntegrityError:
+            # The unique constraint may have been satisfied concurrently.
+            existing = await self.get_conversation_link(
+                conversation_id=conversation_id,
+                file_id=file_id,
+            )
+            if existing is not None:
+                return existing
+
+            raise
+
+    async def attach_authorized_to_conversation(
+        self,
+        conversation_id: UUID,
+        file_id: UUID,
+        organization_id: UUID,
+        user_id: UUID,
+    ) -> ConversationFile:
+        """
+        Attach a conversation-scoped file after validating tenant and ownership.
+
+        Both the conversation and file must belong to the current organization
+        and user. The file must also be intended for conversation use.
+        """
+        # Validate conversation and ownership in one query.
+        conversation_stmt = (
+            select(Conversation.id)
+            .where(
+                Conversation.id == conversation_id,
+                Conversation.organization_id == organization_id,
+                Conversation.user_id == user_id,
+                Conversation.status != ConversationStatus.DELETED,
+            )
+            .limit(1)
+        )
+
+        if await self._session.scalar(conversation_stmt) is None:
+            # Return not-found rather than exposing another user's resource.
+            raise ResourceNotFoundError("Conversation", str(conversation_id))
+
+        # Validate file tenant, ownership, scope, and usable processing state
+        # in one query to avoid loading an unauthorized record.
+        file_stmt = (
+            select(AIFile.id)
+            .where(
+                AIFile.id == file_id,
+                AIFile.organization_id == organization_id,
+                AIFile.user_id == user_id,
+                AIFile.scope == AIFileScope.CONVERSATION,
+                AIFile.processing_status != FileProcessingStatus.FAILED,
+            )
+            .limit(1)
+        )
+
+        if await self._session.scalar(file_stmt) is None:
+            raise ResourceNotFoundError("AIFile", str(file_id))
+
+        return await self.attach_to_conversation(
+            conversation_id=conversation_id,
+            file_id=file_id,
+        )
+
+    async def list_conversation_files(
+        self,
+        conversation_id: UUID,
+        organization_id: UUID,
+        user_id: UUID,
+    ) -> List[AIFile]:
+        """List files securely attached to a user's conversation."""
+        stmt = (
+            select(AIFile)
+            .join(
+                ConversationFile,
+                ConversationFile.file_id == AIFile.id,
+            )
+            .join(
+                Conversation,
+                Conversation.id == ConversationFile.conversation_id,
+            )
+            .where(
+                Conversation.id == conversation_id,
+                Conversation.organization_id == organization_id,
+                Conversation.user_id == user_id,
+                Conversation.status != ConversationStatus.DELETED,
+                AIFile.organization_id == organization_id,
+                AIFile.user_id == user_id,
+                AIFile.scope == AIFileScope.CONVERSATION,
+            )
+            .order_by(ConversationFile.created_at.asc())
+        )
+
+        result = await self._session.execute(stmt)
+        return list(result.scalars().unique().all())
+
+    # -------------------------------------------------------------------------
+    # Deletion
+    # -------------------------------------------------------------------------
 
     async def delete(self, ai_file: AIFile) -> None:
-        """Delete an AI file entity."""
+        """Delete an AI file record and flush the transaction."""
+        file_id = ai_file.id
+        organization_id = ai_file.organization_id
+
         await self._session.delete(ai_file)
         await self._session.flush()
-        logger.info("ai_file_deleted", file_id=str(ai_file.id))
+
+        logger.info(
+            "ai_file_deleted",
+            file_id=str(file_id),
+            organization_id=str(organization_id),
+        )
 
 
 # ============================================================================
@@ -525,6 +784,13 @@ class AIKnowledgeBaseRepository:
             stmt = stmt.where(AIKnowledgeBase.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_by_id_or_raise(self, kb_id: UUID, organization_id: Optional[UUID] = None) -> AIKnowledgeBase:
+        """Retrieve a knowledge base within tenant scope or raise."""
+        kb = await self.get_by_id(kb_id, organization_id)
+        if kb is None:
+            raise ResourceNotFoundError("AIKnowledgeBase", str(kb_id))
+        return kb
 
     async def list_by_organization(self, organization_id: UUID) -> List[AIKnowledgeBase]:
         """List active knowledge bases for an organization."""
@@ -559,13 +825,24 @@ class AIFileChunkRepository:
         await self._session.flush()
         return records
 
-    async def get_by_file_id(self, file_id: UUID) -> List[AIFileChunk]:
+    async def get_by_file_id(
+        self,
+        file_id: UUID,
+        organization_id: Optional[UUID] = None,
+        limit: Optional[int] = None,
+    ) -> List[AIFileChunk]:
         """Get all chunks associated with a file."""
+        conditions = [AIFileChunk.file_id == file_id]
+        if organization_id:
+            conditions.append(AIFileChunk.organization_id == organization_id)
+
         stmt = (
             select(AIFileChunk)
-            .where(AIFileChunk.file_id == file_id)
+            .where(and_(*conditions))
             .order_by(AIFileChunk.chunk_index.asc())
         )
+        if limit:
+            stmt = stmt.limit(limit)
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 

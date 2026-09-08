@@ -5,14 +5,14 @@ Provides data access operations for billing entities with optimized queries.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from decimal import Decimal
 from typing import Any, Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.common.utils import utc_now
 from app.core.exceptions import ResourceNotFoundError
 from app.core.logging import get_logger
 from app.modules.billing.models import (
@@ -20,12 +20,10 @@ from app.modules.billing.models import (
     Subscription,
     SubscriptionUsage,
     BillingInvoice,
-    BillingInvoiceItem,
     Payment,
 )
 from app.modules.billing.enums import (
     SubscriptionStatus,
-    BillingPeriod,
     InvoiceStatus,
     PaymentStatus,
 )
@@ -48,22 +46,39 @@ class SubscriptionPlanRepository:
         logger.info("subscription_plan_created", plan_id=str(plan.id))
         return plan
 
-    async def get_by_id(self, plan_id: UUID) -> Optional[SubscriptionPlan]:
-        """Get a plan by ID."""
+    async def get_by_id(
+        self,
+        plan_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SubscriptionPlan]:
+        """Get a plan by ID with optional tenant scope."""
         stmt = select(SubscriptionPlan).where(SubscriptionPlan.id == plan_id)
+        if organization_id:
+            stmt = stmt.where(SubscriptionPlan.organization_id == organization_id)
+        stmt = stmt.options(selectinload(SubscriptionPlan.plan_features))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, plan_id: UUID) -> SubscriptionPlan:
+    async def get_by_id_or_raise(
+        self,
+        plan_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> SubscriptionPlan:
         """Get a plan by ID or raise ResourceNotFoundError."""
-        plan = await self.get_by_id(plan_id)
+        plan = await self.get_by_id(plan_id, organization_id)
         if plan is None:
             raise ResourceNotFoundError("SubscriptionPlan", str(plan_id))
         return plan
 
-    async def get_by_slug(self, slug: str) -> Optional[SubscriptionPlan]:
-        """Get a plan by slug."""
+    async def get_by_slug(
+        self,
+        slug: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SubscriptionPlan]:
+        """Get a plan by slug with optional tenant scope."""
         stmt = select(SubscriptionPlan).where(SubscriptionPlan.slug == slug)
+        if organization_id:
+            stmt = stmt.where(SubscriptionPlan.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -137,27 +152,44 @@ class SubscriptionRepository:
         logger.info("subscription_created", subscription_id=str(subscription.id))
         return subscription
 
-    async def get_by_id(self, subscription_id: UUID) -> Optional[Subscription]:
-        """Get a subscription by ID."""
+    async def get_by_id(
+        self,
+        subscription_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Subscription]:
+        """Get a subscription by ID with optional tenant scope."""
         stmt = select(Subscription).where(Subscription.id == subscription_id)
+        if organization_id:
+            stmt = stmt.where(Subscription.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(Subscription.plan),
+            selectinload(Subscription.customer),
+            selectinload(Subscription.usage),
+            selectinload(Subscription.invoices),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, subscription_id: UUID) -> Subscription:
+    async def get_by_id_or_raise(
+        self,
+        subscription_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Subscription:
         """Get a subscription by ID or raise ResourceNotFoundError."""
-        subscription = await self.get_by_id(subscription_id)
+        subscription = await self.get_by_id(subscription_id, organization_id)
         if subscription is None:
             raise ResourceNotFoundError("Subscription", str(subscription_id))
         return subscription
 
     async def get_by_customer(
         self,
+        organization_id: UUID,
         customer_id: UUID,
         limit: int = 100,
         offset: int = 0,
     ) -> Tuple[list[Subscription], int]:
         """Get subscriptions for a customer."""
-        conditions = [Subscription.customer_id == customer_id]
+        conditions = [Subscription.organization_id == organization_id, Subscription.customer_id == customer_id]
 
         count_stmt = select(func.count()).select_from(Subscription).where(and_(*conditions))
         total = await self._session.scalar(count_stmt) or 0
@@ -173,15 +205,22 @@ class SubscriptionRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all()), total
 
-    async def get_active_by_customer(self, customer_id: UUID) -> Optional[Subscription]:
-        """Get active subscription for a customer."""
+    async def get_active_by_customer(
+        self,
+        customer_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Subscription]:
+        """Get active subscription for a customer with optional tenant scope."""
         stmt = select(Subscription).where(
             Subscription.customer_id == customer_id,
             Subscription.status.in_([
                 SubscriptionStatus.ACTIVE,
                 SubscriptionStatus.TRIALING,
             ]),
-        ).order_by(Subscription.created_at.desc())
+        )
+        if organization_id:
+            stmt = stmt.where(Subscription.organization_id == organization_id)
+        stmt = stmt.order_by(Subscription.created_at.desc())
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -223,7 +262,7 @@ class SubscriptionRepository:
 
     async def get_expiring_soon(self, days: int = 7) -> list[Subscription]:
         """Get subscriptions expiring soon."""
-        now = datetime.utcnow()
+        now = utc_now()
         cutoff = now + timedelta(days=days)
         stmt = select(Subscription).where(
             Subscription.status == SubscriptionStatus.ACTIVE,
@@ -235,7 +274,6 @@ class SubscriptionRepository:
 
     async def get_past_due(self) -> list[Subscription]:
         """Get past due subscriptions."""
-        now = datetime.utcnow()
         stmt = select(Subscription).where(
             Subscription.status == SubscriptionStatus.PAST_DUE,
         )
@@ -272,9 +310,15 @@ class SubscriptionUsageRepository:
         await self._session.flush()
         return usage
 
-    async def get_by_id(self, usage_id: UUID) -> Optional[SubscriptionUsage]:
-        """Get a usage record by ID."""
+    async def get_by_id(
+        self,
+        usage_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[SubscriptionUsage]:
+        """Get a usage record by ID with optional subscription tenant scope."""
         stmt = select(SubscriptionUsage).where(SubscriptionUsage.id == usage_id)
+        if organization_id:
+            stmt = stmt.join(Subscription).where(Subscription.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -332,7 +376,7 @@ class SubscriptionUsageRepository:
     ) -> SubscriptionUsage:
         """Increment usage for a metric."""
         if period_start is None:
-            period_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            period_start = utc_now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         if period_end is None:
             period_end = (period_start + timedelta(days=30)).replace(
                 hour=23, minute=59, second=59, microsecond=999999
@@ -386,36 +430,59 @@ class BillingInvoiceRepository:
         logger.info("billing_invoice_created", invoice_id=str(invoice.id))
         return invoice
 
-    async def get_by_id(self, invoice_id: UUID) -> Optional[BillingInvoice]:
-        """Get an invoice by ID."""
+    async def get_by_id(
+        self,
+        invoice_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[BillingInvoice]:
+        """Get an invoice by ID with optional tenant scope."""
         stmt = select(BillingInvoice).where(BillingInvoice.id == invoice_id)
+        if organization_id:
+            stmt = stmt.where(BillingInvoice.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(BillingInvoice.items),
+            selectinload(BillingInvoice.customer),
+            selectinload(BillingInvoice.subscription),
+            selectinload(BillingInvoice.payments),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, invoice_id: UUID) -> BillingInvoice:
+    async def get_by_id_or_raise(
+        self,
+        invoice_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> BillingInvoice:
         """Get an invoice by ID or raise ResourceNotFoundError."""
-        invoice = await self.get_by_id(invoice_id)
+        invoice = await self.get_by_id(invoice_id, organization_id)
         if invoice is None:
             raise ResourceNotFoundError("BillingInvoice", str(invoice_id))
         return invoice
 
-    async def get_by_number(self, invoice_number: str) -> Optional[BillingInvoice]:
-        """Get an invoice by number."""
+    async def get_by_number(
+        self,
+        invoice_number: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[BillingInvoice]:
+        """Get an invoice by number with optional tenant scope."""
         stmt = select(BillingInvoice).where(
             BillingInvoice.invoice_number == invoice_number
         )
+        if organization_id:
+            stmt = stmt.where(BillingInvoice.organization_id == organization_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
     async def get_by_customer(
         self,
+        organization_id: UUID,
         customer_id: UUID,
         limit: int = 100,
         offset: int = 0,
         include_paid: bool = False,
     ) -> Tuple[list[BillingInvoice], int]:
         """Get invoices for a customer."""
-        conditions = [BillingInvoice.customer_id == customer_id]
+        conditions = [BillingInvoice.organization_id == organization_id, BillingInvoice.customer_id == customer_id]
         if not include_paid:
             conditions.append(BillingInvoice.status != InvoiceStatus.PAID)
 
@@ -478,7 +545,7 @@ class BillingInvoiceRepository:
 
     async def get_overdue(self, organization_id: UUID) -> list[BillingInvoice]:
         """Get overdue invoices."""
-        now = datetime.utcnow()
+        now = utc_now()
         stmt = select(BillingInvoice).where(
             BillingInvoice.organization_id == organization_id,
             BillingInvoice.due_date < now,
@@ -515,24 +582,46 @@ class PaymentRepository:
         logger.info("payment_created", payment_id=str(payment.id))
         return payment
 
-    async def get_by_id(self, payment_id: UUID) -> Optional[Payment]:
-        """Get a payment by ID."""
+    async def get_by_id(
+        self,
+        payment_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Payment]:
+        """Get a payment by ID with optional tenant scope."""
         stmt = select(Payment).where(Payment.id == payment_id)
+        if organization_id:
+            stmt = stmt.where(Payment.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(Payment.customer),
+            selectinload(Payment.invoice),
+            selectinload(Payment.subscription),
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_id_or_raise(self, payment_id: UUID) -> Payment:
+    async def get_by_id_or_raise(
+        self,
+        payment_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Payment:
         """Get a payment by ID or raise ResourceNotFoundError."""
-        payment = await self.get_by_id(payment_id)
+        payment = await self.get_by_id(payment_id, organization_id)
         if payment is None:
             raise ResourceNotFoundError("Payment", str(payment_id))
         return payment
 
-    async def get_by_invoice(self, invoice_id: UUID) -> list[Payment]:
-        """Get payments for an invoice."""
+    async def get_by_invoice(
+        self,
+        invoice_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> list[Payment]:
+        """Get payments for an invoice with optional tenant scope."""
         stmt = select(Payment).where(
             Payment.invoice_id == invoice_id,
-        ).order_by(Payment.payment_date.desc())
+        )
+        if organization_id:
+            stmt = stmt.where(Payment.organization_id == organization_id)
+        stmt = stmt.order_by(Payment.payment_date.desc())
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
@@ -543,6 +632,8 @@ class PaymentRepository:
         offset: int = 0,
         status: Optional[PaymentStatus] = None,
         customer_id: Optional[UUID] = None,
+        invoice_id: Optional[UUID] = None,
+        subscription_id: Optional[UUID] = None,
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
     ) -> Tuple[list[Payment], int]:
@@ -553,6 +644,10 @@ class PaymentRepository:
             conditions.append(Payment.status == status)
         if customer_id:
             conditions.append(Payment.customer_id == customer_id)
+        if invoice_id:
+            conditions.append(Payment.invoice_id == invoice_id)
+        if subscription_id:
+            conditions.append(Payment.subscription_id == subscription_id)
         if start_date:
             conditions.append(Payment.payment_date >= start_date)
         if end_date:

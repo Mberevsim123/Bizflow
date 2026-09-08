@@ -27,8 +27,15 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    verify_password,
 )
-from app.modules.identity.models import User, UserSession, normalize_email, normalize_phone
+from app.modules.identity.models import (
+    User,
+    UserSession,
+    normalize_email,
+    normalize_phone,
+    validate_password_strength,
+)
 from app.modules.identity.repository import UserRepository, UserSessionRepository
 
 logger = get_logger(__name__)
@@ -53,6 +60,7 @@ class IdentityService:
         """Register a new user with normalized email or phone number."""
         norm_email = normalize_email(email)
         norm_phone = normalize_phone(phone_number)
+        self._validate_password(password)
 
         if not norm_email and not norm_phone:
             raise ValidationError("Either a valid email or phone_number must be provided")
@@ -167,6 +175,9 @@ class IdentityService:
         session = await self.session_repo.get_by_refresh_token_id(refresh_token_id)
         if session is None or not session.is_valid():
             raise UnauthorizedError("Session is invalid or expired")
+        if not verify_password(refresh_token, session.refresh_token_hash):
+            await self.session_repo.revoke_by_id(session.id, reason="Refresh token hash mismatch")
+            raise UnauthorizedError("Session is invalid or expired")
 
         # Retrieve and validate user
         user = await self.user_repo.get_by_id(user_id)
@@ -231,6 +242,7 @@ class IdentityService:
     ) -> None:
         """Change password and transactionally revoke all user sessions."""
         user = await self.user_repo.get_by_id_or_raise(user_id)
+        self._validate_password(new_password)
 
         if not user.verify_password(current_password):
             raise UnauthorizedError("Current password is incorrect")
@@ -244,6 +256,59 @@ class IdentityService:
         )
         await self.session.flush()
         logger.info("password_changed", user_id=str(user_id))
+
+    async def create_password_reset_token(self, identifier: str) -> str | None:
+        """Create a short-lived password reset token without revealing account existence.
+
+        Delivery is intentionally left to the caller/integration layer. The service
+        returns a token only in development so local flows remain testable without
+        email/SMS infrastructure.
+        """
+        user = await self.user_repo.get_by_identifier(identifier)
+        if user is None or user.is_deleted():
+            return None
+
+        logger.info("password_reset_requested", user_id=str(user.id))
+        if not settings.is_development:
+            return None
+
+        return create_access_token(
+            subject=user.id,
+            expires_delta=timedelta(minutes=30),
+            extra_claims={"type": "password_reset"},
+        )
+
+    async def reset_password_with_token(self, token: str, new_password: str) -> None:
+        """Reset a password from a signed password-reset token and revoke sessions."""
+        try:
+            payload = decode_token(token)
+        except JWTError as exc:
+            raise ValidationError("Invalid or expired password reset token") from exc
+
+        if payload.get("type") != "password_reset":
+            raise ValidationError("Invalid token type")
+
+        user_id_str = payload.get("sub")
+        if not user_id_str:
+            raise ValidationError("Malformed token subject")
+
+        try:
+            user_id = UUID(user_id_str)
+        except ValueError as exc:
+            raise ValidationError("Malformed token subject") from exc
+
+        user = await self.user_repo.get_by_id_or_raise(user_id)
+        self._validate_password(new_password)
+        if not user.can_login():
+            raise UnauthorizedError("User account inactive or deleted")
+
+        user.change_password(new_password)
+        await self.session_repo.revoke_all_by_user_id(
+            user_id=user_id,
+            reason="Password reset - security invalidation",
+        )
+        await self.session.flush()
+        logger.info("password_reset_completed", user_id=str(user_id))
 
     async def send_phone_verification_code(
         self,
@@ -379,6 +444,13 @@ class IdentityService:
         )
 
         return access_token, refresh_token, refresh_token_id
+
+    def _validate_password(self, password: str) -> None:
+        """Raise BizFlow validation errors for password policy failures."""
+        try:
+            validate_password_strength(password)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
 
     async def _create_user_session(
         self,

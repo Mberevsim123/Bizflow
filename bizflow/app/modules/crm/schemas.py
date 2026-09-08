@@ -520,6 +520,24 @@ class CommunicationCreateRequest(BaseModel):
         return self
 
 
+class CommunicationUpdateRequest(BaseModel):
+    """Communication update request schema.
+
+    Parent resource links are intentionally immutable through this endpoint.
+    Re-parenting a CRM communication is an audit-sensitive action and should
+    use a dedicated workflow if the business decides to support it.
+    """
+
+    communication_type: Optional[CommunicationType] = Field(None, description="Type of communication")
+    direction: Optional[CommunicationDirection] = Field(None, description="Communication direction")
+    subject: Optional[str] = Field(None, max_length=255, description="Subject line")
+    content: Optional[str] = Field(None, max_length=5000, description="Communication content")
+    scheduled_at: Optional[datetime] = Field(None, description="Scheduled date/time")
+    occurred_at: Optional[datetime] = Field(None, description="Actual occurrence date/time")
+    duration: Optional[int] = Field(None, ge=0, description="Duration in minutes")
+    metadata_: Optional[dict[str, Any]] = Field(None, description="Additional metadata")
+
+
 class CommunicationResponse(BaseModel):
     """Communication response schema."""
 

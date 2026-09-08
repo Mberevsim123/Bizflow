@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ResourceNotFoundError, ValidationError
 from app.core.logging import get_logger
+from app.common.utils import utc_now
 from app.modules.analytics.models import (
     AnalyticsReport,
     ReportSchedule,
@@ -43,7 +44,6 @@ from app.modules.analytics.repository import (
     DashboardWidgetRepository,
 )
 from app.modules.analytics.enums import (
-    ReportStatus,
     ReportFormat,
     ReportFrequency,
     WidgetType,
@@ -52,7 +52,6 @@ from app.modules.sales.repository import SalesOrderRepository
 from app.modules.inventory.repository import StockBalanceRepository
 from app.modules.crm.repository import CustomerRepository
 from app.modules.finance.repository import ReceivableRepository, PayableRepository
-from app.modules.catalog.repository import ProductRepository
 
 logger = get_logger(__name__)
 
@@ -75,7 +74,6 @@ class AnalyticsService:
         self._customer_repo = CustomerRepository(session)
         self._receivable_repo = ReceivableRepository(session)
         self._payable_repo = PayableRepository(session)
-        self._product_repo = ProductRepository(session)
 
     # ===== Domain Validation (tenant data integrity — NOT authorization) =====
 
@@ -95,36 +93,50 @@ class AnalyticsService:
 
     # ===== Analytics Data =====
 
+    @staticmethod
+    def _resolve_date_range(
+        period: str,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> tuple[datetime, datetime]:
+        """Resolve analytics period into an inclusive date range."""
+        valid_periods = {"today", "yesterday", "week", "month", "quarter", "year"}
+        if period not in valid_periods:
+            raise ValidationError(f"Invalid analytics period '{period}'")
+
+        resolved_end = end_date or utc_now()
+        resolved_start = start_date
+        if resolved_start is None:
+            if period == "today":
+                resolved_start = resolved_end.replace(hour=0, minute=0, second=0, microsecond=0)
+            elif period == "yesterday":
+                resolved_start = (resolved_end - timedelta(days=1)).replace(
+                    hour=0, minute=0, second=0, microsecond=0
+                )
+                resolved_end = resolved_start + timedelta(days=1)
+            elif period == "week":
+                resolved_start = resolved_end - timedelta(days=7)
+            elif period == "month":
+                resolved_start = resolved_end - timedelta(days=30)
+            elif period == "quarter":
+                resolved_start = resolved_end - timedelta(days=90)
+            else:
+                resolved_start = resolved_end - timedelta(days=365)
+
+        if resolved_end <= resolved_start:
+            raise ValidationError("end_date must be after start_date")
+        return resolved_start, resolved_end
+
     async def get_sales_analytics(
         self,
         organization_id: UUID,
-        user_id: UUID,
+        user_id: UUID | None,
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
         period: str = "month",
     ) -> dict[str, Any]:
         """Get sales analytics."""
-        # Set date range
-        if not end_date:
-            end_date = datetime.utcnow()
-        if not start_date:
-            if period == "today":
-                start_date = end_date.replace(hour=0, minute=0, second=0, microsecond=0)
-            elif period == "yesterday":
-                start_date = (end_date - timedelta(days=1)).replace(
-                    hour=0, minute=0, second=0, microsecond=0
-                )
-                end_date = start_date + timedelta(days=1)
-            elif period == "week":
-                start_date = end_date - timedelta(days=7)
-            elif period == "month":
-                start_date = end_date - timedelta(days=30)
-            elif period == "quarter":
-                start_date = end_date - timedelta(days=90)
-            elif period == "year":
-                start_date = end_date - timedelta(days=365)
-            else:
-                start_date = end_date - timedelta(days=30)
+        start_date, end_date = self._resolve_date_range(period, start_date, end_date)
 
         # Get orders in date range
         orders, total_orders = await self._sales_repo.get_by_organization(
@@ -211,7 +223,7 @@ class AnalyticsService:
     async def get_inventory_analytics(
         self,
         organization_id: UUID,
-        user_id: UUID,
+        user_id: UUID | None,
         warehouse_id: Optional[UUID] = None,
     ) -> dict[str, Any]:
         """Get inventory analytics."""
@@ -219,6 +231,7 @@ class AnalyticsService:
         if warehouse_id:
             balances, total = await self._stock_repo.get_by_warehouse(
                 warehouse_id=warehouse_id,
+                organization_id=organization_id,
                 limit=1000,
             )
         else:
@@ -256,26 +269,18 @@ class AnalyticsService:
             "days_of_inventory": 0.0,
             "top_moving_products": [],
             "slow_moving_products": [],
-            "period_start": datetime.utcnow().isoformat(),
-            "period_end": datetime.utcnow().isoformat(),
+            "period_start": utc_now().isoformat(),
+            "period_end": utc_now().isoformat(),
         }
 
     async def get_customer_analytics(
         self,
         organization_id: UUID,
-        user_id: UUID,
+        user_id: UUID | None,
         period: str = "month",
     ) -> dict[str, Any]:
         """Get customer analytics."""
-        end_date = datetime.utcnow()
-        if period == "month":
-            start_date = end_date - timedelta(days=30)
-        elif period == "quarter":
-            start_date = end_date - timedelta(days=90)
-        elif period == "year":
-            start_date = end_date - timedelta(days=365)
-        else:
-            start_date = end_date - timedelta(days=30)
+        start_date, end_date = self._resolve_date_range(period)
 
         # Get customers
         customers, total = await self._customer_repo.get_by_organization(
@@ -311,19 +316,11 @@ class AnalyticsService:
     async def get_financial_analytics(
         self,
         organization_id: UUID,
-        user_id: UUID,
+        user_id: UUID | None,
         period: str = "month",
     ) -> dict[str, Any]:
         """Get financial analytics."""
-        end_date = datetime.utcnow()
-        if period == "month":
-            start_date = end_date - timedelta(days=30)
-        elif period == "quarter":
-            start_date = end_date - timedelta(days=90)
-        elif period == "year":
-            start_date = end_date - timedelta(days=365)
-        else:
-            start_date = end_date - timedelta(days=30)
+        start_date, end_date = self._resolve_date_range(period)
 
         # Get receivables
         receivables, _ = await self._receivable_repo.get_by_organization(
@@ -375,6 +372,9 @@ class AnalyticsService:
         **kwargs: Any,
     ) -> AnalyticsReport:
         """Create a new report."""
+        if report_type not in {"sales", "inventory", "customer", "financial"}:
+            raise ValidationError("Unsupported analytics report type")
+
         report = await self._report_repo.create(
             organization_id=organization_id,
             name=name,
@@ -399,9 +399,7 @@ class AnalyticsService:
         organization_id: UUID,
     ) -> AnalyticsReport:
         """Get a report by ID."""
-        report = await self._report_repo.get_by_id_or_raise(report_id)
-        self._ensure_belongs_to_organization(report.organization_id, organization_id)
-        return report
+        return await self._report_repo.get_by_id_or_raise(report_id, organization_id)
 
     async def get_reports(
         self,
@@ -427,8 +425,7 @@ class AnalyticsService:
         updates: dict[str, Any],
     ) -> AnalyticsReport:
         """Update a report."""
-        report = await self._report_repo.get_by_id_or_raise(report_id)
-        self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        report = await self._report_repo.get_by_id_or_raise(report_id, organization_id)
 
         report = await self._report_repo.update(report, **updates)
 
@@ -447,8 +444,7 @@ class AnalyticsService:
         user_id: UUID,
     ) -> None:
         """Delete a report."""
-        report = await self._report_repo.get_by_id_or_raise(report_id)
-        self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        report = await self._report_repo.get_by_id_or_raise(report_id, organization_id)
 
         await self._report_repo.delete(report)
 
@@ -471,8 +467,7 @@ class AnalyticsService:
         request/Access boundary entirely (there is no actor to
         authorize) rather than as a proxy for skipping authorization.
         """
-        report = await self._report_repo.get_by_id_or_raise(report_id)
-        self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        report = await self._report_repo.get_by_id_or_raise(report_id, organization_id)
 
         # Generate report data based on type
         if report.type == "sales":
@@ -500,7 +495,7 @@ class AnalyticsService:
                 **report.config,
             )
         else:
-            data = {"message": "Report type not implemented"}
+            raise ValidationError("Unsupported analytics report type")
 
         report.complete(data)
         await self._session.flush()
@@ -523,6 +518,7 @@ class AnalyticsService:
         **kwargs: Any,
     ) -> AnalyticsDashboard:
         """Create a new dashboard."""
+        kwargs.setdefault("layout", {})
         # If this is default, clear other defaults
         if kwargs.get("is_default"):
             default = await self._dashboard_repo.get_default(organization_id)
@@ -550,9 +546,7 @@ class AnalyticsService:
         organization_id: UUID,
     ) -> AnalyticsDashboard:
         """Get a dashboard by ID."""
-        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id)
-        self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
-        return dashboard
+        return await self._dashboard_repo.get_by_id_or_raise(dashboard_id, organization_id)
 
     async def get_dashboards(
         self,
@@ -576,9 +570,12 @@ class AnalyticsService:
         updates: dict[str, Any],
     ) -> AnalyticsDashboard:
         """Update a dashboard."""
-        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id)
-        self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
+        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id, organization_id)
 
+        if updates.get("is_default"):
+            default = await self._dashboard_repo.get_default(organization_id)
+            if default and default.id != dashboard.id:
+                await self._dashboard_repo.update(default, is_default=False)
         dashboard = await self._dashboard_repo.update(dashboard, **updates)
 
         logger.info(
@@ -596,8 +593,7 @@ class AnalyticsService:
         user_id: UUID,
     ) -> None:
         """Delete a dashboard."""
-        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id)
-        self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
+        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id, organization_id)
 
         await self._dashboard_repo.delete(dashboard)
 
@@ -618,8 +614,10 @@ class AnalyticsService:
         **kwargs: Any,
     ) -> DashboardWidget:
         """Add a widget to a dashboard."""
-        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id)
-        self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
+        await self._dashboard_repo.get_by_id_or_raise(dashboard_id, organization_id)
+
+        kwargs.setdefault("position", {"x": 0, "y": 0})
+        kwargs.setdefault("size", {"width": 6, "height": 4})
 
         widget = await self._widget_repo.create(
             dashboard_id=dashboard_id,
@@ -646,11 +644,7 @@ class AnalyticsService:
         updates: dict[str, Any],
     ) -> DashboardWidget:
         """Update a widget."""
-        widget = await self._widget_repo.get_by_id_or_raise(widget_id)
-
-        dashboard = await self._dashboard_repo.get_by_id(widget.dashboard_id)
-        if dashboard:
-            self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
+        widget = await self._widget_repo.get_by_id_or_raise(widget_id, organization_id)
 
         widget = await self._widget_repo.update(widget, **updates)
 
@@ -669,11 +663,7 @@ class AnalyticsService:
         user_id: UUID,
     ) -> None:
         """Delete a widget from a dashboard."""
-        widget = await self._widget_repo.get_by_id_or_raise(widget_id)
-
-        dashboard = await self._dashboard_repo.get_by_id(widget.dashboard_id)
-        if dashboard:
-            self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
+        widget = await self._widget_repo.get_by_id_or_raise(widget_id, organization_id)
 
         await self._widget_repo.delete(widget)
 
@@ -691,10 +681,14 @@ class AnalyticsService:
         widget_order: list[UUID],
     ) -> None:
         """Reorder widgets in a dashboard."""
-        dashboard = await self._dashboard_repo.get_by_id_or_raise(dashboard_id)
-        self._ensure_belongs_to_organization(dashboard.organization_id, organization_id)
+        await self._dashboard_repo.get_by_id_or_raise(dashboard_id, organization_id)
+        existing_widgets = await self._widget_repo.get_by_dashboard(dashboard_id, organization_id)
+        existing_ids = {widget.id for widget in existing_widgets}
+        requested_ids = set(widget_order)
+        if requested_ids != existing_ids:
+            raise ValidationError("Widget order must include every widget in this dashboard exactly once")
 
-        await self._widget_repo.reorder(dashboard_id, widget_order)
+        await self._widget_repo.reorder(dashboard_id, widget_order, organization_id)
 
         logger.info(
             "dashboard_widgets_reordered",
@@ -714,8 +708,7 @@ class AnalyticsService:
         **kwargs: Any,
     ) -> ReportSchedule:
         """Create a report schedule."""
-        report = await self._report_repo.get_by_id_or_raise(report_id)
-        self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        await self._report_repo.get_by_id_or_raise(report_id, organization_id)
 
         schedule = await self._schedule_repo.create(
             report_id=report_id,
@@ -741,10 +734,7 @@ class AnalyticsService:
         updates: dict[str, Any],
     ) -> ReportSchedule:
         """Update a report schedule."""
-        schedule = await self._schedule_repo.get_by_id_or_raise(schedule_id)
-        report = await self._report_repo.get_by_id(schedule.report_id)
-        if report:
-            self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        schedule = await self._schedule_repo.get_by_id_or_raise(schedule_id, organization_id)
 
         schedule = await self._schedule_repo.update(schedule, **updates)
 
@@ -763,10 +753,7 @@ class AnalyticsService:
         user_id: UUID,
     ) -> None:
         """Delete a report schedule."""
-        schedule = await self._schedule_repo.get_by_id_or_raise(schedule_id)
-        report = await self._report_repo.get_by_id(schedule.report_id)
-        if report:
-            self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        schedule = await self._schedule_repo.get_by_id_or_raise(schedule_id, organization_id)
 
         await self._schedule_repo.delete(schedule)
 
@@ -794,7 +781,7 @@ class AnalyticsService:
                     await self.generate_report(report.id, None, report.organization_id)
 
                     # Update schedule
-                    schedule.last_run_at = datetime.utcnow()
+                    schedule.last_run_at = utc_now()
                     schedule.next_run_at = schedule.calculate_next_run()
                     await self._session.flush()
                     processed += 1
@@ -817,8 +804,7 @@ class AnalyticsService:
         format: ReportFormat,
     ) -> ReportExport:
         """Export a report in the specified format."""
-        report = await self._report_repo.get_by_id_or_raise(report_id)
-        self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        report = await self._report_repo.get_by_id_or_raise(report_id, organization_id)
 
         file_key = f"reports/{report.organization_id}/{report.id}/report.{format.value}"
 
@@ -826,7 +812,7 @@ class AnalyticsService:
             report_id=report.id,
             format=format,
             file_key=file_key,
-            expires_at=datetime.utcnow() + timedelta(days=7),
+            expires_at=utc_now() + timedelta(days=7),
         )
 
         export.url = f"/api/v1/analytics/exports/{export.id}/download"
@@ -849,10 +835,7 @@ class AnalyticsService:
         user_id: UUID,
     ) -> ReportExport:
         """Fetch an export for download."""
-        export = await self._export_repo.get_by_id_or_raise(export_id)
-        report = await self._report_repo.get_by_id(export.report_id)
-        if report:
-            self._ensure_belongs_to_organization(report.organization_id, organization_id)
+        export = await self._export_repo.get_by_id_or_raise(export_id, organization_id)
 
         # Record download
         export.record_download()
@@ -865,3 +848,17 @@ class AnalyticsService:
         )
 
         return export
+
+    async def get_schedules(
+        self,
+        organization_id: UUID,
+        user_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Tuple[list[ReportSchedule], int]:
+        """Get report schedules for an organization."""
+        return await self._schedule_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+        )

@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.common.enums import (
     InventoryMovementType,
@@ -36,7 +36,11 @@ class StockBalanceResponse(BaseModel):
     safety_stock: Optional[int]
     last_movement_at: Optional[datetime]
     last_counted_at: Optional[datetime]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -47,7 +51,7 @@ class StockBalanceResponse(BaseModel):
     variant_name: Optional[str] = None
     variant_attributes: Optional[dict[str, Any]] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class StockBalanceListResponse(BaseModel):
@@ -122,7 +126,11 @@ class InventoryMovementItemResponse(BaseModel):
     quantity_after: int
     unit_cost: Optional[Decimal]
     total_cost: Optional[Decimal]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
 
     # Nested fields
@@ -130,7 +138,7 @@ class InventoryMovementItemResponse(BaseModel):
     product_sku: Optional[str] = None
     variant_name: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class InventoryMovementResponse(BaseModel):
@@ -148,7 +156,11 @@ class InventoryMovementResponse(BaseModel):
     created_by: Optional[UUID]
     approved_by: Optional[UUID]
     approved_at: Optional[datetime]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -158,26 +170,17 @@ class InventoryMovementResponse(BaseModel):
     created_by_name: Optional[str] = None
     approved_by_name: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class InventoryMovementApproveRequest(BaseModel):
     """Inventory movement approval request."""
-
-    approved_by: UUID = Field(..., description="User approving the movement")
 
 
 class InventoryMovementRejectRequest(BaseModel):
     """Inventory movement rejection request."""
 
     reason: str = Field(..., min_length=1, max_length=500, description="Rejection reason")
-
-class StockTransferConfirmRequest(BaseModel):
-    """Stock transfer confirmation request schema."""
-
-    confirmed_by: UUID = Field(..., description="User confirming the transfer")
-    notes: Optional[str] = Field(None, max_length=500, description="Confirmation notes")
-
 
 # ===== Stock Reservation Schemas =====
 
@@ -210,7 +213,11 @@ class StockReservationResponse(BaseModel):
     quantity_fulfilled: int
     status: StockReservationStatus
     expires_at: Optional[datetime]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -221,7 +228,7 @@ class StockReservationResponse(BaseModel):
     variant_name: Optional[str] = None
     remaining_quantity: Optional[int] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class StockReservationFulfillRequest(BaseModel):
@@ -279,7 +286,11 @@ class StockTransferItemResponse(BaseModel):
     quantity_received: int
     unit_cost: Optional[Decimal]
     total_cost: Optional[Decimal]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -290,7 +301,7 @@ class StockTransferItemResponse(BaseModel):
     remaining_to_ship: Optional[int] = None
     remaining_to_receive: Optional[int] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class StockTransferResponse(BaseModel):
@@ -309,7 +320,11 @@ class StockTransferResponse(BaseModel):
     shipped_at: Optional[datetime]
     received_at: Optional[datetime]
     expected_delivery_date: Optional[datetime]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -320,13 +335,11 @@ class StockTransferResponse(BaseModel):
     requested_by_name: Optional[str] = None
     approved_by_name: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class StockTransferApproveRequest(BaseModel):
     """Stock transfer approval request."""
-
-    approved_by: UUID = Field(..., description="User approving the transfer")
 
 
 class StockTransferShipRequest(BaseModel):
@@ -392,7 +405,11 @@ class InventoryCountItemResponse(BaseModel):
     counted_at: Optional[datetime]
     verified_by: Optional[UUID]
     verified_at: Optional[datetime]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -403,7 +420,7 @@ class InventoryCountItemResponse(BaseModel):
     counted_by_name: Optional[str] = None
     verified_by_name: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class InventoryCountResponse(BaseModel):
@@ -422,7 +439,11 @@ class InventoryCountResponse(BaseModel):
     created_by: Optional[UUID]
     completed_by: Optional[UUID]
     adjustments_made: bool
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -432,13 +453,11 @@ class InventoryCountResponse(BaseModel):
     created_by_name: Optional[str] = None
     completed_by_name: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class InventoryCountStartRequest(BaseModel):
     """Inventory count start request."""
-
-    started_by: UUID = Field(..., description="User starting the count")
 
 
 class InventoryCountItemRecordRequest(BaseModel):
@@ -453,7 +472,6 @@ class InventoryCountItemRecordRequest(BaseModel):
 class InventoryCountCompleteRequest(BaseModel):
     """Inventory count completion request."""
 
-    completed_by: UUID = Field(..., description="User completing the count")
     apply_adjustments: bool = Field(True, description="Apply inventory adjustments")
     items: list[InventoryCountItemRecordRequest] = Field(..., description="Counted items")
 
@@ -490,7 +508,11 @@ class LowStockAlertResponse(BaseModel):
     is_resolved: bool
     resolved_at: Optional[datetime]
     resolved_by: Optional[UUID]
-    metadata: Optional[dict[str, Any]]
+    metadata: Optional[dict[str, Any]] = Field(
+        None,
+        validation_alias="metadata_",
+        description="Additional metadata",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -501,13 +523,11 @@ class LowStockAlertResponse(BaseModel):
     variant_name: Optional[str] = None
     resolved_by_name: Optional[str] = None
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "populate_by_name": True}
 
 
 class LowStockAlertResolveRequest(BaseModel):
     """Low stock alert resolution request."""
-
-    resolved_by: UUID = Field(..., description="User resolving the alert")
 
 
 # ===== Inventory Summary Schemas =====

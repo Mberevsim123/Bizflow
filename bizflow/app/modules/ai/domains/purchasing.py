@@ -47,11 +47,11 @@ class CreatePurchaseOrderTool(BaseBizFlowTool):
         arguments: Dict[str, Any],
     ) -> Dict[str, Any]:
         purchasing_service = PurchasingService(db)
-        po = await purchasing_service.create_purchase_order(
+        po = await purchasing_service.create_order(
             organization_id=ctx.organization_id,
-            user_id=ctx.user_id,
             supplier_id=UUID(arguments["supplier_id"]),
             items=arguments["items"],
+            actor_id=ctx.user_id,
         )
         return {
             "purchase_order_id": str(po.id),

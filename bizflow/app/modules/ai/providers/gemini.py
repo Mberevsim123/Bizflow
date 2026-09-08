@@ -37,8 +37,13 @@ class GeminiProvider(AIProvider):
         super().__init__(api_key=api_key, model=effective_model, **kwargs)
         self._client = None
 
+    def _require_api_key(self) -> None:
+        if not self.api_key:
+            raise ProviderExecutionException("Gemini API key is required for provider execution.")
+
     def _get_client(self):
         """Lazy-load the modern google-genai client."""
+        self._require_api_key()
         if self._client is None:
             try:
                 from google import genai
@@ -67,13 +72,18 @@ class GeminiProvider(AIProvider):
 
         function_declarations = []
         for tool in tools:
+            name = str(tool.get("name", "")).strip()
+            if not name:
+                continue
             fn_decl = types.FunctionDeclaration(
-                name=tool.get("name"),
+                name=name,
                 description=tool.get("description", ""),
                 parameters=tool.get("parameters"),
             )
             function_declarations.append(fn_decl)
 
+        if not function_declarations:
+            return None
         return [types.Tool(function_declarations=function_declarations)]
 
     def _build_contents(self, messages: List[Dict[str, Any]]) -> List[Any]:
@@ -83,7 +93,9 @@ class GeminiProvider(AIProvider):
         contents = []
         for msg in messages:
             role = msg.get("role", "user")
-            content_text = msg.get("content", "")
+            content_text = str(msg.get("content", "") or "").strip()
+            if not content_text and role != "tool":
+                continue
 
             # Map roles to Gemini specifications ('user' or 'model')
             gemini_role = "model" if role == "assistant" else "user"
@@ -204,6 +216,8 @@ class GeminiProvider(AIProvider):
                 raw_response=response,
             )
 
+        except ProviderExecutionException:
+            raise
         except Exception as e:
             logger.error(f"Gemini provider generate_response error: {e}")
             raise ProviderExecutionException(

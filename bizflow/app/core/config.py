@@ -6,7 +6,6 @@ No os.getenv() calls should exist outside this module.
 import os
 import json
 from functools import lru_cache
-from pathlib import Path
 from typing import Literal, Optional, List, Union
 
 from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator
@@ -74,6 +73,14 @@ class Settings(BaseSettings):
     celery_broker_url: Optional[str] = Field(default=None, alias="CELERY_BROKER_URL")
     celery_result_backend: Optional[str] = Field(default=None, alias="CELERY_RESULT_BACKEND")
     celery_task_always_eager: bool = Field(default=False, alias="CELERY_TASK_ALWAYS_EAGER")
+
+    # Queueing
+    queue_backend: Literal["rabbitmq", "redis", "kafka", "disabled"] = Field(
+        default="rabbitmq", alias="QUEUE_BACKEND"
+    )
+    queue_broker_url: Optional[str] = Field(default=None, alias="QUEUE_BROKER_URL")
+    queue_result_backend: Optional[str] = Field(default=None, alias="QUEUE_RESULT_BACKEND")
+    queue_task_always_eager: bool = Field(default=False, alias="QUEUE_TASK_ALWAYS_EAGER")
 
     # Authentication
     access_token_expire_minutes: int = Field(
@@ -149,7 +156,7 @@ class Settings(BaseSettings):
     ai_min_similarity_score: float = Field(default=0.65, alias="AI_MIN_SIMILARITY_SCORE")
 
     # Payment Provider
-    payment_provider: Literal["stripe", "paypal", "custom"] = Field(
+    payment_provider: Literal["stripe", "paystack", "flutterwave", "monnify", "adyen", "square", "custom"] = Field(
         default="stripe", alias="PAYMENT_PROVIDER"
     )
     payment_api_key: Optional[SecretStr] = Field(default=None, alias="PAYMENT_API_KEY")
@@ -182,6 +189,26 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Check if running in production environment."""
         return self.app_env == "production"
+
+    @property
+    def effective_queue_broker_url(self) -> Optional[str]:
+        """Resolve the broker URL, preserving CELERY_* compatibility."""
+        return self.queue_broker_url or self.celery_broker_url
+
+    @property
+    def effective_queue_result_backend(self) -> Optional[str]:
+        """Resolve the queue result backend, preserving CELERY_* compatibility."""
+        return self.queue_result_backend or self.celery_result_backend
+
+    @property
+    def queue_tasks_run_eagerly(self) -> bool:
+        """Whether queued tasks should execute in-process."""
+        return (
+            self.queue_task_always_eager
+            or self.celery_task_always_eager
+            or self.is_testing
+            or (self.is_development and self.effective_queue_broker_url is None)
+        )
 
 
 # Fix: Try multiple locations for .env file

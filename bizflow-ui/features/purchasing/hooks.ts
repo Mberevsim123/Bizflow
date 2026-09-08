@@ -1,328 +1,336 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useToast } from "@/hooks"
-import * as api from "./api"
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { purchasingApi } from './api';
 import type {
-  CreateRequisitionRequest,
-  UpdateRequisitionRequest,
-  CreateOrderRequest,
-  UpdateOrderRequest,
-  CreateReceiptRequest,
-  CreateReturnRequest,
-} from "./types"
+  ConvertRequisitionPayload,
+  OrderFilterParams,
+  ReceiptFilterParams,
+  RequisitionFilterParams,
+  ReturnFilterParams,
+} from './types';
+import type {
+  CreateOrderInput,
+  CreateReceiptInput,
+  CreateRequisitionInput,
+  CreateReturnInput,
+  UpdateOrderInput,
+  UpdateRequisitionInput,
+} from './schemas';
+import { useToast } from '@/hooks/use-toast';
 
-// ===== Query Keys =====
-export const purchasingKeys = {
-  all: ["purchasing"] as const,
-  requisitions: {
-    all: ["purchasing", "requisitions"] as const,
-    lists: () => [...purchasingKeys.requisitions.all, "list"] as const,
-    list: (params: Record<string, unknown>) => [...purchasingKeys.requisitions.lists(), params] as const,
-    detail: (id: string) => [...purchasingKeys.requisitions.all, "detail", id] as const,
-  },
-  orders: {
-    all: ["purchasing", "orders"] as const,
-    lists: () => [...purchasingKeys.orders.all, "list"] as const,
-    list: (params: Record<string, unknown>) => [...purchasingKeys.orders.lists(), params] as const,
-    detail: (id: string) => [...purchasingKeys.orders.all, "detail", id] as const,
-  },
-  receipts: {
-    all: ["purchasing", "receipts"] as const,
-    lists: () => [...purchasingKeys.receipts.all, "list"] as const,
-    list: (params: Record<string, unknown>) => [...purchasingKeys.receipts.lists(), params] as const,
-    detail: (id: string) => [...purchasingKeys.receipts.all, "detail", id] as const,
-  },
-  returns: {
-    all: ["purchasing", "returns"] as const,
-    lists: () => [...purchasingKeys.returns.all, "list"] as const,
-    list: (params: Record<string, unknown>) => [...purchasingKeys.returns.lists(), params] as const,
-    detail: (id: string) => [...purchasingKeys.returns.all, "detail", id] as const,
-  },
-}
+export const PURCHASING_KEYS = {
+  all: ['purchasing'] as const,
+  requisitions: () => [...PURCHASING_KEYS.all, 'requisitions'] as const,
+  requisitionList: (filters?: RequisitionFilterParams) => [...PURCHASING_KEYS.requisitions(), 'list', filters] as const,
+  requisitionDetail: (id: string) => [...PURCHASING_KEYS.requisitions(), 'detail', id] as const,
+  orders: () => [...PURCHASING_KEYS.all, 'orders'] as const,
+  orderList: (filters?: OrderFilterParams) => [...PURCHASING_KEYS.orders(), 'list', filters] as const,
+  orderDetail: (id: string) => [...PURCHASING_KEYS.orders(), 'detail', id] as const,
+  receipts: () => [...PURCHASING_KEYS.all, 'receipts'] as const,
+  receiptList: (filters?: ReceiptFilterParams) => [...PURCHASING_KEYS.receipts(), 'list', filters] as const,
+  receiptDetail: (id: string) => [...PURCHASING_KEYS.receipts(), 'detail', id] as const,
+  returns: () => [...PURCHASING_KEYS.all, 'returns'] as const,
+  returnList: (filters?: ReturnFilterParams) => [...PURCHASING_KEYS.returns(), 'list', filters] as const,
+  summary: () => [...PURCHASING_KEYS.all, 'summary'] as const,
+};
 
-// ===== Requisition Hooks =====
-
-export function useRequisitions(params: {
-  organizationId: string
-  page?: number
-  pageSize?: number
-  status?: string
-  requestedBy?: string
-  priority?: string
-  search?: string
-}) {
-  const { organizationId, ...rest } = params
+// Requisitions Hooks
+export function useRequisitions(params?: RequisitionFilterParams) {
   return useQuery({
-    queryKey: purchasingKeys.requisitions.list(rest),
-    queryFn: () => api.getRequisitions(organizationId, rest.page, rest.pageSize, rest.status, rest.requestedBy, rest.priority, rest.search),
-    enabled: !!organizationId,
-  })
+    queryKey: PURCHASING_KEYS.requisitionList(params),
+    queryFn: () => purchasingApi.getRequisitions(params),
+  });
 }
 
 export function useRequisition(id: string) {
   return useQuery({
-    queryKey: purchasingKeys.requisitions.detail(id),
-    queryFn: () => api.getRequisition(id),
-    enabled: !!id,
-  })
+    queryKey: PURCHASING_KEYS.requisitionDetail(id),
+    queryFn: () => purchasingApi.getRequisition(id),
+    enabled: Boolean(id),
+  });
 }
 
 export function useCreateRequisition() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: (data: CreateRequisitionRequest) => api.createRequisition(data),
+    mutationFn: (payload: CreateRequisitionInput) => purchasingApi.createRequisition(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.requisitions.lists() })
-      toast.success("Requisition created", "Purchase requisition has been created successfully")
+      toast.success('Requisition created successfully');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.requisitions() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.summary() });
     },
-    onError: (error: Error) => toast.error("Failed to create requisition", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to create requisition', error);
+    },
+  });
 }
 
 export function useUpdateRequisition() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateRequisitionRequest }) => api.updateRequisition(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.requisitions.lists() })
-      toast.success("Requisition updated", "Requisition has been updated successfully")
+    mutationFn: ({ id, payload }: { id: string; payload: UpdateRequisitionInput }) =>
+      purchasingApi.updateRequisition(id, payload),
+    onSuccess: (_, variables) => {
+      toast.success('Requisition updated successfully');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.requisitionDetail(variables.id) });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.requisitions() });
     },
-    onError: (error: Error) => toast.error("Failed to update requisition", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to update requisition', error);
+    },
+  });
 }
 
 export function useApproveRequisition() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ id, approvedBy }: { id: string; approvedBy: string }) => api.approveRequisition(id, approvedBy),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.requisitions.lists() })
-      toast.success("Requisition approved", "Requisition has been approved successfully")
+    mutationFn: (id: string) => purchasingApi.approveRequisition(id),
+    onSuccess: (data) => {
+      toast.success('Requisition Approved', `Requisition ${data.requisition_number} approved`);
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.requisitions() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.summary() });
     },
-    onError: (error: Error) => toast.error("Failed to approve requisition", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to approve requisition', error);
+    },
+  });
 }
 
 export function useConvertRequisition() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ id, supplierId }: { id: string; supplierId: string }) =>
-      api.convertRequisitionToOrder(id, supplierId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.requisitions.lists() })
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Requisition converted", "Requisition has been converted to a purchase order")
+    mutationFn: ({ id, payload }: { id: string; payload: ConvertRequisitionPayload }) =>
+      purchasingApi.convertRequisition(id, payload),
+    onSuccess: ({ order }) => {
+      toast.success('Requisition Converted', `Order ${order.order_number} generated successfully`);
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.requisitions() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.summary() });
     },
-    onError: (error: Error) => toast.error("Failed to convert requisition", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to convert requisition', error);
+    },
+  });
 }
 
-// ===== Order Hooks =====
-
-export function useOrders(params: {
-  organizationId: string
-  page?: number
-  pageSize?: number
-  status?: string
-  supplierId?: string
-  startDate?: string
-  endDate?: string
-  search?: string
-}) {
-  const { organizationId, ...rest } = params
+// Purchase Orders Hooks
+export function useOrders(params?: OrderFilterParams) {
   return useQuery({
-    queryKey: purchasingKeys.orders.list(rest),
-    queryFn: () => api.getOrders(organizationId, rest.page, rest.pageSize, rest.status, rest.supplierId, rest.startDate, rest.endDate, rest.search),
-    enabled: !!organizationId,
-  })
+    queryKey: PURCHASING_KEYS.orderList(params),
+    queryFn: () => purchasingApi.getOrders(params),
+  });
 }
 
 export function useOrder(id: string) {
   return useQuery({
-    queryKey: purchasingKeys.orders.detail(id),
-    queryFn: () => api.getOrder(id),
-    enabled: !!id,
-  })
+    queryKey: PURCHASING_KEYS.orderDetail(id),
+    queryFn: () => purchasingApi.getOrder(id),
+    enabled: Boolean(id),
+  });
 }
 
-export function useCreatePurchaseOrder() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+export function useCreateOrder() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: (data: CreateOrderRequest) => api.createOrder(data),
+    mutationFn: (payload: CreateOrderInput) => purchasingApi.createOrder(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Purchase order created", "Purchase order has been created successfully")
+      toast.success('Purchase order created successfully');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.summary() });
     },
-    onError: (error: Error) => toast.error("Failed to create purchase order", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to create purchase order', error);
+    },
+  });
 }
 
-export function useUpdatePurchaseOrder() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+export function useUpdateOrder() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateOrderRequest }) => api.updateOrder(id, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.detail(id) })
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Purchase order updated", "Purchase order has been updated successfully")
+    mutationFn: ({ id, payload }: { id: string; payload: UpdateOrderInput }) =>
+      purchasingApi.updateOrder(id, payload),
+    onSuccess: (_, variables) => {
+      toast.success('Order updated successfully');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orderDetail(variables.id) });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
     },
-    onError: (error: Error) => toast.error("Failed to update purchase order", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to update purchase order', error);
+    },
+  });
 }
 
-export function useApprovePurchaseOrder() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+export function useApproveOrder() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ id, approvedBy }: { id: string; approvedBy: string }) => api.approveOrder(id, approvedBy),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Purchase order approved", "Purchase order has been approved successfully")
+    mutationFn: (id: string) => purchasingApi.approveOrder(id),
+    onSuccess: (data) => {
+      toast.success('Order Approved', `Order ${data.order_number} approved`);
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.summary() });
     },
-    onError: (error: Error) => toast.error("Failed to approve purchase order", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to approve purchase order', error);
+    },
+  });
 }
 
-export function useSendPurchaseOrder() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+export function useSendOrder() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: (id: string) => api.sendOrder(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Purchase order sent", "Purchase order has been sent to supplier")
+    mutationFn: (id: string) => purchasingApi.sendOrder(id),
+    onSuccess: (data) => {
+      toast.success('Order Sent', `Order ${data.order_number} marked as sent`);
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
     },
-    onError: (error: Error) => toast.error("Failed to send purchase order", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to send purchase order', error);
+    },
+  });
 }
 
-export function useAcknowledgePurchaseOrder() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+export function useAcknowledgeOrder() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: (id: string) => api.acknowledgeOrder(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Purchase order acknowledged", "Purchase order has been acknowledged by supplier")
+    mutationFn: (id: string) => purchasingApi.acknowledgeOrder(id),
+    onSuccess: (data) => {
+      toast.success('Order Acknowledged', `Order ${data.order_number} acknowledged by supplier`);
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
     },
-    onError: (error: Error) => toast.error("Failed to acknowledge purchase order", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to acknowledge order', error);
+    },
+  });
 }
 
-export function useCancelPurchaseOrder() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+export function useCancelOrder() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: (id: string) => api.cancelOrder(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Purchase order cancelled", "Purchase order has been cancelled")
+    mutationFn: (id: string) => purchasingApi.cancelOrder(id),
+    onSuccess: (data) => {
+      toast.warning('Order Cancelled', `Order ${data.order_number} has been cancelled`);
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.orders() });
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.summary() });
     },
-    onError: (error: Error) => toast.error("Failed to cancel purchase order", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to cancel order', error);
+    },
+  });
 }
 
-// ===== Receipt Hooks =====
+// Goods Receipts Hooks
+export function useCreateReceipt() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
 
-export function useReceipts(params: {
-  organizationId: string
-  page?: number
-  pageSize?: number
-  status?: string
-  orderId?: string
-  warehouseId?: string
-}) {
-  const { organizationId, ...rest } = params
+  return useMutation({
+    mutationFn: ({ orderId, payload }: { orderId: string; payload: CreateReceiptInput }) =>
+      purchasingApi.createReceipt(orderId, payload),
+    onSuccess: () => {
+      toast.success('Goods Received', 'Goods receipt recorded and inventory updated');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.all });
+    },
+    onError: (error) => {
+      toast.error('Failed to record goods receipt', error);
+    },
+  });
+}
+
+export function useReceipts(params?: ReceiptFilterParams) {
   return useQuery({
-    queryKey: purchasingKeys.receipts.list(rest),
-    queryFn: () => api.getReceipts(organizationId, rest.page, rest.pageSize, rest.status, rest.orderId, rest.warehouseId),
-    enabled: !!organizationId,
-  })
+    queryKey: PURCHASING_KEYS.receiptList(params),
+    queryFn: () => purchasingApi.getReceipts(params),
+  });
 }
 
 export function useReceipt(id: string) {
   return useQuery({
-    queryKey: purchasingKeys.receipts.detail(id),
-    queryFn: () => api.getReceipt(id),
-    enabled: !!id,
-  })
+    queryKey: PURCHASING_KEYS.receiptDetail(id),
+    queryFn: () => purchasingApi.getReceipt(id),
+    enabled: Boolean(id),
+  });
 }
 
-export function useCreateReceipt() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
-  return useMutation({
-    mutationFn: ({ orderId, data }: { orderId: string; data: CreateReceiptRequest }) =>
-      api.createReceipt(orderId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.receipts.lists() })
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Receipt created", "Goods receipt has been created successfully")
-    },
-    onError: (error: Error) => toast.error("Failed to create receipt", error.message),
-  })
-}
-
-// ===== Return Hooks =====
-
-export function useReturns(params: {
-  organizationId: string
-  page?: number
-  pageSize?: number
-  status?: string
-  supplierId?: string
-  orderId?: string
-}) {
-  const { organizationId, ...rest } = params
-  return useQuery({
-    queryKey: purchasingKeys.returns.list(rest),
-    queryFn: () => api.getReturns(organizationId, rest.page, rest.pageSize, rest.status, rest.supplierId, rest.orderId),
-    enabled: !!organizationId,
-  })
-}
-
+// Purchase Returns Hooks
 export function useCreateReturn() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ orderId, data }: { orderId: string; data: CreateReturnRequest }) =>
-      api.createReturn(orderId, data),
+    mutationFn: ({ orderId, payload }: { orderId: string; payload: CreateReturnInput }) =>
+      purchasingApi.createReturn(orderId, payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.returns.lists() })
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.orders.lists() })
-      toast.success("Return created", "Purchase return has been created successfully")
+      toast.success('Return Created', 'Purchase return created successfully');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.all });
     },
-    onError: (error: Error) => toast.error("Failed to create return", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to create purchase return', error);
+    },
+  });
+}
+
+export function useReturns(params?: ReturnFilterParams) {
+  return useQuery({
+    queryKey: PURCHASING_KEYS.returnList(params),
+    queryFn: () => purchasingApi.getReturns(params),
+  });
 }
 
 export function useApproveReturn() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: ({ id, approvedBy }: { id: string; approvedBy: string }) => api.approveReturn(id, approvedBy),
+    mutationFn: (id: string) => purchasingApi.approveReturn(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.returns.lists() })
-      toast.success("Return approved", "Purchase return has been approved")
+      toast.success('Return Approved', 'Return approved successfully');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.returns() });
     },
-    onError: (error: Error) => toast.error("Failed to approve return", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to approve return', error);
+    },
+  });
 }
 
 export function useCreditReturn() {
-  const queryClient = useQueryClient()
-  const { toast } = useToast()
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
   return useMutation({
-    mutationFn: (id: string) => api.creditReturn(id),
+    mutationFn: (id: string) => purchasingApi.creditReturn(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: purchasingKeys.returns.lists() })
-      toast.success("Return credited", "Purchase return has been marked as credited")
+      toast.success('Return Credited', 'Return marked as credited');
+      queryClient.invalidateQueries({ queryKey: PURCHASING_KEYS.returns() });
     },
-    onError: (error: Error) => toast.error("Failed to mark return as credited", error.message),
-  })
+    onError: (error) => {
+      toast.error('Failed to mark return as credited', error);
+    },
+  });
+}
+
+// Metrics Summary Hook
+export function usePurchasingSummary() {
+  return useQuery({
+    queryKey: PURCHASING_KEYS.summary(),
+    queryFn: () => purchasingApi.getSummary(),
+  });
 }

@@ -3,7 +3,6 @@
 import { useEffect } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import {
   Form,
@@ -26,7 +25,7 @@ import {
 } from "@/components/ui/select"
 import { createContactSchema, type CreateContactFormValues } from "@/features/crm/schemas"
 import { useCreateContact, useUpdateContact } from "@/features/crm/hooks"
-import type { Contact } from "@/features/crm/types"
+import type { Contact } from "@/features/crm/schemas"
 import { cn } from "@/lib/utils"
 
 interface ContactFormProps {
@@ -46,13 +45,12 @@ export function ContactForm({
   isEditing = false,
   onSuccess,
 }: ContactFormProps) {
-  const router = useRouter()
   const createMutation = useCreateContact()
   const updateMutation = useUpdateContact()
   const isPending = createMutation.isPending || updateMutation.isPending
 
   const form = useForm<CreateContactFormValues>({
-    resolver: zodResolver(createContactSchema),
+    resolver: zodResolver(createContactSchema as never) as never,
     defaultValues: {
       customer_id: initialData?.customer_id || customerId || null,
       supplier_id: initialData?.supplier_id || supplierId || null,
@@ -67,7 +65,7 @@ export function ContactForm({
       is_active: initialData?.is_active !== undefined ? initialData.is_active : true,
       preferred_contact_method: initialData?.preferred_contact_method || "",
       notes: initialData?.notes || "",
-      metadata: initialData?.metadata || {},
+      metadata_: initialData?.metadata_ || null,
     },
   })
 
@@ -87,7 +85,7 @@ export function ContactForm({
         is_active: initialData.is_active !== undefined ? initialData.is_active : true,
         preferred_contact_method: initialData.preferred_contact_method || "",
         notes: initialData.notes || "",
-        metadata: initialData.metadata || {},
+        metadata_: initialData.metadata_ || null,
       })
     }
   }, [initialData, form])
@@ -114,7 +112,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>First Name *</FormLabel>
                 <FormControl>
-                  <Input placeholder="John" disabled={isPending} {...field} />
+                  <Input placeholder="John" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -128,7 +126,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>Last Name *</FormLabel>
                 <FormControl>
-                  <Input placeholder="Doe" disabled={isPending} {...field} />
+                  <Input placeholder="Doe" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -144,7 +142,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>Email</FormLabel>
                 <FormControl>
-                  <Input type="email" placeholder="john@example.com" disabled={isPending} {...field} />
+                  <Input type="email" placeholder="john@example.com" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -158,7 +156,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>Phone</FormLabel>
                 <FormControl>
-                  <Input placeholder="+1234567890" disabled={isPending} {...field} />
+                  <Input placeholder="+1234567890" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -174,7 +172,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>Mobile</FormLabel>
                 <FormControl>
-                  <Input placeholder="+1234567890" disabled={isPending} {...field} />
+                  <Input placeholder="+1234567890" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -188,7 +186,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>Job Title</FormLabel>
                 <FormControl>
-                  <Input placeholder="Software Engineer" disabled={isPending} {...field} />
+                  <Input placeholder="Software Engineer" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -204,7 +202,7 @@ export function ContactForm({
               <FormItem>
                 <FormLabel>Department</FormLabel>
                 <FormControl>
-                  <Input placeholder="Engineering" disabled={isPending} {...field} />
+                  <Input placeholder="Engineering" disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -296,9 +294,10 @@ export function ContactForm({
               <FormControl>
                 <Textarea
                   placeholder="Additional notes about this contact"
-                  className="min-h-[80px]"
+                  className="min-h-20"
                   disabled={isPending}
                   {...field}
+                  value={String(field.value ?? "")}
                 />
               </FormControl>
               <FormMessage />

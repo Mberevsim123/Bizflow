@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import Link from "next/link"
 import {
@@ -11,11 +11,9 @@ import {
   Mail,
   Phone,
   Lock,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   ArrowRight,
-  ShieldCheck,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -45,7 +43,7 @@ export function RegisterForm({ className }: RegisterFormProps) {
   const registerMutation = useRegister()
 
   const form = useForm<RegisterFormValues>({
-    resolver: zodResolver(registerSchema),
+    resolver: zodResolver(registerSchema as never) as never,
     defaultValues: {
       email: "",
       phone_number: "",
@@ -56,7 +54,7 @@ export function RegisterForm({ className }: RegisterFormProps) {
     },
   })
 
-  const watchPassword = form.watch("password") || ""
+  const watchPassword = useWatch({ control: form.control, name: "password" }) || ""
 
   // Password strength calculation
   const getPasswordStrength = (pass: string) => {
@@ -71,8 +69,12 @@ export function RegisterForm({ className }: RegisterFormProps) {
   const passwordStrength = getPasswordStrength(watchPassword)
 
   const onSubmit = (data: RegisterFormValues) => {
-    const { confirm_password, accept_terms, ...registerData } = data
-    registerMutation.mutate(registerData)
+    registerMutation.mutate({
+      email: data.email || undefined,
+      phone_number: data.phone_number || undefined,
+      password: data.password,
+      full_name: data.full_name,
+    })
   }
 
   return (
@@ -292,11 +294,11 @@ export function RegisterForm({ className }: RegisterFormProps) {
                   <div className="space-y-1 leading-none">
                     <FormLabel className="text-xs font-normal text-muted-foreground">
                       I agree to the{" "}
-                      <Link href="/terms" className="text-primary font-medium underline-offset-4 hover:underline">
+                      <Link href={"/terms" as import("next").Route} className="text-primary font-medium underline-offset-4 hover:underline">
                         Terms of Service
                       </Link>{" "}
                       and{" "}
-                      <Link href="/privacy" className="text-primary font-medium underline-offset-4 hover:underline">
+                      <Link href={"/privacy" as import("next").Route} className="text-primary font-medium underline-offset-4 hover:underline">
                         Privacy Policy
                       </Link>
                     </FormLabel>

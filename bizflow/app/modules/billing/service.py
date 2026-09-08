@@ -6,14 +6,15 @@ and invoice generation.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Optional, Tuple
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.enums import (
+from app.common.utils import utc_now
+from app.modules.billing.enums import (
     InvoiceStatus,
     PaymentMethod,
     PaymentStatus,
@@ -21,7 +22,6 @@ from app.common.enums import (
 )
 from app.core.exceptions import (
     ConflictError,
-    ResourceNotFoundError,
     ValidationError,
 )
 from app.core.logging import get_logger
@@ -62,15 +62,15 @@ class BillingService:
 
     def _generate_invoice_number(self) -> str:
         """Generate a unique invoice number."""
-        return f"INV-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"INV-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     def _generate_payment_number(self) -> str:
         """Generate a unique payment number."""
-        return f"PAY-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"PAY-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     def _generate_slug(self, name: str) -> str:
         """Generate a URL-friendly slug from a name."""
-        slug = re.sub(r'[^a-zA-Z0-9-]', '', name.lower().replace(' ', '-'))
+        slug = re.sub(r"-+", "-", re.sub(r"[^a-zA-Z0-9-]", "", name.strip().lower().replace(" ", "-"))).strip("-")
         return slug or "plan"
 
     # ===== Plan Operations =====
@@ -87,7 +87,7 @@ class BillingService:
         slug = kwargs.get("slug") or self._generate_slug(name)
 
         # Domain Invariant: Slug uniqueness
-        existing = await self._plan_repo.get_by_slug(slug)
+        existing = await self._plan_repo.get_by_slug(slug, organization_id)
         if existing:
             raise ConflictError(f"Plan with slug '{slug}' already exists")
 
@@ -114,9 +114,9 @@ class BillingService:
 
         return plan
 
-    async def get_plan(self, plan_id: UUID) -> SubscriptionPlan:
-        """Get a plan by ID."""
-        return await self._plan_repo.get_by_id_or_raise(plan_id)
+    async def get_plan(self, plan_id: UUID, organization_id: UUID) -> SubscriptionPlan:
+        """Get a plan by ID within tenant boundaries."""
+        return await self._plan_repo.get_by_id_or_raise(plan_id, organization_id)
 
     async def get_plans(
         self,
@@ -136,14 +136,15 @@ class BillingService:
     async def update_plan(
         self,
         plan_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> SubscriptionPlan:
         """Update a plan."""
-        plan = await self._plan_repo.get_by_id_or_raise(plan_id)
+        plan = await self._plan_repo.get_by_id_or_raise(plan_id, organization_id)
 
         if "slug" in kwargs and kwargs["slug"]:
-            existing = await self._plan_repo.get_by_slug(kwargs["slug"])
+            existing = await self._plan_repo.get_by_slug(kwargs["slug"], organization_id)
             if existing and existing.id != plan_id:
                 raise ConflictError(f"Plan with slug '{kwargs['slug']}' already exists")
 
@@ -165,10 +166,11 @@ class BillingService:
     async def delete_plan(
         self,
         plan_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> None:
         """Delete a plan."""
-        plan = await self._plan_repo.get_by_id_or_raise(plan_id)
+        plan = await self._plan_repo.get_by_id_or_raise(plan_id, organization_id)
 
         # Domain Invariant: Prevent deleting plan with active subscriptions
         subscriptions, _ = await self._subscription_repo.get_by_organization(
@@ -198,34 +200,26 @@ class BillingService:
         **kwargs: Any,
     ) -> Subscription:
         """Create a new subscription."""
-        # Validate plan
-        plan = await self._plan_repo.get_by_id_or_raise(plan_id)
-        if plan.organization_id != organization_id:
-            raise ValidationError("Plan does not belong to the organization")
+        plan = await self._plan_repo.get_by_id_or_raise(plan_id, organization_id)
 
         if not plan.is_active:
             raise ValidationError("Plan is not active")
 
-        # Validate customer
-        customer = await self._customer_repo.get_by_id(customer_id)
-        if not customer:
-            raise ResourceNotFoundError("Customer", str(customer_id))
-        if customer.organization_id != organization_id:
-            raise ValidationError("Customer does not belong to the organization")
+        await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
 
         # Domain Invariant: Check for existing active subscription
-        existing = await self._subscription_repo.get_active_by_customer(customer_id)
+        existing = await self._subscription_repo.get_active_by_customer(customer_id, organization_id)
         if existing:
             raise ConflictError("Customer already has an active subscription")
 
         if plan.trial_days > 0:
-            trial_end_date = datetime.utcnow() + timedelta(days=plan.trial_days)
+            trial_end_date = utc_now() + timedelta(days=plan.trial_days)
             kwargs["trial_end_date"] = trial_end_date
             status = SubscriptionStatus.TRIALING
         else:
             status = SubscriptionStatus.ACTIVE
 
-        end_date = datetime.utcnow() + timedelta(days=plan.get_period_days())
+        end_date = utc_now() + timedelta(days=plan.get_period_days())
         kwargs["end_date"] = end_date
 
         subscription = await self._subscription_repo.create(
@@ -250,9 +244,10 @@ class BillingService:
     async def get_subscription(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
     ) -> Subscription:
-        """Get a subscription by ID."""
-        return await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        """Get a subscription by ID within tenant boundaries."""
+        return await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
     async def get_subscriptions(
         self,
@@ -272,16 +267,15 @@ class BillingService:
     async def update_subscription(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> Subscription:
         """Update a subscription."""
-        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
         if "plan_id" in kwargs:
-            plan = await self._plan_repo.get_by_id_or_raise(kwargs["plan_id"])
-            if plan.organization_id != subscription.organization_id:
-                raise ValidationError("Plan does not belong to the organization")
+            plan = await self._plan_repo.get_by_id_or_raise(kwargs["plan_id"], organization_id)
             if not plan.is_active:
                 raise ValidationError("Plan is not active")
 
@@ -298,10 +292,11 @@ class BillingService:
     async def cancel_subscription(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> Subscription:
         """Cancel a subscription."""
-        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
         if not subscription.is_active() and not subscription.is_trialing():
             raise ValidationError(f"Cannot cancel subscription with status {subscription.status}")
@@ -319,10 +314,11 @@ class BillingService:
     async def pause_subscription(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> Subscription:
         """Pause a subscription."""
-        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
         if not subscription.is_active():
             raise ValidationError(f"Cannot pause subscription with status {subscription.status}")
@@ -341,10 +337,11 @@ class BillingService:
     async def resume_subscription(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> Subscription:
         """Resume a paused subscription."""
-        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
         if subscription.status != SubscriptionStatus.PAUSED:
             raise ValidationError(f"Cannot resume subscription with status {subscription.status}")
@@ -365,16 +362,15 @@ class BillingService:
     async def track_usage(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
         metric: str,
         amount: float = 1,
     ) -> SubscriptionUsage:
         """Track usage for a subscription."""
-        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
         if not subscription.is_active():
             raise ValidationError(f"Cannot track usage for subscription with status {subscription.status}")
-
-        plan = await self._plan_repo.get_by_id(subscription.plan_id)
 
         usage = await self._usage_repo.increment_usage(
             subscription_id=subscription_id,
@@ -396,11 +392,12 @@ class BillingService:
     async def get_usage(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
         limit: int = 100,
         offset: int = 0,
     ) -> Tuple[list[SubscriptionUsage], int]:
         """Get usage for a subscription."""
-        await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
         return await self._usage_repo.get_by_subscription(
             subscription_id=subscription_id,
@@ -411,11 +408,12 @@ class BillingService:
     async def get_usage_limits(
         self,
         subscription_id: UUID,
+        organization_id: UUID,
     ) -> list[dict[str, Any]]:
         """Get usage limits for a subscription."""
-        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id)
+        subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
 
-        plan = await self._plan_repo.get_by_id(subscription.plan_id)
+        plan = await self._plan_repo.get_by_id(subscription.plan_id, organization_id)
         if not plan:
             return []
 
@@ -442,7 +440,7 @@ class BillingService:
         subscription: Subscription,
     ) -> BillingInvoice:
         """Generate an invoice for a subscription."""
-        plan = await self._plan_repo.get_by_id(subscription.plan_id)
+        plan = await self._plan_repo.get_by_id(subscription.plan_id, subscription.organization_id)
 
         amount = plan.price if plan else Decimal(0)
 
@@ -456,7 +454,7 @@ class BillingService:
             customer_id=subscription.customer_id,
             subscription_id=subscription.id,
             invoice_number=invoice_number,
-            due_date=datetime.utcnow() + timedelta(days=30),
+            due_date=utc_now() + timedelta(days=30),
             currency=subscription.currency,
             status=InvoiceStatus.SENT,
         )
@@ -491,11 +489,13 @@ class BillingService:
         **kwargs: Any,
     ) -> BillingInvoice:
         """Create a manual invoice."""
-        customer = await self._customer_repo.get_by_id(customer_id)
-        if not customer:
-            raise ResourceNotFoundError("Customer", str(customer_id))
-        if customer.organization_id != organization_id:
-            raise ValidationError("Customer does not belong to the organization")
+        await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
+
+        subscription_id = kwargs.get("subscription_id")
+        if subscription_id:
+            subscription = await self._subscription_repo.get_by_id_or_raise(subscription_id, organization_id)
+            if subscription.customer_id != customer_id:
+                raise ValidationError("Subscription does not belong to the specified customer")
 
         invoice_number = self._generate_invoice_number()
 
@@ -514,6 +514,7 @@ class BillingService:
                 unit_price=item_data["unit_price"],
                 tax=item_data.get("tax", Decimal(0)),
                 discount=item_data.get("discount", Decimal(0)),
+                metadata_=item_data.get("metadata_"),
             )
             item.calculate_totals()
             self._session.add(item)
@@ -533,9 +534,10 @@ class BillingService:
     async def get_invoice(
         self,
         invoice_id: UUID,
+        organization_id: UUID,
     ) -> BillingInvoice:
-        """Get an invoice by ID."""
-        return await self._invoice_repo.get_by_id_or_raise(invoice_id)
+        """Get an invoice by ID within tenant boundaries."""
+        return await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
 
     async def get_invoices(
         self,
@@ -555,10 +557,11 @@ class BillingService:
     async def send_invoice(
         self,
         invoice_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> BillingInvoice:
         """Send an invoice."""
-        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id)
+        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
 
         if invoice.status not in [InvoiceStatus.DRAFT, InvoiceStatus.SENT]:
             raise ValidationError(f"Cannot send invoice with status {invoice.status}")
@@ -579,13 +582,14 @@ class BillingService:
     async def record_payment(
         self,
         invoice_id: UUID,
+        organization_id: UUID,
         amount: Decimal,
         method: PaymentMethod = PaymentMethod.CREDIT_CARD,
         actor_id: Optional[UUID] = None,
         **kwargs: Any,
     ) -> Payment:
         """Record a payment against an invoice."""
-        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id)
+        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
 
         if invoice.status == InvoiceStatus.PAID:
             raise ConflictError("Invoice is already paid")
@@ -607,17 +611,17 @@ class BillingService:
             amount=amount,
             method=method,
             status=PaymentStatus.COMPLETED,
-            payment_date=kwargs.get("payment_date") or datetime.utcnow(),
+            payment_date=kwargs.get("payment_date") or utc_now(),
             transaction_id=kwargs.get("transaction_id"),
             notes=kwargs.get("notes"),
-            metadata=kwargs.get("metadata"),
+            metadata_=kwargs.get("metadata_"),
         )
 
         invoice.record_payment(amount)
         await self._session.flush()
 
         if invoice.subscription_id:
-            subscription = await self._subscription_repo.get_by_id(invoice.subscription_id)
+            subscription = await self._subscription_repo.get_by_id(invoice.subscription_id, organization_id)
             if subscription and invoice.status == InvoiceStatus.PAID:
                 subscription.activate()
 
@@ -649,10 +653,11 @@ class BillingService:
     async def refund_payment(
         self,
         payment_id: UUID,
+        organization_id: UUID,
         actor_id: Optional[UUID] = None,
     ) -> Payment:
         """Refund a payment."""
-        payment = await self._payment_repo.get_by_id_or_raise(payment_id)
+        payment = await self._payment_repo.get_by_id_or_raise(payment_id, organization_id)
 
         if payment.status != PaymentStatus.COMPLETED:
             raise ValidationError(f"Cannot refund payment with status {payment.status}")
@@ -661,7 +666,7 @@ class BillingService:
         await self._session.flush()
 
         if payment.invoice_id:
-            invoice = await self._invoice_repo.get_by_id(payment.invoice_id)
+            invoice = await self._invoice_repo.get_by_id(payment.invoice_id, organization_id)
             if invoice:
                 invoice.status = InvoiceStatus.REFUNDED
                 await self._session.flush()
@@ -740,7 +745,7 @@ class BillingService:
             plan_data["count"] += 1
 
             if sub.is_active():
-                plan = await self._plan_repo.get_by_id(sub.plan_id)
+                plan = await self._plan_repo.get_by_id(sub.plan_id, organization_id)
                 price = plan.price if plan else Decimal(0)
                 mrr += price
                 arr += price * 12

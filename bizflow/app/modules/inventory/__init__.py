@@ -42,7 +42,6 @@ from app.modules.inventory.schemas import (
     InventoryCountResponse,
     LowStockAlertResponse,
     StockAdjustmentRequest,
-    StockTransferConfirmRequest,
 )
 
 __all__ = [
@@ -79,5 +78,4 @@ __all__ = [
     "InventoryCountResponse",
     "LowStockAlertResponse",
     "StockAdjustmentRequest",
-    "StockTransferConfirmRequest",
 ]

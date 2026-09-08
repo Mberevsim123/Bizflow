@@ -17,7 +17,7 @@ import type {
   InviteRequest,
   InviteResponse,
 } from "./types"
-import type { PaginatedResponse } from "@/types/api.types"
+import type { PaginatedResponse } from "@/lib/api-types"
 
 const BASE_PATH = "/organizations"
 
@@ -83,7 +83,7 @@ export async function updateBranch(
   branchId: string,
   data: UpdateBranchRequest
 ): Promise<Branch> {
-  const response = await apiClient.patch(`/branches/${branchId}`, data, orgHeader(organizationId))
+  const response = await apiClient.patch(`${BASE_PATH}/branches/${branchId}`, data, orgHeader(organizationId))
   return response.data.data
 }
 
@@ -114,7 +114,7 @@ export async function updateWarehouse(
   warehouseId: string,
   data: UpdateWarehouseRequest
 ): Promise<Warehouse> {
-  const response = await apiClient.patch(`/warehouses/${warehouseId}`, data, orgHeader(organizationId))
+  const response = await apiClient.patch(`${BASE_PATH}/warehouses/${warehouseId}`, data, orgHeader(organizationId))
   return response.data.data
 }
 
@@ -145,12 +145,12 @@ export async function updateMember(
   membershipId: string,
   data: UpdateMembershipRequest
 ): Promise<Membership> {
-  const response = await apiClient.patch(`/members/${membershipId}`, data, orgHeader(organizationId))
+  const response = await apiClient.patch(`${BASE_PATH}/members/${membershipId}`, data, orgHeader(organizationId))
   return response.data.data
 }
 
 export async function removeMember(organizationId: string, membershipId: string): Promise<void> {
-  await apiClient.delete(`/members/${membershipId}`, orgHeader(organizationId))
+  await apiClient.delete(`${BASE_PATH}/members/${membershipId}`, orgHeader(organizationId))
 }
 
 // ===== Invite API Calls =====

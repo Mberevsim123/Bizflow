@@ -2,7 +2,6 @@
 
 import { useForm, useFieldArray } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import {
   Form,
@@ -37,7 +36,6 @@ interface FulfillmentFormProps {
 }
 
 export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFormProps) {
-  const router = useRouter()
   const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreateFulfillment()
   const isPending = createMutation.isPending
@@ -49,7 +47,7 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
   const orderItems = order?.items || []
 
   const form = useForm<CreateFulfillmentFormData>({
-    resolver: zodResolver(createFulfillmentSchema),
+    resolver: zodResolver(createFulfillmentSchema as never) as never,
     defaultValues: {
       warehouse_id: "",
       shipping_method: "",
@@ -60,10 +58,10 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
             product_id: item.product_id,
             variant_id: item.variant_id || null,
             quantity: item.quantity - item.quantity_shipped,
-            metadata: {},
+            metadata_: {},
           }))
-        : [{ order_item_id: "", product_id: "", variant_id: null, quantity: 1, metadata: {} }],
-      metadata: {},
+        : [{ order_item_id: "", product_id: "", variant_id: null, quantity: 1, metadata_: {} }],
+      metadata_: {},
     },
   })
 
@@ -123,7 +121,7 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
               <FormItem>
                 <FormLabel>Shipping Method</FormLabel>
                 <FormControl>
-                  <Input placeholder="Standard, Express, etc." disabled={isPending} {...field} />
+                  <Input placeholder="Standard, Express, etc." disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -140,9 +138,10 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
               <FormControl>
                 <Textarea
                   placeholder="Fulfillment notes"
-                  className="min-h-[60px]"
+                  className="min-h-15"
                   disabled={isPending}
                   {...field}
+                  value={String(field.value ?? "")}
                 />
               </FormControl>
               <FormMessage />
@@ -158,7 +157,7 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => append({ order_item_id: "", product_id: "", variant_id: null, quantity: 1, metadata: {} })}
+              onClick={() => append({ order_item_id: "", product_id: "", variant_id: null, quantity: 1, metadata_: {} })}
               disabled={isPending}
             >
               <Plus className="mr-1 h-4 w-4" />

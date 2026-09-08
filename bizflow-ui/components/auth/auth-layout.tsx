@@ -3,7 +3,6 @@
 import Link from "next/link"
 import {
   Building2,
-  CheckCircle2,
   Boxes,
   TrendingUp,
   ShieldCheck,
@@ -58,9 +57,9 @@ export function AuthLayout({
          ======================================================================== */}
       <div className="relative hidden flex-col justify-between overflow-hidden bg-zinc-950 p-10 text-white lg:flex xl:p-12">
         {/* Dynamic Background Ambient Glows */}
-        <div className="absolute -left-20 -top-20 h-[500px] w-[500px] rounded-full bg-primary/25 blur-3xl" />
-        <div className="absolute -bottom-20 -right-20 h-[500px] w-[500px] rounded-full bg-blue-600/20 blur-3xl" />
-        <div className="absolute inset-0 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:24px_24px] opacity-10" />
+        <div className="absolute -left-20 -top-20 h-125 w-125 rounded-full bg-primary/25 blur-3xl" />
+        <div className="absolute -bottom-20 -right-20 h-125 w-125 rounded-full bg-blue-600/20 blur-3xl" />
+        <div className="absolute inset-0 bg-[radial-gradient(#ffffff_1px,transparent_1px)] bg-size-[24px_24px] opacity-10" />
 
         {/* Brand Header */}
         <div className="relative z-10">
@@ -69,7 +68,7 @@ export function AuthLayout({
               <Building2 className="h-6 w-6 text-primary-foreground" />
             </div>
             <div className="flex flex-col">
-              <span className="text-2xl font-extrabold tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
+              <span className="text-2xl font-extrabold tracking-tight bg-linear-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
                 BizFlow
               </span>
               <span className="text-[10px] font-semibold tracking-wider text-primary uppercase">
@@ -96,7 +95,7 @@ export function AuthLayout({
               return (
                 <div
                   key={idx}
-                  className="flex items-start gap-3.5 rounded-xl border border-white/5 bg-white/[0.03] p-3.5 backdrop-blur-sm transition-all hover:border-white/10 hover:bg-white/[0.06]"
+                  className="flex items-start gap-3.5 rounded-xl border border-white/5 bg-white/3 p-3.5 backdrop-blur-sm transition-all hover:border-white/10 hover:bg-white/6"
                 >
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
                     <Icon className="h-5 w-5" />

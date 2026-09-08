@@ -44,7 +44,7 @@ export function LoginForm({ className, redirectTo = ROUTES.DASHBOARD }: LoginFor
 
   useEffect(() => {
     if (isAuthenticated && !isLoading) {
-      router.push(redirectTo)
+      router.push(redirectTo as import("next").Route)
     }
   }, [isAuthenticated, isLoading, router, redirectTo])
 
@@ -169,7 +169,7 @@ export function LoginForm({ className, redirectTo = ROUTES.DASHBOARD }: LoginFor
 
             {/* Footer Route Switcher */}
             <div className="pt-2 text-center text-xs text-muted-foreground">
-              Don't have an account?{" "}
+              Don&apos;t have an account?{" "}
               <Link
                 href={ROUTES.REGISTER}
                 className="font-semibold text-primary underline-offset-4 hover:underline"

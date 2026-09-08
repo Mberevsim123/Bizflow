@@ -41,21 +41,27 @@ class CheckStockLevelsTool(BaseBizFlowTool):
         only_low = arguments.get("only_low_stock", False)
         search_query = arguments.get("search")
 
-        items = await inv_service.get_stock_levels(
+        items, total = await inv_service.get_stock_balances(
             organization_id=ctx.organization_id,
-            only_low_stock=only_low,
+            low_stock_only=only_low,
             search=search_query,
+            limit=25,
         )
         return {
-            "total_items": len(items),
+            "total_items": total,
             "items": [
                 {
                     "product_id": str(item.product_id),
-                    "product_name": item.product_name,
-                    "sku": item.sku,
-                    "available_quantity": item.quantity,
-                    "reorder_threshold": item.reorder_threshold,
-                    "is_low_stock": item.quantity <= item.reorder_threshold,
+                    "warehouse_id": str(item.warehouse_id),
+                    "variant_id": str(item.variant_id) if item.variant_id else None,
+                    "available_quantity": item.quantity_available,
+                    "on_hand_quantity": item.quantity_on_hand,
+                    "reserved_quantity": item.quantity_reserved,
+                    "reorder_threshold": item.reorder_point,
+                    "is_low_stock": (
+                        item.reorder_point is not None
+                        and item.quantity_available <= item.reorder_point
+                    ),
                 }
                 for item in items
             ],

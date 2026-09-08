@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -104,13 +105,29 @@ class AuditLog(Base):
         lazy="selectin",
         viewonly=True,
     )
+    change_records: Mapped[list["AuditChange"]] = relationship(
+        back_populates="audit_log",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
 
     __table_args__ = (
+        CheckConstraint(
+            "timestamp <= created_at",
+            name="ck_audit_logs_timestamp_not_far_future",
+        ),
+        CheckConstraint(
+            "entity_id IS NOT NULL OR entity_type IN ('SYSTEM', 'SECURITY_EVENT', 'AUDIT_LOG', 'OTHER')",
+            name="ck_audit_logs_entity_id_required_for_business_entities",
+        ),
         Index("ix_audit_logs_organization_id", "organization_id"),
         Index("ix_audit_logs_user_id", "user_id"),
         Index("ix_audit_logs_action", "action"),
         Index("ix_audit_logs_entity_type", "entity_type"),
         Index("ix_audit_logs_entity_id", "entity_id"),
+        Index("ix_audit_logs_org_entity", "organization_id", "entity_type", "entity_id"),
+        Index("ix_audit_logs_org_user_timestamp", "organization_id", "user_id", "timestamp"),
+        Index("ix_audit_logs_org_action_timestamp", "organization_id", "action", "timestamp"),
         Index("ix_audit_logs_timestamp", "timestamp"),
         Index("ix_audit_logs_created_at", "created_at"),
     )
@@ -131,6 +148,20 @@ class AuditLog(Base):
 
     def __repr__(self) -> str:
         return f"<AuditLog(id={self.id}, action={self.action}, entity={self.entity_type})>"
+
+    @property
+    def user_name(self) -> Optional[str]:
+        """Return the actor display name when the user relationship is loaded."""
+        if self.user is None:
+            return None
+        return getattr(self.user, "full_name", None) or getattr(self.user, "name", None)
+
+    @property
+    def user_email(self) -> Optional[str]:
+        """Return the actor email when the user relationship is loaded."""
+        if self.user is None:
+            return None
+        return getattr(self.user, "email", None)
 
 
 class AuditChange(Base):
@@ -180,9 +211,13 @@ class AuditChange(Base):
     )
 
     # Relationships
-    audit_log: Mapped["AuditLog"] = relationship(lazy="selectin")
+    audit_log: Mapped["AuditLog"] = relationship(
+        back_populates="change_records",
+        lazy="selectin",
+    )
 
     __table_args__ = (
+        CheckConstraint("length(trim(field_name)) > 0", name="ck_audit_changes_field_name_not_blank"),
         Index("ix_audit_changes_audit_log_id", "audit_log_id"),
         Index("ix_audit_changes_field_name", "field_name"),
     )
@@ -196,6 +231,9 @@ class AuditChange(Base):
         new_value: Optional[str] = None,
     ) -> AuditChange:
         """Create a new audit change instance."""
+        field_name = field_name.strip()
+        if not field_name:
+            raise ValueError("Audit change field_name cannot be blank")
         return cls(
             audit_log_id=audit_log_id,
             field_name=field_name,

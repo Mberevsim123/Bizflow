@@ -13,7 +13,7 @@ makes authorization decisions.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 from uuid import UUID
 from datetime import timedelta
 
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.pagination import PaginationParams
 from app.common.responses import APIResponse
+from app.common.utils import utc_now
 from app.core.database import get_db_session
 from app.core.dependencies import (
     get_current_user_id,
@@ -47,11 +48,12 @@ from app.modules.analytics.schemas import (
     ReportResponse,
     ReportScheduleResponse,
     ReportScheduleCreateRequest,
+    ReportScheduleUpdateRequest,
     ExportResponse,
     KPIResponse,
     TrendResponse,
 )
-from app.modules.analytics.enums import ReportStatus, ReportFormat, ReportFrequency, WidgetType
+from app.modules.analytics.enums import ReportStatus, ReportFormat
 
 logger = get_logger(__name__)
 
@@ -198,7 +200,7 @@ async def create_dashboard(
         layout=request_data.layout,
         is_default=request_data.is_default,
         is_active=request_data.is_active,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -209,7 +211,7 @@ async def create_dashboard(
 
 @router.get(
     "/dashboards",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List dashboards",
     dependencies=[Depends(require_permission("analytics.dashboard.read", scope_type=ScopeType.ORGANIZATION))],
 )
@@ -218,7 +220,7 @@ async def get_dashboards(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
     session: AsyncSession = Depends(get_db_session),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List dashboards for the organization."""
     service = AnalyticsService(session)
 
@@ -347,7 +349,7 @@ async def add_widget(
         position=request_data.position,
         size=request_data.size,
         order=request_data.order,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -411,7 +413,7 @@ async def delete_widget(
 @router.post(
     "/dashboards/{dashboard_id}/widgets/reorder",
     status_code=status.HTTP_200_OK,
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="Reorder widgets",
     dependencies=[Depends(require_permission("analytics.widget.update", scope_type=ScopeType.ORGANIZATION))],
 )
@@ -421,7 +423,7 @@ async def reorder_widgets(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db_session),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """Reorder widgets in a dashboard."""
     service = AnalyticsService(session)
 
@@ -464,7 +466,7 @@ async def create_report(
         config=request_data.config,
         description=request_data.description,
         expires_at=request_data.expires_at,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -475,7 +477,7 @@ async def create_report(
 
 @router.get(
     "/reports",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List reports",
     dependencies=[Depends(require_permission("analytics.report.read", scope_type=ScopeType.ORGANIZATION))],
 )
@@ -487,7 +489,7 @@ async def get_reports(
     status: Optional[ReportStatus] = Query(None, description="Filter by status"),
     search: Optional[str] = Query(None, description="Search by name or description"),
     session: AsyncSession = Depends(get_db_session),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List reports with filters."""
     service = AnalyticsService(session)
 
@@ -644,7 +646,7 @@ async def create_schedule(
         time=request_data.time,
         format=request_data.format,
         is_active=request_data.is_active,
-        metadata=request_data.metadata,
+        metadata_=request_data.metadata_,
     )
 
     return APIResponse(
@@ -655,7 +657,7 @@ async def create_schedule(
 
 @router.get(
     "/schedules",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="List schedules",
     dependencies=[Depends(require_permission("analytics.schedule.read", scope_type=ScopeType.ORGANIZATION))],
 )
@@ -664,31 +666,30 @@ async def get_schedules(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
     session: AsyncSession = Depends(get_db_session),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """List report schedules for the organization."""
     service = AnalyticsService(session)
 
-    # Get reports with schedules
-    reports, total = await service._report_repo.get_by_organization(
+    schedules, total = await service.get_schedules(
         organization_id=organization_id,
+        user_id=user_id,
         limit=pagination.limit,
         offset=pagination.offset,
     )
 
-    schedules = []
-    for report in reports:
-        for schedule in report.schedules:
-            schedule_data = ReportScheduleResponse.model_validate(schedule)
-            schedule_data.report_name = report.name
-            schedules.append(schedule_data)
+    response_items = []
+    for schedule in schedules:
+        schedule_data = ReportScheduleResponse.model_validate(schedule)
+        schedule_data.report_name = schedule.report.name if schedule.report else None
+        response_items.append(schedule_data)
 
     return APIResponse(
         data={
-            "items": schedules,
-            "total": len(schedules),
+            "items": response_items,
+            "total": total,
             "page": pagination.page,
             "page_size": pagination.page_size,
-            "pages": (len(schedules) + pagination.page_size - 1) // pagination.page_size if len(schedules) > 0 else 1,
+            "pages": (total + pagination.page_size - 1) // pagination.page_size if total > 0 else 1,
         },
         message="Schedules retrieved",
     )
@@ -702,7 +703,7 @@ async def get_schedules(
 )
 async def update_schedule(
     schedule_id: UUID,
-    request_data: ReportScheduleCreateRequest,
+    request_data: ReportScheduleUpdateRequest,
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db_session),
@@ -908,7 +909,7 @@ async def get_trends(
     """Get trend data for a metric."""
     # Generate trend data
     trends = []
-    now = datetime.utcnow()
+    now = utc_now()
 
     for i in range(12, 0, -1):
         date = now - timedelta(days=i * 30)
@@ -930,7 +931,7 @@ async def get_trends(
 
 @router.get(
     "/summary",
-    response_model=APIResponse[dict],
+    response_model=APIResponse[dict[str, Any]],
     summary="Get analytics summary",
     dependencies=[Depends(require_permission("analytics.data.read", scope_type=ScopeType.ORGANIZATION))],
 )
@@ -938,7 +939,7 @@ async def get_analytics_summary(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db_session),
-) -> APIResponse[dict]:
+) -> APIResponse[dict[str, Any]]:
     """Get analytics summary for the organization."""
     service = AnalyticsService(session)
 
@@ -954,7 +955,7 @@ async def get_analytics_summary(
             "inventory": inventory,
             "customers": customers,
             "financial": financial,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": utc_now().isoformat(),
         },
         message="Analytics summary retrieved",
     )

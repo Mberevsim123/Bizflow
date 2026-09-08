@@ -20,6 +20,7 @@ from app.core.dependencies import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.responses import APIResponse
 from app.core.logging import get_logger
+from app.common.enums import ProductStatus
 from app.modules.access.service import ActorContext
 from app.modules.catalog.schemas import (
     CategoryCreateRequest,
@@ -78,6 +79,7 @@ async def create_category(
         is_active=request_data.is_active,
         actor_id=actor.actor_id,
         metadata=request_data.metadata,
+        request_organization_id=request_data.organization_id,
     )
 
     return APIResponse(
@@ -139,6 +141,27 @@ async def list_categories(
     return APIResponse(data=response_data)
 
 
+@router.get(
+    "/categories/{category_id}",
+    response_model=APIResponse[CategoryResponse],
+    summary="Get category details",
+    dependencies=[Depends(require_permission("catalog.category.read"))],
+)
+async def get_category(
+    category_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[CategoryResponse]:
+    """Get a category by ID."""
+    service = CatalogService(session)
+    category = await service.get_category(category_id, organization_id)
+
+    return APIResponse(
+        data=CategoryResponse.model_validate(category),
+        message="Category retrieved",
+    )
+
+
 @router.patch(
     "/categories/{category_id}",
     response_model=APIResponse[CategoryResponse],
@@ -148,6 +171,7 @@ async def list_categories(
 async def update_category(
     category_id: UUID,
     request_data: CategoryUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CategoryResponse]:
     """Update a category."""
@@ -155,6 +179,7 @@ async def update_category(
 
     category = await service.update_category(
         category_id=category_id,
+        organization_id=organization_id,
         **request_data.model_dump(exclude_unset=True),
     )
 
@@ -173,11 +198,12 @@ async def update_category(
 )
 async def delete_category(
     category_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a category."""
     service = CatalogService(session)
-    await service.delete_category(category_id)
+    await service.delete_category(category_id, organization_id)
 
 
 # ===== Product Endpoints =====
@@ -221,6 +247,7 @@ async def create_product(
         reorder_point=request_data.reorder_point,
         actor_id=actor.actor_id,
         metadata=request_data.metadata,
+        request_organization_id=request_data.organization_id,
     )
 
     return APIResponse(
@@ -238,7 +265,7 @@ async def create_product(
 async def list_products(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[ProductStatus] = Query(None, description="Filter by status"),
     category_id: Optional[UUID] = Query(None, description="Filter by category"),
     search: Optional[str] = Query(None, description="Search by name or SKU"),
     session: AsyncSession = Depends(get_db),
@@ -272,13 +299,14 @@ async def list_products(
 )
 async def get_product(
     product_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ProductDetailResponse]:
     """Get product details with variants."""
     service = CatalogService(session)
 
-    product = await service.get_product(product_id)
-    variants = await service.list_variants(product_id)
+    product = await service.get_product(product_id, organization_id)
+    variants = await service.list_variants(product_id, organization_id)
 
     response = ProductDetailResponse.model_validate(product)
     response.variants = [ProductVariantResponse.model_validate(v) for v in variants]
@@ -298,6 +326,7 @@ async def get_product(
 async def update_product(
     product_id: UUID,
     request_data: ProductUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ProductResponse]:
     """Update a product."""
@@ -305,6 +334,7 @@ async def update_product(
 
     product = await service.update_product(
         product_id=product_id,
+        organization_id=organization_id,
         **request_data.model_dump(exclude_unset=True),
     )
 
@@ -323,14 +353,37 @@ async def update_product(
 )
 async def delete_product(
     product_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Soft delete a product."""
     service = CatalogService(session)
-    await service.delete_product(product_id)
+    await service.delete_product(product_id, organization_id)
 
 
 # ===== Product Variant Endpoints =====
+
+
+@router.get(
+    "/products/{product_id}/variants",
+    response_model=APIResponse[list[ProductVariantResponse]],
+    summary="List product variants",
+    dependencies=[Depends(require_permission("catalog.variant.read"))],
+)
+async def list_variants(
+    product_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[list[ProductVariantResponse]]:
+    """List variants for a product."""
+    service = CatalogService(session)
+    variants = await service.list_variants(product_id, organization_id)
+
+    return APIResponse(
+        data=[ProductVariantResponse.model_validate(v) for v in variants],
+        message="Variants retrieved",
+    )
+
 
 @router.post(
     "/products/{product_id}/variants",
@@ -343,12 +396,14 @@ async def create_variant(
     product_id: UUID,
     request_data: ProductVariantCreateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ProductVariantResponse]:
     """Create a new product variant."""
     service = CatalogService(session)
 
     variant = await service.create_variant(
+        organization_id=organization_id,
         product_id=product_id,
         sku=request_data.sku,
         name=request_data.name,
@@ -371,6 +426,27 @@ async def create_variant(
     )
 
 
+@router.get(
+    "/variants/{variant_id}",
+    response_model=APIResponse[ProductVariantResponse],
+    summary="Get variant details",
+    dependencies=[Depends(require_permission("catalog.variant.read"))],
+)
+async def get_variant(
+    variant_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[ProductVariantResponse]:
+    """Get product variant details."""
+    service = CatalogService(session)
+    variant = await service.get_variant(variant_id, organization_id)
+
+    return APIResponse(
+        data=ProductVariantResponse.model_validate(variant),
+        message="Variant retrieved",
+    )
+
+
 @router.patch(
     "/variants/{variant_id}",
     response_model=APIResponse[ProductVariantResponse],
@@ -380,6 +456,7 @@ async def create_variant(
 async def update_variant(
     variant_id: UUID,
     request_data: ProductVariantUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ProductVariantResponse]:
     """Update a product variant."""
@@ -387,6 +464,7 @@ async def update_variant(
 
     variant = await service.update_variant(
         variant_id=variant_id,
+        organization_id=organization_id,
         **request_data.model_dump(exclude_unset=True),
     )
 
@@ -405,11 +483,12 @@ async def update_variant(
 )
 async def delete_variant(
     variant_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a variant."""
     service = CatalogService(session)
-    await service.delete_variant(variant_id)
+    await service.delete_variant(variant_id, organization_id)
 
 
 # ===== Price List Endpoints =====
@@ -419,7 +498,7 @@ async def delete_variant(
     status_code=status.HTTP_201_CREATED,
     response_model=APIResponse[PriceListResponse],
     summary="Create a price list",
-    dependencies=[Depends(require_permission("catalog.pricelist.create"))],
+    dependencies=[Depends(require_permission("catalog.price_list.create"))],
 )
 async def create_price_list(
     request_data: PriceListCreateRequest,
@@ -443,6 +522,7 @@ async def create_price_list(
         is_active=request_data.is_active,
         actor_id=actor.actor_id,
         metadata=request_data.metadata,
+        request_organization_id=request_data.organization_id,
     )
 
     return APIResponse(
@@ -455,7 +535,7 @@ async def create_price_list(
     "/price-lists",
     response_model=APIResponse[PaginatedResponse[PriceListResponse]],
     summary="List price lists",
-    dependencies=[Depends(require_permission("catalog.pricelist.read"))],
+    dependencies=[Depends(require_permission("catalog.price_list.read"))],
 )
 async def list_price_lists(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
@@ -482,15 +562,37 @@ async def list_price_lists(
     return APIResponse(data=response_data)
 
 
+@router.get(
+    "/price-lists/{price_list_id}",
+    response_model=APIResponse[PriceListResponse],
+    summary="Get price list details",
+    dependencies=[Depends(require_permission("catalog.price_list.read"))],
+)
+async def get_price_list(
+    price_list_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[PriceListResponse]:
+    """Get a price list by ID."""
+    service = CatalogService(session)
+    price_list = await service.get_price_list(price_list_id, organization_id)
+
+    return APIResponse(
+        data=PriceListResponse.model_validate(price_list),
+        message="Price list retrieved",
+    )
+
+
 @router.patch(
     "/price-lists/{price_list_id}",
     response_model=APIResponse[PriceListResponse],
     summary="Update a price list",
-    dependencies=[Depends(require_permission("catalog.pricelist.update"))],
+    dependencies=[Depends(require_permission("catalog.price_list.update"))],
 )
 async def update_price_list(
     price_list_id: UUID,
     request_data: PriceListUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PriceListResponse]:
     """Update a price list."""
@@ -498,6 +600,7 @@ async def update_price_list(
 
     price_list = await service.update_price_list(
         price_list_id=price_list_id,
+        organization_id=organization_id,
         **request_data.model_dump(exclude_unset=True),
     )
 
@@ -512,36 +615,72 @@ async def update_price_list(
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete a price list",
-    dependencies=[Depends(require_permission("catalog.pricelist.delete"))],
+    dependencies=[Depends(require_permission("catalog.price_list.delete"))],
 )
 async def delete_price_list(
     price_list_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a price list."""
     service = CatalogService(session)
-    await service.delete_price_list(price_list_id)
+    await service.delete_price_list(price_list_id, organization_id)
 
 
 # ===== Price List Entry Endpoints =====
+
+
+@router.get(
+    "/price-lists/{price_list_id}/entries",
+    response_model=APIResponse[PaginatedResponse[PriceListEntryResponse]],
+    summary="List price list entries",
+    dependencies=[Depends(require_permission("catalog.price_entry.read"))],
+)
+async def list_price_list_entries(
+    price_list_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    pagination: Annotated[PaginationParams, Depends()],
+    include_inactive: bool = Query(False, description="Include inactive price entries"),
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[PaginatedResponse[PriceListEntryResponse]]:
+    """List entries in a price list."""
+    service = CatalogService(session)
+    entries, total = await service.list_price_list_entries(
+        price_list_id=price_list_id,
+        organization_id=organization_id,
+        limit=pagination.limit,
+        offset=pagination.offset,
+        include_inactive=include_inactive,
+    )
+
+    response_data = PaginatedResponse[PriceListEntryResponse].create(
+        items=[PriceListEntryResponse.model_validate(entry) for entry in entries],
+        total=total,
+        pagination=pagination,
+    )
+
+    return APIResponse(data=response_data)
+
 
 @router.post(
     "/price-lists/{price_list_id}/entries",
     status_code=status.HTTP_201_CREATED,
     response_model=APIResponse[PriceListEntryResponse],
     summary="Add product to price list",
-    dependencies=[Depends(require_permission("catalog.priceentry.create"))],
+    dependencies=[Depends(require_permission("catalog.price_entry.create"))],
 )
 async def add_price_list_entry(
     price_list_id: UUID,
     request_data: PriceListEntryCreateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PriceListEntryResponse]:
     """Add a product to a price list."""
     service = CatalogService(session)
 
     entry = await service.add_price_list_entry(
+        organization_id=organization_id,
         price_list_id=price_list_id,
         product_id=request_data.product_id,
         price=request_data.price,
@@ -565,11 +704,12 @@ async def add_price_list_entry(
     "/price-list-entries/{entry_id}",
     response_model=APIResponse[PriceListEntryResponse],
     summary="Update price list entry",
-    dependencies=[Depends(require_permission("catalog.priceentry.update"))],
+    dependencies=[Depends(require_permission("catalog.price_entry.update"))],
 )
 async def update_price_list_entry(
     entry_id: UUID,
     request_data: PriceListEntryUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[PriceListEntryResponse]:
     """Update a price list entry."""
@@ -577,6 +717,7 @@ async def update_price_list_entry(
 
     entry = await service.update_price_list_entry(
         entry_id=entry_id,
+        organization_id=organization_id,
         **request_data.model_dump(exclude_unset=True),
     )
 
@@ -591,15 +732,16 @@ async def update_price_list_entry(
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
     summary="Delete price list entry",
-    dependencies=[Depends(require_permission("catalog.priceentry.delete"))],
+    dependencies=[Depends(require_permission("catalog.price_entry.delete"))],
 )
 async def delete_price_list_entry(
     entry_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a price list entry."""
     service = CatalogService(session)
-    await service.delete_price_list_entry(entry_id)
+    await service.delete_price_list_entry(entry_id, organization_id)
 
 
 # ===== Product Price Endpoints =====

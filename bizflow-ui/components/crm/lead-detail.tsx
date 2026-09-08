@@ -13,7 +13,6 @@ import {
   ArrowLeft,
   Calendar,
   Star,
-  TrendingUp,
   User,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -35,11 +34,11 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { useLead, useDeleteLead, useConvertLead } from "@/features/crm/hooks"
 import { LEAD_STATUS_COLORS, LEAD_SOURCES, CRM_ROUTES } from "@/features/crm/constants"
 import { cn, formatDate } from "@/lib/utils"
+import type { Customer } from "@/features/crm/schemas"
 import { CustomerForm } from "./customer-form"
 
 interface LeadDetailProps {
@@ -65,7 +64,7 @@ export function LeadDetail({ id }: LeadDetailProps) {
 
   const handleConvert = (customerData: Record<string, unknown>) => {
     convertMutation.mutate(
-      { id, customerData },
+      { id, data: { customer_data: customerData as never } },
       {
         onSuccess: () => {
           setShowConvertDialog(false)
@@ -101,7 +100,7 @@ export function LeadDetail({ id }: LeadDetailProps) {
 
   const statusColor = LEAD_STATUS_COLORS[lead.status] || "bg-gray-100 text-gray-700"
   const sourceLabel = LEAD_SOURCES.find((s) => s.value === lead.source)?.label || lead.source
-  const isConvertible = lead.status !== "converted" && lead.status !== "lost"
+  const isConvertible = lead.status !== "CONVERTED" && lead.status !== "UNQUALIFIED"
 
   return (
     <div className="space-y-6">
@@ -162,7 +161,7 @@ export function LeadDetail({ id }: LeadDetailProps) {
             </Button>
           )}
           <Button variant="outline" asChild>
-            <Link href={`${CRM_ROUTES.LEADS}/${lead.id}/edit`}>
+            <Link href={CRM_ROUTES.LEAD_EDIT(lead.id)}>
               <Edit className="mr-2 h-4 w-4" />
               Edit
             </Link>
@@ -267,7 +266,7 @@ export function LeadDetail({ id }: LeadDetailProps) {
               email: lead.email,
               phone: lead.phone,
               industry: lead.industry,
-            } as any}
+            } as Partial<Customer>}
             onSuccess={handleConvert}
           />
         </DialogContent>

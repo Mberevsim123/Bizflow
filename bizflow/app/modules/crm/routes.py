@@ -30,6 +30,7 @@ from app.modules.crm.schemas import (
     ActivityUpdateRequest,
     CommunicationCreateRequest,
     CommunicationResponse,
+    CommunicationUpdateRequest,
     ContactCreateRequest,
     ContactResponse,
     ContactUpdateRequest,
@@ -167,15 +168,16 @@ async def get_customers(
 )
 async def get_customer(
     customer_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CustomerDetailResponse]:
     """Get customer details with relationships."""
     service = CRMService(session)
 
-    customer = await service.get_customer(customer_id)
-    contacts = await service._contact_repo.get_by_customer(customer_id)
-    communications = await service._communication_repo.get_by_customer(customer_id, limit=20)
-    opportunities = await service._opportunity_repo.get_by_customer(customer_id)
+    customer, contacts, communications, opportunities = await service.get_customer_detail(
+        customer_id,
+        organization_id,
+    )
 
     response = CustomerDetailResponse.model_validate(customer)
     response.contacts = [ContactResponse.model_validate(c) for c in contacts]
@@ -197,12 +199,14 @@ async def get_customer(
 async def update_customer(
     customer_id: UUID,
     request_data: CustomerUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CustomerResponse]:
     """Update a customer."""
     service = CRMService(session)
 
     customer = await service.update_customer(
+        organization_id=organization_id,
         customer_id=customer_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -222,11 +226,12 @@ async def update_customer(
 )
 async def delete_customer(
     customer_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Soft delete a customer."""
     service = CRMService(session)
-    await service.delete_customer(customer_id)
+    await service.delete_customer(customer_id, organization_id)
 
 
 # ===== Supplier Endpoints =====
@@ -323,12 +328,13 @@ async def get_suppliers(
 )
 async def get_supplier(
     supplier_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SupplierResponse]:
     """Get a single supplier by ID."""
     service = CRMService(session)
 
-    supplier = await service.get_supplier(supplier_id)
+    supplier = await service.get_supplier(supplier_id, organization_id)
 
     return APIResponse(
         data=SupplierResponse.model_validate(supplier),
@@ -345,12 +351,14 @@ async def get_supplier(
 async def update_supplier(
     supplier_id: UUID,
     request_data: SupplierUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[SupplierResponse]:
     """Update a supplier."""
     service = CRMService(session)
 
     supplier = await service.update_supplier(
+        organization_id=organization_id,
         supplier_id=supplier_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -370,11 +378,12 @@ async def update_supplier(
 )
 async def delete_supplier(
     supplier_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Soft delete a supplier."""
     service = CRMService(session)
-    await service.delete_supplier(supplier_id)
+    await service.delete_supplier(supplier_id, organization_id)
 
 
 # ===== Contact Endpoints =====
@@ -470,12 +479,13 @@ async def get_contacts(
 )
 async def get_contact(
     contact_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ContactResponse]:
     """Get a single contact by ID."""
     service = CRMService(session)
 
-    contact = await service.get_contact(contact_id)
+    contact = await service.get_contact(contact_id, organization_id)
 
     return APIResponse(
         data=ContactResponse.model_validate(contact),
@@ -492,12 +502,14 @@ async def get_contact(
 async def update_contact(
     contact_id: UUID,
     request_data: ContactUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ContactResponse]:
     """Update a contact."""
     service = CRMService(session)
 
     contact = await service.update_contact(
+        organization_id=organization_id,
         contact_id=contact_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -517,11 +529,12 @@ async def update_contact(
 )
 async def delete_contact(
     contact_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a contact."""
     service = CRMService(session)
-    await service.delete_contact(contact_id)
+    await service.delete_contact(contact_id, organization_id)
 
 
 # ===== Lead Endpoints =====
@@ -619,12 +632,13 @@ async def get_leads(
 )
 async def get_lead(
     lead_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[LeadResponse]:
     """Get a single lead by ID."""
     service = CRMService(session)
 
-    lead = await service.get_lead(lead_id)
+    lead = await service.get_lead(lead_id, organization_id)
 
     return APIResponse(
         data=LeadResponse.model_validate(lead),
@@ -641,12 +655,14 @@ async def get_lead(
 async def update_lead(
     lead_id: UUID,
     request_data: LeadUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[LeadResponse]:
     """Update a lead."""
     service = CRMService(session)
 
     lead = await service.update_lead(
+        organization_id=organization_id,
         lead_id=lead_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -672,12 +688,14 @@ async def convert_lead(
     # customer is subject to the exact same validation as POST /customers.
     customer_data: CustomerCreateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
     """Convert a lead to a customer."""
     service = CRMService(session)
 
     lead, customer = await service.convert_lead(
+        organization_id=organization_id,
         lead_id=lead_id,
         customer_data=customer_data.model_dump(exclude_unset=True),
         actor_id=actor.actor_id,
@@ -701,11 +719,12 @@ async def convert_lead(
 )
 async def delete_lead(
     lead_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a lead."""
     service = CRMService(session)
-    await service.delete_lead(lead_id)
+    await service.delete_lead(lead_id, organization_id)
 
 
 # ===== Opportunity Endpoints =====
@@ -802,12 +821,13 @@ async def get_opportunities(
 )
 async def get_opportunity(
     opportunity_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[OpportunityResponse]:
     """Get a single opportunity by ID."""
     service = CRMService(session)
 
-    opportunity = await service.get_opportunity(opportunity_id)
+    opportunity = await service.get_opportunity(opportunity_id, organization_id)
 
     return APIResponse(
         data=OpportunityResponse.model_validate(opportunity),
@@ -824,12 +844,14 @@ async def get_opportunity(
 async def update_opportunity(
     opportunity_id: UUID,
     request_data: OpportunityUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[OpportunityResponse]:
     """Update an opportunity."""
     service = CRMService(session)
 
     opportunity = await service.update_opportunity(
+        organization_id=organization_id,
         opportunity_id=opportunity_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -851,12 +873,14 @@ async def win_opportunity(
     opportunity_id: UUID,
     request_data: OpportunityWinRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[OpportunityResponse]:
     """Mark an opportunity as won."""
     service = CRMService(session)
 
     opportunity = await service.win_opportunity(
+        organization_id=organization_id,
         opportunity_id=opportunity_id,
         actor_id=actor.actor_id,
         actual_close_date=request_data.actual_close_date,
@@ -879,12 +903,14 @@ async def lose_opportunity(
     opportunity_id: UUID,
     request_data: OpportunityLoseRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[OpportunityResponse]:
     """Mark an opportunity as lost."""
     service = CRMService(session)
 
     opportunity = await service.lose_opportunity(
+        organization_id=organization_id,
         opportunity_id=opportunity_id,
         actor_id=actor.actor_id,
         loss_reason=request_data.loss_reason,
@@ -906,11 +932,12 @@ async def lose_opportunity(
 )
 async def delete_opportunity(
     opportunity_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete an opportunity."""
     service = CRMService(session)
-    await service.delete_opportunity(opportunity_id)
+    await service.delete_opportunity(opportunity_id, organization_id)
 
 
 # ===== Communication Endpoints =====
@@ -1009,17 +1036,62 @@ async def get_communications(
 )
 async def get_communication(
     communication_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CommunicationResponse]:
     """Get a single communication by ID."""
     service = CRMService(session)
 
-    communication = await service.get_communication(communication_id)
+    communication = await service.get_communication(communication_id, organization_id)
 
     return APIResponse(
         data=CommunicationResponse.model_validate(communication),
         message="Communication retrieved",
     )
+
+
+@router.patch(
+    "/communications/{communication_id}",
+    response_model=APIResponse[CommunicationResponse],
+    summary="Update a communication",
+    dependencies=[Depends(require_permission("crm.communication.update"))],
+)
+async def update_communication(
+    communication_id: UUID,
+    request_data: CommunicationUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[CommunicationResponse]:
+    """Update a single communication."""
+    service = CRMService(session)
+
+    communication = await service.update_communication(
+        communication_id=communication_id,
+        organization_id=organization_id,
+        **request_data.model_dump(exclude_unset=True),
+    )
+
+    return APIResponse(
+        data=CommunicationResponse.model_validate(communication),
+        message="Communication updated successfully",
+    )
+
+
+@router.delete(
+    "/communications/{communication_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Delete a communication",
+    dependencies=[Depends(require_permission("crm.communication.delete"))],
+)
+async def delete_communication(
+    communication_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    """Delete a single communication."""
+    service = CRMService(session)
+    await service.delete_communication(communication_id, organization_id)
 
 
 # ===== Activity Endpoints =====
@@ -1116,12 +1188,13 @@ async def get_activities(
 )
 async def get_activity(
     activity_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ActivityResponse]:
     """Get a single activity by ID."""
     service = CRMService(session)
 
-    activity = await service.get_activity(activity_id)
+    activity = await service.get_activity(activity_id, organization_id)
 
     return APIResponse(
         data=ActivityResponse.model_validate(activity),
@@ -1138,12 +1211,14 @@ async def get_activity(
 async def update_activity(
     activity_id: UUID,
     request_data: ActivityUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ActivityResponse]:
     """Update an activity."""
     service = CRMService(session)
 
     activity = await service.update_activity(
+        organization_id=organization_id,
         activity_id=activity_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -1165,12 +1240,14 @@ async def complete_activity(
     activity_id: UUID,
     request_data: ActivityCompleteRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[ActivityResponse]:
     """Complete an activity."""
     service = CRMService(session)
 
     activity = await service.complete_activity(
+        organization_id=organization_id,
         activity_id=activity_id,
         actor_id=actor.actor_id,
         completed_at=request_data.completed_at,
@@ -1191,11 +1268,12 @@ async def complete_activity(
 )
 async def delete_activity(
     activity_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete an activity."""
     service = CRMService(session)
-    await service.delete_activity(activity_id)
+    await service.delete_activity(activity_id, organization_id)
 
 
 # ===== Note Endpoints =====
@@ -1295,13 +1373,14 @@ async def get_notes(
 async def get_note(
     note_id: UUID,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[NoteResponse]:
     """Get a single note by ID. Raises if the note is private and the
     caller isn't its creator (see CRMService.get_note)."""
     service = CRMService(session)
 
-    note = await service.get_note(note_id, actor.actor_id)
+    note = await service.get_note(organization_id, note_id, actor.actor_id)
 
     return APIResponse(
         data=NoteResponse.model_validate(note),
@@ -1319,12 +1398,14 @@ async def update_note(
     note_id: UUID,
     request_data: NoteUpdateRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[NoteResponse]:
     """Update a note."""
     service = CRMService(session)
 
     note = await service.update_note(
+        organization_id=organization_id,
         note_id=note_id,
         actor_id=actor.actor_id,
         **request_data.model_dump(exclude_unset=True),
@@ -1345,11 +1426,13 @@ async def update_note(
 )
 async def delete_note(
     note_id: UUID,
+    actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a note."""
     service = CRMService(session)
-    await service.delete_note(note_id)
+    await service.delete_note(note_id, organization_id, actor.actor_id)
 
 
 # ===== Customer Group Endpoints =====
@@ -1429,12 +1512,13 @@ async def get_groups(
 )
 async def get_group(
     group_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CustomerGroupResponse]:
     """Get a single customer group by ID."""
     service = CRMService(session)
 
-    group = await service.get_group(group_id)
+    group = await service.get_group(group_id, organization_id)
 
     return APIResponse(
         data=CustomerGroupResponse.model_validate(group),
@@ -1451,12 +1535,14 @@ async def get_group(
 async def update_group(
     group_id: UUID,
     request_data: CustomerGroupUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CustomerGroupResponse]:
     """Update a customer group."""
     service = CRMService(session)
 
     group = await service.update_group(
+        organization_id=organization_id,
         group_id=group_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -1476,11 +1562,12 @@ async def update_group(
 )
 async def delete_group(
     group_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a customer group."""
     service = CRMService(session)
-    await service.delete_group(group_id)
+    await service.delete_group(group_id, organization_id)
 
 
 @router.post(
@@ -1493,12 +1580,14 @@ async def delete_group(
 async def add_customers_to_group(
     group_id: UUID,
     request_data: CustomerGroupAddRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
     """Add customers to a group."""
     service = CRMService(session)
 
     count = await service.add_customers_to_group(
+        organization_id=organization_id,
         group_id=group_id,
         customer_ids=request_data.customer_ids,
     )
@@ -1518,6 +1607,7 @@ async def add_customers_to_group(
 )
 async def remove_customers_from_group(
     group_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     customer_ids: list[UUID] = Query(..., description="Customer IDs to remove"),
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
@@ -1525,6 +1615,7 @@ async def remove_customers_from_group(
     service = CRMService(session)
 
     count = await service.remove_customers_from_group(
+        organization_id=organization_id,
         group_id=group_id,
         customer_ids=customer_ids,
     )
@@ -1613,12 +1704,13 @@ async def get_segments(
 )
 async def get_segment(
     segment_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CustomerSegmentResponse]:
     """Get a single customer segment by ID."""
     service = CRMService(session)
 
-    segment = await service.get_segment(segment_id)
+    segment = await service.get_segment(segment_id, organization_id)
 
     return APIResponse(
         data=CustomerSegmentResponse.model_validate(segment),
@@ -1635,12 +1727,14 @@ async def get_segment(
 async def update_segment(
     segment_id: UUID,
     request_data: CustomerSegmentUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[CustomerSegmentResponse]:
     """Update a customer segment."""
     service = CRMService(session)
 
     segment = await service.update_segment(
+        organization_id=organization_id,
         segment_id=segment_id,
         **request_data.model_dump(exclude_unset=True),
     )
@@ -1660,11 +1754,12 @@ async def update_segment(
 )
 async def delete_segment(
     segment_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a customer segment."""
     service = CRMService(session)
-    await service.delete_segment(segment_id)
+    await service.delete_segment(segment_id, organization_id)
 
 
 # ===== Pipeline Summary =====

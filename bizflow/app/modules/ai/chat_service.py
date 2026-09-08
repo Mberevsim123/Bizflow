@@ -1,8 +1,3 @@
-"""AI Chat and Conversation Service.
-
-Manages persistent multi-turn conversations, message generation, automatic title
-summarization, real-time token streaming, RAG context injection, and agent tool execution.
-"""
 
 from __future__ import annotations
 
@@ -23,10 +18,11 @@ from app.modules.ai.providers.factory import AIProviderFactory
 from app.modules.ai.rag.retriever import AuthAwareRetriever
 from app.modules.ai.repository import (
     AIConfigRepository,
-    AIFileRepository,
     AIUsageRepository,
     ConversationRepository,
+    generate_default_title,
 )
+from app.modules.ai.service import AIService
 from app.modules.ai.tools.base import ToolContext
 from app.modules.ai.tools.executor import AIToolExecutor, ToolExecutionResult
 from app.modules.ai.tools.registry import tool_registry
@@ -35,7 +31,7 @@ logger = get_logger(__name__)
 
 
 class AIChatService:
-    """Service dedicated to chat conversation lifecycles and agent reasoning execution."""
+    """Application service for tenant-safe AI conversations and agent execution."""
 
     SYSTEM_PROMPT = """You are BizFlow AI, the enterprise assistant embedded in the BizFlow business management platform.
 
@@ -54,9 +50,11 @@ Rules:
         self._conversation_repo = ConversationRepository(session)
         self._config_repo = AIConfigRepository(session)
         self._usage_repo = AIUsageRepository(session)
-        self._file_repo = AIFileRepository(session)
+        self._ai_service = AIService(session)
 
-    # ===== Access Integrity Rules =====
+    # -------------------------------------------------------------------------
+    # Access and normalization helpers
+    # -------------------------------------------------------------------------
 
     @staticmethod
     def _ensure_conversation_access(
@@ -69,7 +67,25 @@ Rules:
                 "You do not have permission to access this conversation."
             )
 
-    # ===== Dynamic Provider Resolver =====
+    @staticmethod
+    def _normalize_message_content(content: str) -> str:
+        normalized = content.strip()
+        if not normalized:
+            raise ValidationError("Message content cannot be blank.")
+        return normalized
+
+    @staticmethod
+    def _clean_conversation_title(title: str, fallback: str = "New Conversation") -> str:
+        cleaned = " ".join(str(title or "").strip().strip("\"'`").split())
+        if not cleaned:
+            return fallback
+        cleaned = cleaned.replace("\n", " ").replace("\r", " ")
+        return cleaned[:252] + "..." if len(cleaned) > 255 else cleaned
+
+
+    # -------------------------------------------------------------------------
+    # Provider resolution
+    # -------------------------------------------------------------------------
 
     async def _get_provider(
         self,
@@ -101,58 +117,79 @@ Rules:
             model=selected_model,
         )
 
-    # ===== Automated Title Generation =====
+    # -------------------------------------------------------------------------
+    # Conversation title generation
+    # -------------------------------------------------------------------------
 
     async def _generate_title_if_needed(
         self,
         conversation: Conversation,
         user_message_text: str,
     ) -> str:
+        """
+        Generate and persist the initial conversation title.
+
+        Provider I/O runs outside database savepoints so the session does not
+        hold transactional resources while waiting on the external model.
+        """
         if getattr(conversation, "title_generated", False) or (
             conversation.title and conversation.title != "New Conversation"
         ):
             return conversation.title
 
-        # Bounded — this runs on nearly every first message; an unbounded
-        # call here can block the whole send with no exception to catch.
+        fallback_title = self._clean_conversation_title(
+            generate_default_title(user_message_text)
+        )
         title_timeout = getattr(settings, "ai_title_timeout_seconds", 8)
+        generated_title = fallback_title
 
         try:
-            async with self._session.begin_nested():
-                provider = await self._get_provider(
-                    organization_id=conversation.organization_id,
-                    provider_type=conversation.provider,
-                    model=conversation.model,
-                )
-                prompt = (
-                    f"Summarize the user request into a concise 3 to 5 word title. "
-                    f"Do not use quotes or prefixes:\n\nUser: {user_message_text}"
-                )
-                response = await asyncio.wait_for(
-                    provider.generate_response(
-                        messages=[{"role": "user", "content": prompt}],
-                        temperature=0.3,
-                        max_tokens=20,
-                    ),
-                    timeout=title_timeout,
-                )
-                generated_title = (
-                    response.content.strip().strip('"') or "New Conversation"
-                )
-                await self._conversation_repo.update(
-                    conversation,
-                    title=generated_title,
-                    title_generated=True,
-                )
-                await self._session.flush()
-                return generated_title
+            provider = await self._get_provider(
+                organization_id=conversation.organization_id,
+                provider_type=conversation.provider,
+                model=conversation.model,
+            )
+            prompt = (
+                "Summarize the user request into a concise 3 to 5 word title. "
+                "Do not use quotes or prefixes:\n\n"
+                f"User: {user_message_text}"
+            )
+            response = await asyncio.wait_for(
+                provider.generate_response(
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.3,
+                    max_tokens=20,
+                ),
+                timeout=title_timeout,
+            )
+            generated_title = self._clean_conversation_title(
+                response.content,
+                fallback=fallback_title,
+            )
         except Exception as exc:
             logger.warning(
-                f"Title auto-generation skipped for conversation {conversation.id}: {exc}"
+                "conversation_title_generation_failed",
+                conversation_id=str(conversation.id),
+                error=str(exc),
             )
-            return conversation.title
 
-    # ===== Conversation Lifecycles =====
+        await self._conversation_repo.update(
+            conversation,
+            title=generated_title,
+            title_generated=True,
+        )
+        await self._session.flush()
+
+        logger.info(
+            "conversation_title_resolved",
+            conversation_id=str(conversation.id),
+            title=generated_title,
+        )
+        return generated_title
+
+    # -------------------------------------------------------------------------
+    # Conversation lifecycle
+    # -------------------------------------------------------------------------
 
     async def create_conversation(
         self,
@@ -172,10 +209,12 @@ Rules:
             ("metadata_" if k == "metadata" else k): v
             for k, v in (metadata or {}).items()
         }
+        clean_title = self._clean_conversation_title(title) if title else None
+
         conversation = await self._conversation_repo.create(
             organization_id=organization_id,
             user_id=user_id,
-            title=title,
+            title=clean_title,
             initial_message=initial_message,
             provider=eff_provider,
             model=eff_model,
@@ -187,7 +226,16 @@ Rules:
             role=MessageRole.SYSTEM,
             content=self.SYSTEM_PROMPT,
         )
-        await self._session.commit()
+
+        logger.info(
+            "conversation_created_for_chat",
+            conversation_id=str(conversation.id),
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            title=conversation.title,
+            status=str(conversation.status),
+            provider=str(conversation.provider),
+        )
         return conversation
 
     async def get_conversation(
@@ -212,12 +260,84 @@ Rules:
         limit: int = 50,
         offset: int = 0,
     ) -> Tuple[List[Conversation], int]:
-        return await self._conversation_repo.get_active_conversations(
+        conversations, total = await self._conversation_repo.get_active_conversations(
             organization_id=organization_id,
             user_id=user_id,
             limit=limit,
             offset=offset,
         )
+
+        logger.info(
+            "get_active_conversations_result",
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            limit=limit,
+            offset=offset,
+            total=total,
+            returned=len(conversations),
+            ids=[str(c.id) for c in conversations],
+            titles=[c.title for c in conversations],
+        )
+        return conversations, total
+
+    async def get_conversation_messages(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        organization_id: UUID,
+        limit: int = 50,
+        offset: int = 0,
+        role: Optional[MessageRole] = None,
+    ) -> Tuple[List[Message], int]:
+        await self.get_conversation(conversation_id, user_id, organization_id)
+        return await self._conversation_repo.get_messages(
+            conversation_id=conversation_id,
+            limit=limit,
+            offset=offset,
+            role=role,
+            exclude_system=True,
+        )
+
+    async def update_conversation(
+        self,
+        conversation_id: UUID,
+        user_id: UUID,
+        organization_id: UUID,
+        title: Optional[str] = None,
+        status: Optional[ConversationStatus] = None,
+    ) -> Conversation:
+        conv = await self.get_conversation(
+            conversation_id,
+            user_id,
+            organization_id,
+            include_deleted=status == ConversationStatus.ACTIVE,
+        )
+
+        updates: Dict[str, Any] = {}
+        if title is not None:
+            normalized_title = title.strip()
+            if not normalized_title:
+                raise ValidationError("Conversation title cannot be blank.")
+            updates["title"] = normalized_title
+            updates["title_generated"] = False
+
+        if status is not None and status != conv.status:
+            if status == ConversationStatus.ACTIVE:
+                if conv.status == ConversationStatus.DELETED:
+                    conv.deleted_at = None
+                conv.status = ConversationStatus.ACTIVE
+                conv.archived_at = None
+                await self._session.flush()
+            elif status == ConversationStatus.ARCHIVED:
+                await self._conversation_repo.archive(conv)
+            elif status == ConversationStatus.DELETED:
+                await self._conversation_repo.delete(conv)
+            else:
+                raise ValidationError(f"Unsupported conversation status '{status.value}'.")
+
+        if updates:
+            await self._conversation_repo.update(conv, **updates)
+        return conv
 
     async def get_conversations(
         self,
@@ -231,7 +351,7 @@ Rules:
         sort_by: str = "updated_at",
         sort_desc: bool = True,
     ) -> Tuple[List[Conversation], int]:
-        return await self._conversation_repo.get_by_organization(
+        conversations, total = await self._conversation_repo.get_by_organization(
             organization_id=organization_id,
             user_id=user_id,
             limit=limit,
@@ -243,12 +363,28 @@ Rules:
             sort_desc=sort_desc,
         )
 
+        logger.info(
+            "get_conversations_result",
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            limit=limit,
+            offset=offset,
+            include_archived=include_archived,
+            include_deleted=include_deleted,
+            status_filter=(None if include_archived else ConversationStatus.ACTIVE.value),
+            search=search,
+            total=total,
+            returned=len(conversations),
+            ids=[str(c.id) for c in conversations],
+            titles=[c.title for c in conversations],
+        )
+        return conversations, total
+
     async def archive_conversation(
         self, conversation_id: UUID, user_id: UUID, organization_id: UUID
     ) -> Conversation:
         conv = await self.get_conversation(conversation_id, user_id, organization_id)
         await self._conversation_repo.archive(conv)
-        await self._session.commit()
         return conv
 
     async def restore_conversation(
@@ -257,8 +393,9 @@ Rules:
         conv = await self.get_conversation(
             conversation_id, user_id, organization_id, include_deleted=True
         )
+        if conv.status == ConversationStatus.DELETED:
+            conv.deleted_at = None
         await self._conversation_repo.restore(conv)
-        await self._session.commit()
         return conv
 
     async def delete_conversation(
@@ -275,9 +412,10 @@ Rules:
             await self._conversation_repo.hard_delete(conv)
         else:
             await self._conversation_repo.delete(conv)
-        await self._session.commit()
 
-    # ===== Synchronous Chat Processing Loop =====
+    # -------------------------------------------------------------------------
+    # Non-streaming chat
+    # -------------------------------------------------------------------------
 
     async def send_message(
         self,
@@ -293,29 +431,43 @@ Rules:
         use_rag: bool = True,
     ) -> Dict[str, Any]:
         start_time = time.perf_counter()
+        content = self._normalize_message_content(content)
 
         if conversation_id:
             conv = await self.get_conversation(conversation_id, user_id, organization_id)
+            is_new_conversation = False
         else:
             conv = await self.create_conversation(
                 organization_id=organization_id,
                 user_id=user_id,
                 title=title,
-                initial_message=content,
+                initial_message=None,
                 provider=provider,
                 model=model,
                 context=context,
             )
             conversation_id = conv.id
+            is_new_conversation = True
 
-        if not conv.is_active:
+        logger.info(
+            "send_message_conversation_resolved",
+            conversation_id=str(conversation_id),
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            is_new_conversation=is_new_conversation,
+        )
+
+        if conv.status != ConversationStatus.ACTIVE:
             raise ValidationError("Cannot send messages to an inactive conversation.")
 
         if file_ids:
-            for fid in file_ids:
-                f_rec = await self._file_repo.get_by_id(fid, organization_id)
-                if f_rec:
-                    await self._file_repo.attach_to_conversation(conversation_id, fid)
+            for file_id in dict.fromkeys(file_ids):
+                await self._ai_service.attach_file_to_conversation(
+                    conversation_id=conversation_id,
+                    file_id=file_id,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
 
         await self._conversation_repo.add_message(
             conversation_id=conversation_id,
@@ -323,22 +475,38 @@ Rules:
             content=content,
         )
 
-        updated_title = conv.title
-        try:
-            updated_title = await self._generate_title_if_needed(conv, content)
-        except Exception as err:
-            logger.warning(f"Title generation skipped safely: {err}")
+        updated_title = await self._generate_title_if_needed(
+            conv,
+            content,
+        )
 
         sources: List[Dict[str, Any]] = []
         rag_context_text = ""
         if use_rag:
-            retriever = AuthAwareRetriever(self._session)
-            search_matches = await retriever.retrieve_relevant_context(
-                query=content,
-                organization_id=organization_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-            )
+            rag_timeout = getattr(settings, "ai_rag_timeout_seconds", 10)
+            try:
+                retriever = AuthAwareRetriever(self._session)
+                search_matches = await asyncio.wait_for(
+                    retriever.retrieve_relevant_context(
+                        query=content,
+                        organization_id=organization_id,
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                    ),
+                    timeout=rag_timeout,
+                )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    f"RAG retrieval timed out after {rag_timeout}s for "
+                    f"conversation {conversation_id}; answering from general knowledge instead."
+                )
+                search_matches = []
+            except Exception as exc:
+                logger.warning(
+                    f"RAG retrieval failed for conversation {conversation_id}: {exc}; "
+                    f"answering from general knowledge instead."
+                )
+                search_matches = []
             if search_matches:
                 rag_context_text = (
                     "\n\n--- Document Knowledge Base Context ---\n"
@@ -362,7 +530,9 @@ Rules:
             conversation_id
         )
         formatted_messages = [
-            {"role": m.role.value, "content": m.content} for m in context_messages
+            {"role": message.role.value, "content": message.content}
+            for message in context_messages
+            if message.role != MessageRole.SYSTEM
         ]
 
         if rag_context_text:
@@ -432,6 +602,17 @@ Rules:
             conversation_id, user_id, organization_id
         )
 
+        logger.info(
+            "send_message_result_prepared",
+            conversation_id=str(conversation_id),
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            title=active_conversation.title,
+            status=str(active_conversation.status),
+            last_message_at=str(active_conversation.last_message_at),
+            message_count=active_conversation.message_count,
+        )
+
         return {
             "conversation_id": conversation_id,
             "conversation": active_conversation,
@@ -442,7 +623,9 @@ Rules:
             "rag_sources": sources if sources else None,
         }
 
-    # ===== Real-Time Token Streaming Loop =====
+    # -------------------------------------------------------------------------
+    # Streaming chat
+    # -------------------------------------------------------------------------
 
     async def send_message_stream(
         self,
@@ -454,26 +637,47 @@ Rules:
         provider: Optional[AIProvider] = None,
         model: Optional[str] = None,
         context: Optional[Dict[str, Any]] = None,
+        file_ids: Optional[List[UUID]] = None,
         use_rag: bool = True,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         start_time = time.perf_counter()
+        content = self._normalize_message_content(content)
 
         if conversation_id:
             conv = await self.get_conversation(conversation_id, user_id, organization_id)
+            is_new_conversation = False
         else:
             conv = await self.create_conversation(
                 organization_id=organization_id,
                 user_id=user_id,
                 title=title,
-                initial_message=content,
+                initial_message=None,
                 provider=provider,
                 model=model,
                 context=context,
             )
             conversation_id = conv.id
+            is_new_conversation = True
 
-        if not conv.is_active:
+        logger.info(
+            "send_message_stream_conversation_resolved",
+            conversation_id=str(conversation_id),
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            is_new_conversation=is_new_conversation,
+        )
+
+        if conv.status != ConversationStatus.ACTIVE:
             raise ValidationError("Cannot send messages to an inactive conversation.")
+
+        if file_ids:
+            for file_id in dict.fromkeys(file_ids):
+                await self._ai_service.attach_file_to_conversation(
+                    conversation_id=conversation_id,
+                    file_id=file_id,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
 
         await self._conversation_repo.add_message(
             conversation_id=conversation_id,
@@ -482,21 +686,25 @@ Rules:
         )
         await self._session.commit()
 
-        updated_title = conv.title
-        try:
-            updated_title = await self._generate_title_if_needed(conv, content)
-            await self._session.commit()
-        except Exception as err:
-            logger.warning(f"Title generation skipped safely during stream: {err}")
+        updated_title = await self._generate_title_if_needed(
+            conv,
+            content,
+        )
+        await self._session.commit()
+
+        yield {
+            "type": "conversation",
+            "conversation_id": conversation_id,
+            "title": updated_title,
+            "is_new": is_new_conversation,
+        }
 
         try:
             rag_context_text = ""
             sources: List[Dict[str, Any]] = []
 
             if use_rag:
-                # Isolated with its own timeout — a hung/broken retriever
-                # degrades to "answer from general knowledge" instead of
-                # taking the whole response down with it.
+                # Retrieval failures degrade gracefully to general model knowledge.
                 rag_timeout = getattr(settings, "ai_rag_timeout_seconds", 10)
                 try:
                     retriever = AuthAwareRetriever(self._session)
@@ -547,7 +755,9 @@ Rules:
                 conversation_id
             )
             formatted_messages = [
-                {"role": m.role.value, "content": m.content} for m in context_messages
+                {"role": message.role.value, "content": message.content}
+                for message in context_messages
+                if message.role != MessageRole.SYSTEM
             ]
 
             if rag_context_text:
@@ -559,9 +769,9 @@ Rules:
             full_content = ""
             input_tokens = len(content) // 4
             output_tokens = 0
+            first_chunk_logged = False
 
-            # Per-chunk timeout — catches a stream that opens fine but
-            # then goes silent mid-response (async for alone never would).
+            # Bound each provider chunk wait so stalled streams fail predictably.
             chunk_timeout = getattr(settings, "ai_stream_chunk_timeout_seconds", 30)
             stream_iter = ai_provider.stream_response(
                 messages=formatted_messages,
@@ -584,6 +794,17 @@ Rules:
 
                 full_content += chunk
                 output_tokens += len(chunk.split()) // 2
+
+                if not first_chunk_logged:
+                    logger.info(
+                        "send_message_stream_first_chunk",
+                        conversation_id=str(conversation_id),
+                        organization_id=str(organization_id),
+                        user_id=str(user_id),
+                        title=updated_title,
+                    )
+                    first_chunk_logged = True
+
                 yield {
                     "type": "chunk",
                     "content": chunk,
@@ -621,6 +842,17 @@ Rules:
             )
             await self._session.commit()
 
+            logger.info(
+                "send_message_stream_committed",
+                conversation_id=str(conversation_id),
+                organization_id=str(organization_id),
+                user_id=str(user_id),
+                title=updated_title,
+                status=str(conv.status),
+                last_message_at=str(conv.last_message_at),
+                message_count=conv.message_count,
+            )
+
             yield {
                 "type": "complete",
                 "message_id": assistant_msg.id,
@@ -632,8 +864,7 @@ Rules:
         except Exception as exc:
             duration_ms = int((time.perf_counter() - start_time) * 1000)
 
-            # Log the real failure first — if the recovery write below
-            # also fails, this line is still in the logs to explain why.
+            # Preserve the original provider or persistence failure.
             logger.error(
                 f"send_message_stream failed for conversation {conversation_id}: "
                 f"{type(exc).__name__}: {exc}"
@@ -657,8 +888,7 @@ Rules:
                 )
                 await self._session.commit()
             except Exception as usage_exc:
-                # Recovery bookkeeping is best-effort — its failure must
-                # never replace the original error in what gets reported.
+                # Usage bookkeeping is best-effort and must not mask the original error.
                 logger.error(
                     f"Failed to record failed-usage entry for conversation "
                     f"{conversation_id} (original error was: {exc}): "

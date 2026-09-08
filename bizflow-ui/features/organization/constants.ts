@@ -30,12 +30,9 @@ export const ORGANIZATION_ROUTES = {
   DETAIL: (id: string) => `/organization/${id}` as Route,
   EDIT: (id: string) => `/organization/${id}/edit` as Route,
   CREATE: "/organization/create" as Route,
-  BRANCHES: (id?: string) => (id ? `/organization/${id}/branches` as Route : "/organization/branches" as Route),
-  WAREHOUSES: (id?: string) => (id ? `/organization/${id}/warehouses` as Route : "/organization/warehouses" as Route),
-  MEMBERS: (id?: string) => (id ? `/organization/${id}/members` as Route : "/organization/members" as Route),
-  STATIC_BRANCHES: "/organization/branches" as Route,
-  STATIC_WAREHOUSES: "/organization/warehouses" as Route,
-  STATIC_MEMBERS: "/organization/members" as Route,
+  BRANCHES: (id: string) => `/organization/${id}/branches` as Route,
+  WAREHOUSES: (id: string) => `/organization/${id}/warehouses` as Route,
+  MEMBERS: (id: string) => `/organization/${id}/members` as Route,
 }
 
 export const ORGANIZATION_LIMITS = {
@@ -53,7 +50,13 @@ export const orgKeys = {
   list: (page: number, pageSize: number) => [...orgKeys.lists(), page, pageSize] as const,
   details: () => [...orgKeys.all, "detail"] as const,
   detail: (id: string) => [...orgKeys.details(), id] as const,
-  branches: (orgId: string) => [...orgKeys.detail(orgId), "branches"] as const,
-  warehouses: (orgId: string) => [...orgKeys.detail(orgId), "warehouses"] as const,
-  members: (orgId: string) => [...orgKeys.detail(orgId), "members"] as const,
+  branchesPrefix: (orgId: string) => [...orgKeys.detail(orgId), "branches"] as const,
+  branches: (orgId: string, page: number = 1, pageSize: number = 20) =>
+    [...orgKeys.branchesPrefix(orgId), page, pageSize] as const,
+  warehousesPrefix: (orgId: string) => [...orgKeys.detail(orgId), "warehouses"] as const,
+  warehouses: (orgId: string, page: number = 1, pageSize: number = 20) =>
+    [...orgKeys.warehousesPrefix(orgId), page, pageSize] as const,
+  membersPrefix: (orgId: string) => [...orgKeys.detail(orgId), "members"] as const,
+  members: (orgId: string, page: number = 1, pageSize: number = 20) =>
+    [...orgKeys.membersPrefix(orgId), page, pageSize] as const,
 }

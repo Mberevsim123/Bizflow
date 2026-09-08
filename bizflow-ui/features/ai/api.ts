@@ -1,6 +1,10 @@
-import { apiClient, getAuthToken } from '@/lib/api-client';
-import { useOrganizationStore } from '@/stores';
-import { APIResponse, PaginatedResponse } from '@/types/api.types';
+
+import type { AxiosResponse } from "axios";
+
+import { apiClient, getAuthToken } from "@/lib/api-client";
+import type { APIResponse, PaginatedResponse } from "@/lib/api-types";
+import { useOrganizationStore } from "@/stores";
+
 import type {
   IAIConfigCreateRequest,
   IAIConfigResponse,
@@ -21,11 +25,11 @@ import type {
   IToolConfirmationRequest,
   IToolSpecResponse,
   StreamChunkPayload,
-} from './types';
+} from "./types";
 
-// ==========================================
-// Types & Helper Definitions
-// ==========================================
+// =============================================================================
+// Query parameter contracts
+// =============================================================================
 
 export interface ConversationQueryParams {
   page?: number;
@@ -40,8 +44,8 @@ export interface ConversationQueryParams {
 export interface FileQueryParams {
   page?: number;
   page_size?: number;
-  scope?: 'organization' | 'user' | 'conversation';
-  status?: 'uploaded' | 'processing' | 'completed' | 'failed';
+  scope?: "organization" | "user";
+  status?: "uploaded" | "processing" | "completed" | "failed";
 }
 
 export interface UsageQueryParams {
@@ -58,8 +62,39 @@ export interface PaginationParams {
   page_size?: number;
 }
 
+// =============================================================================
+// REST response normalization
+// =============================================================================
+
 /**
- * Handles Server-Sent Events (SSE) stream parsing for AI Chat.
+ * Converts the transport-level Axios response into BizFlow's application-level
+ * API response.
+ *
+ * The shared `apiClient` intentionally returns `AxiosResponse<T>`. Feature API
+ * modules should not leak that transport wrapper into hooks or UI components.
+ *
+ * Contract:
+ *
+ * AxiosResponse<APIResponse<T>>
+ *              ↓
+ *        APIResponse<T>
+ */
+async function unwrapAPIResponse<T>(
+  request: Promise<AxiosResponse<APIResponse<T>>>
+): Promise<APIResponse<T>> {
+  const response = await request;
+  return response.data;
+}
+
+// =============================================================================
+// Server-Sent Events
+// =============================================================================
+
+/**
+ * Parse the SSE stream returned by the AI chat endpoint.
+ *
+ * Streaming intentionally uses the Fetch API instead of Axios because direct
+ * access to `ReadableStream` is required for token-by-token processing.
  */
 async function processSSEStream(
   response: Response,
@@ -67,291 +102,861 @@ async function processSSEStream(
   onComplete: () => void
 ): Promise<void> {
   const reader = response.body?.getReader();
-  if (!reader) throw new Error('Response body is missing or non-readable');
 
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data: ')) continue;
-
-      const rawData = trimmed.replace('data: ', '').trim();
-      if (rawData === '[DONE]') {
-        onComplete();
-        return;
-      }
-
-      try {
-        const parsed: StreamChunkPayload = JSON.parse(rawData);
-        onChunk(parsed);
-      } catch (err) {
-        console.error('Failed to parse SSE payload:', err, rawData);
-      }
-    }
+  if (!reader) {
+    throw new Error("Response body is missing or non-readable.");
   }
 
-  onComplete();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      buffer += decoder.decode(value, {
+        stream: true,
+      });
+
+      const events = buffer.split("\n\n");
+      buffer = events.pop() ?? "";
+
+      for (const event of events) {
+        const dataLines = event
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("data:"));
+
+        if (dataLines.length === 0) {
+          continue;
+        }
+
+        const rawData = dataLines
+          .map((line) => line.slice(5).trimStart())
+          .join("\n")
+          .trim();
+
+        if (!rawData) {
+          continue;
+        }
+
+        if (rawData === "[DONE]") {
+          onComplete();
+          return;
+        }
+
+        try {
+          const parsed =
+            JSON.parse(rawData) as StreamChunkPayload;
+
+          onChunk(parsed);
+        } catch (error) {
+          console.error(
+            "Failed to parse AI SSE payload:",
+            error,
+            rawData
+          );
+        }
+      }
+    }
+
+    // Flush any final decoder bytes.
+    buffer += decoder.decode();
+
+    if (buffer.trim()) {
+      const dataLines = buffer
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("data:"));
+
+      if (dataLines.length > 0) {
+        const rawData = dataLines
+          .map((line) => line.slice(5).trimStart())
+          .join("\n")
+          .trim();
+
+        if (rawData && rawData !== "[DONE]") {
+          try {
+            const parsed =
+              JSON.parse(rawData) as StreamChunkPayload;
+
+            onChunk(parsed);
+          } catch (error) {
+            console.error(
+              "Failed to parse final AI SSE payload:",
+              error,
+              rawData
+            );
+          }
+        }
+      }
+    }
+
+    onComplete();
+  } finally {
+    reader.releaseLock();
+  }
 }
 
-// ==========================================
-// AI API Service Module
-// ==========================================
+// =============================================================================
+// AI API service
+// =============================================================================
 
 export const aiApi = {
-  // ----------------------------------------
+  // ===========================================================================
   // Conversations
-  // ----------------------------------------
+  // ===========================================================================
 
   createConversation: async (
     payload: IConversationCreateRequest
   ): Promise<APIResponse<IConversation>> => {
-    return apiClient.post('/ai/conversations', payload);
+    return unwrapAPIResponse(
+      apiClient.post<APIResponse<IConversation>>(
+        "/ai/conversations",
+        payload
+      )
+    );
   },
 
   getActiveConversations: async (
     params?: PaginationParams
-  ): Promise<APIResponse<PaginatedResponse<IConversation>>> => {
-    return apiClient.get('/ai/conversations/active', { params });
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IConversation>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IConversation>
+        >
+      >(
+        "/ai/conversations/active",
+        { params }
+      )
+    );
   },
 
   getConversations: async (
     params?: ConversationQueryParams
-  ): Promise<APIResponse<PaginatedResponse<IConversation>>> => {
-    return apiClient.get('/ai/conversations', { params });
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IConversation>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IConversation>
+        >
+      >(
+        "/ai/conversations",
+        { params }
+      )
+    );
   },
 
   getConversation: async (
     id: string
   ): Promise<APIResponse<IConversation>> => {
-    return apiClient.get(`/ai/conversations/${id}`);
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<IConversation>
+      >(
+        `/ai/conversations/${id}`
+      )
+    );
   },
 
   updateConversation: async (
     id: string,
     payload: IConversationUpdateRequest
   ): Promise<APIResponse<IConversation>> => {
-    return apiClient.patch(`/ai/conversations/${id}`, payload);
+    return unwrapAPIResponse(
+      apiClient.patch<
+        APIResponse<IConversation>
+      >(
+        `/ai/conversations/${id}`,
+        payload
+      )
+    );
   },
 
-  archiveConversation: async (id: string): Promise<APIResponse<IConversation>> => {
-    return apiClient.post(`/ai/conversations/${id}/archive`);
+  archiveConversation: async (
+    id: string
+  ): Promise<APIResponse<IConversation>> => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IConversation>
+      >(
+        `/ai/conversations/${id}/archive`
+      )
+    );
   },
 
-  restoreConversation: async (id: string): Promise<APIResponse<IConversation>> => {
-    return apiClient.post(`/ai/conversations/${id}/restore`);
+  restoreConversation: async (
+    id: string
+  ): Promise<APIResponse<IConversation>> => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IConversation>
+      >(
+        `/ai/conversations/${id}/restore`
+      )
+    );
   },
 
-  deleteConversation: async (id: string, hardDelete = false): Promise<void> => {
-    return apiClient.delete(`/ai/conversations/${id}`, { params: { hard_delete: hardDelete } });
+  deleteConversation: async (
+    id: string,
+    hardDelete = false
+  ): Promise<void> => {
+    await apiClient.delete(
+      `/ai/conversations/${id}`,
+      {
+        params: {
+          hard_delete: hardDelete,
+        },
+      }
+    );
   },
 
-  // ----------------------------------------
+  // ===========================================================================
   // Messages
-  // ----------------------------------------
+  // ===========================================================================
 
   getMessages: async (
     conversationId: string,
-    params?: PaginationParams & { role?: string }
-  ): Promise<APIResponse<PaginatedResponse<IMessage>>> => {
-    return apiClient.get(`/ai/conversations/${conversationId}/messages`, { params });
+    params?: PaginationParams & {
+      role?: string;
+    }
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IMessage>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IMessage>
+        >
+      >(
+        `/ai/conversations/${conversationId}/messages`,
+        { params }
+      )
+    );
   },
 
-  // ----------------------------------------
-  // Chat & Streaming
-  // ----------------------------------------
+  // ===========================================================================
+  // Chat
+  // ===========================================================================
 
-  sendChat: async (payload: IChatRequest): Promise<APIResponse<IChatResponse>> => {
-    return apiClient.post('/ai/chat', { ...payload, stream: false });
+  sendChat: async (
+    payload: IChatRequest
+  ): Promise<APIResponse<IChatResponse>> => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IChatResponse>
+      >(
+        "/ai/chat",
+        {
+          ...payload,
+          stream: false,
+        }
+      )
+    );
   },
+
+  // ===========================================================================
+  // Streaming chat
+  // ===========================================================================
 
   streamChat: async (
     payload: IChatRequest,
-    onChunk: (chunk: StreamChunkPayload) => void,
+    onChunk: (
+      chunk: StreamChunkPayload
+    ) => void,
     onComplete: () => void,
-    onError: (err: Error) => void,
+    onError: (error: Error) => void,
     signal?: AbortSignal
   ): Promise<void> => {
-    if (!payload.message?.trim()) {
-      onError(new Error('Message content cannot be empty'));
+    const normalizedMessage =
+      payload.message?.trim();
+
+    if (!normalizedMessage) {
+      onError(
+        new Error(
+          "Message content cannot be empty."
+        )
+      );
+
       return;
     }
 
     const baseUrl =
-      apiClient.defaults.baseURL ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      'http://localhost:8000/api/v1';
+      apiClient.defaults.baseURL ??
+      process.env.NEXT_PUBLIC_API_URL ??
+      "http://localhost:8000/api/v1";
 
-    const token = getAuthToken();
-    const orgId = useOrganizationStore.getState().currentOrganization?.id || null;
+    const token =
+      getAuthToken();
+
+    const organizationId =
+      useOrganizationStore
+        .getState()
+        .currentOrganization
+        ?.id ?? null;
 
     try {
-      const response = await fetch(`${baseUrl}/ai/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(orgId ? { 'X-Organization-ID': orgId } : {}),
-        },
-        body: JSON.stringify({
-          message: payload.message.trim(),
-          conversation_id: payload.conversation_id || null,
-          title: payload.title || null,
-          provider: payload.provider || null,
-          model: payload.model || null,
-          context: payload.context || null,
-          file_ids: payload.file_ids || null,
-          stream: true,
-        }),
-        signal,
-      });
+      const response =
+        await fetch(
+          `${baseUrl}/ai/chat`,
+          {
+            method: "POST",
 
-      if (response.status === 422) {
-        const errData = await response.json();
-        console.error('FastAPI 422 Validation Error Payload:', errData);
-        const detail = errData.detail || errData.message;
-        const detailMsg = Array.isArray(detail)
-          ? detail.map((e) => `${e.loc?.join('.') || 'body'}: ${e.msg}`).join(', ')
-          : typeof detail === 'string'
-          ? detail
-          : JSON.stringify(detail);
+            headers: {
+              "Content-Type":
+                "application/json",
+              Accept:
+                "text/event-stream",
 
-        throw new Error(`Validation Error (422): ${detailMsg}`);
+              ...(token
+                ? {
+                    Authorization:
+                      `Bearer ${token}`,
+                  }
+                : {}),
+
+              ...(organizationId
+                ? {
+                    "X-Organization-ID":
+                      organizationId,
+                  }
+                : {}),
+            },
+
+            body: JSON.stringify({
+              message:
+                normalizedMessage,
+
+              conversation_id:
+                payload.conversation_id ??
+                null,
+
+              title:
+                payload.title ??
+                null,
+
+              provider:
+                payload.provider ??
+                null,
+
+              model:
+                payload.model ??
+                null,
+
+              context:
+                payload.context ??
+                null,
+
+              file_ids:
+                payload.file_ids ??
+                null,
+
+              use_rag:
+                payload.use_rag ??
+                true,
+
+              stream: true,
+            }),
+
+            signal,
+            credentials: "include",
+          }
+        );
+
+      if (
+        response.status ===
+        422
+      ) {
+        const errorData:
+          unknown =
+          await response.json();
+
+        console.error(
+          "FastAPI 422 validation error:",
+          errorData
+        );
+
+        let detailMessage =
+          "The chat request could not be validated.";
+
+        if (
+          errorData &&
+          typeof errorData ===
+            "object"
+        ) {
+          const payload =
+            errorData as Record<
+              string,
+              unknown
+            >;
+
+          const detail =
+            payload.detail ??
+            payload.message;
+
+          if (
+            Array.isArray(
+              detail
+            )
+          ) {
+            detailMessage =
+              detail
+                .map(
+                  (
+                    item:
+                      unknown
+                  ) => {
+                    if (
+                      !item ||
+                      typeof item !==
+                        "object"
+                    ) {
+                      return String(
+                        item
+                      );
+                    }
+
+                    const error =
+                      item as Record<
+                        string,
+                        unknown
+                      >;
+
+                    const location =
+                      Array.isArray(
+                        error.loc
+                      )
+                        ? error.loc.join(
+                            "."
+                          )
+                        : "body";
+
+                    const message =
+                      typeof error.msg ===
+                      "string"
+                        ? error.msg
+                        : "Invalid value";
+
+                    return `${location}: ${message}`;
+                  }
+                )
+                .join(", ");
+          } else if (
+            typeof detail ===
+            "string"
+          ) {
+            detailMessage =
+              detail;
+          } else if (
+            detail !==
+            undefined
+          ) {
+            try {
+              detailMessage =
+                JSON.stringify(
+                  detail
+                );
+            } catch {
+              detailMessage =
+                "The chat request could not be validated.";
+            }
+          }
+        }
+
+        throw new Error(
+          `Validation Error (422): ${detailMessage}`
+        );
       }
 
       if (!response.ok) {
-        throw new Error(`Streaming failed with status: ${response.status}`);
+        let serverMessage:
+          string | null = null;
+
+        try {
+          const errorData:
+            unknown =
+            await response.json();
+
+          if (
+            errorData &&
+            typeof errorData ===
+              "object"
+          ) {
+            const payload =
+              errorData as Record<
+                string,
+                unknown
+              >;
+
+            const candidate =
+              payload.detail ??
+              payload.message ??
+              payload.error;
+
+            if (
+              typeof candidate ===
+              "string"
+            ) {
+              serverMessage =
+                candidate;
+            }
+          }
+        } catch {
+          // Response may not contain JSON.
+        }
+
+        throw new Error(
+          serverMessage ??
+            `Streaming failed with status ${response.status}.`
+        );
       }
 
-      await processSSEStream(response, onChunk, onComplete);
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      onError(err instanceof Error ? err : new Error(String(err)));
+      await processSSEStream(
+        response,
+        onChunk,
+        onComplete
+      );
+    } catch (
+      error: unknown
+    ) {
+      if (
+        error instanceof Error &&
+        error.name ===
+          "AbortError"
+      ) {
+        return;
+      }
+
+      onError(
+        error instanceof Error
+          ? error
+          : new Error(
+              String(error)
+            )
+      );
     }
   },
 
-  // ----------------------------------------
-  // Document Intelligence & Files
-  // ----------------------------------------
+  // ===========================================================================
+  // Document intelligence & files
+  // ===========================================================================
 
   uploadFile: async (
     file: File,
-    scope: 'organization' | 'user' | 'conversation' = 'organization',
+    scope: "organization" | "user" = "organization",
     knowledgeBaseId?: string
   ): Promise<APIResponse<IAIFileResponse>> => {
     const formData = new FormData();
-    formData.append('file', file);
-    formData.append('scope', scope);
+
+    formData.append("file", file);
+    formData.append("scope", scope);
+
     if (knowledgeBaseId) {
-      formData.append('knowledge_base_id', knowledgeBaseId);
+      formData.append(
+        "knowledge_base_id",
+        knowledgeBaseId
+      );
     }
 
-    return apiClient.post('/ai/files/upload', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IAIFileResponse>
+      >(
+        "/ai/files/upload",
+        formData
+      )
+    );
+  },
+
+  uploadChatAttachment: async (
+    file: File
+  ): Promise<APIResponse<IAIFileResponse>> => {
+    const formData = new FormData();
+
+    formData.append("file", file);
+
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IAIFileResponse>
+      >(
+        "/ai/chat/attachments",
+        formData
+      )
+    );
   },
 
   getFiles: async (
     params?: FileQueryParams
-  ): Promise<APIResponse<PaginatedResponse<IAIFileResponse>>> => {
-    return apiClient.get('/ai/files', { params });
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IAIFileResponse>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IAIFileResponse>
+        >
+      >(
+        "/ai/files",
+        { params }
+      )
+    );
   },
 
-  deleteFile: async (id: string): Promise<void> => {
-    return apiClient.delete(`/ai/files/${id}`);
+  deleteFile: async (
+    id: string
+  ): Promise<void> => {
+    await apiClient.delete(
+      `/ai/files/${id}`
+    );
   },
 
-  // ----------------------------------------
-  // Knowledge Bases
-  // ----------------------------------------
+  // ===========================================================================
+  // Knowledge bases
+  // ===========================================================================
 
   createKnowledgeBase: async (
     payload: IKnowledgeBaseCreateRequest
-  ): Promise<APIResponse<IKnowledgeBaseResponse>> => {
-    return apiClient.post('/ai/knowledge-bases', payload);
+  ): Promise<
+    APIResponse<IKnowledgeBaseResponse>
+  > => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IKnowledgeBaseResponse>
+      >(
+        "/ai/knowledge-bases",
+        payload
+      )
+    );
   },
 
-  getKnowledgeBases: async (): Promise<APIResponse<IKnowledgeBaseResponse[]>> => {
-    return apiClient.get('/ai/knowledge-bases');
+  getKnowledgeBases:
+    async (): Promise<
+      APIResponse<
+        IKnowledgeBaseResponse[]
+      >
+    > => {
+      return unwrapAPIResponse(
+        apiClient.get<
+          APIResponse<
+            IKnowledgeBaseResponse[]
+          >
+        >(
+          "/ai/knowledge-bases"
+        )
+      );
+    },
+
+  // ===========================================================================
+  // Business RAG queries
+  // ===========================================================================
+
+  queryBusiness: async (
+    payload: IQueryRequest
+  ): Promise<
+    APIResponse<IQueryResponse>
+  > => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IQueryResponse>
+      >(
+        "/ai/query",
+        {
+          use_rag: true,
+          ...payload,
+        }
+      )
+    );
   },
 
-  // ----------------------------------------
-  // Business RAG Queries
-  // ----------------------------------------
+  // ===========================================================================
+  // Configuration management
+  // ===========================================================================
 
-  queryBusiness: async (payload: IQueryRequest): Promise<APIResponse<IQueryResponse>> => {
-    return apiClient.post('/ai/query', { use_rag: true, ...payload });
-  },
-
-  // ----------------------------------------
-  // Configuration Management
-  // ----------------------------------------
-
-  createConfig: async (payload: IAIConfigCreateRequest): Promise<APIResponse<IAIConfigResponse>> => {
-    return apiClient.post('/ai/configs', payload);
+  createConfig: async (
+    payload: IAIConfigCreateRequest
+  ): Promise<
+    APIResponse<IAIConfigResponse>
+  > => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<IAIConfigResponse>
+      >(
+        "/ai/configs",
+        payload
+      )
+    );
   },
 
   getConfigs: async (
     params?: PaginationParams
-  ): Promise<APIResponse<PaginatedResponse<IAIConfigResponse>>> => {
-    return apiClient.get('/ai/configs', { params });
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IAIConfigResponse>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IAIConfigResponse>
+        >
+      >(
+        "/ai/configs",
+        { params }
+      )
+    );
   },
 
   updateConfig: async (
     id: string,
     payload: IAIConfigUpdateRequest
-  ): Promise<APIResponse<IAIConfigResponse>> => {
-    return apiClient.patch(`/ai/configs/${id}`, payload);
+  ): Promise<
+    APIResponse<IAIConfigResponse>
+  > => {
+    return unwrapAPIResponse(
+      apiClient.patch<
+        APIResponse<IAIConfigResponse>
+      >(
+        `/ai/configs/${id}`,
+        payload
+      )
+    );
   },
 
-  deleteConfig: async (id: string): Promise<void> => {
-    return apiClient.delete(`/ai/configs/${id}`);
+  deleteConfig: async (
+    id: string
+  ): Promise<void> => {
+    await apiClient.delete(
+      `/ai/configs/${id}`
+    );
   },
 
-  // ----------------------------------------
-  // Usage & Metrics
-  // ----------------------------------------
+  // ===========================================================================
+  // Usage & metrics
+  // ===========================================================================
 
   getUsage: async (
     params?: UsageQueryParams
-  ): Promise<APIResponse<PaginatedResponse<IAIUsageResponse>>> => {
-    return apiClient.get('/ai/usage', { params });
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IAIUsageResponse>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IAIUsageResponse>
+        >
+      >(
+        "/ai/usage",
+        { params }
+      )
+    );
   },
 
-  getUsageSummary: async (params?: {
-    start_date?: string;
-    end_date?: string;
-  }): Promise<APIResponse<IAIUsageSummaryResponse>> => {
-    return apiClient.get('/ai/usage/summary', { params });
+  getUsageSummary: async (
+    params?: {
+      start_date?: string;
+      end_date?: string;
+    }
+  ): Promise<
+    APIResponse<IAIUsageSummaryResponse>
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<IAIUsageSummaryResponse>
+      >(
+        "/ai/usage/summary",
+        { params }
+      )
+    );
   },
 
-  // ----------------------------------------
-  // Tools Execution
-  // ----------------------------------------
+  // ===========================================================================
+  // Tool execution
+  // ===========================================================================
 
-  listTools: async (): Promise<APIResponse<IToolSpecResponse[]>> => {
-    return apiClient.get('/ai/tools');
-  },
+  listTools:
+    async (): Promise<
+      APIResponse<
+        IToolSpecResponse[]
+      >
+    > => {
+      return unwrapAPIResponse(
+        apiClient.get<
+          APIResponse<
+            IToolSpecResponse[]
+          >
+        >(
+          "/ai/tools"
+        )
+      );
+    },
 
   confirmTool: async (
     payload: IToolConfirmationRequest
-  ): Promise<APIResponse<Record<string, unknown>>> => {
-    return apiClient.post('/ai/tools/confirm', { confirm: true, ...payload });
+  ): Promise<
+    APIResponse<
+      Record<string, unknown>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<
+          Record<
+            string,
+            unknown
+          >
+        >
+      >(
+        "/ai/tools/confirm",
+        {
+          confirm: true,
+          ...payload,
+        }
+      )
+    );
   },
 
-  // ----------------------------------------
-  // System Health
-  // ----------------------------------------
+  // ===========================================================================
+  // System health
+  // ===========================================================================
 
-  checkHealth: async (): Promise<APIResponse<{ status: string; provider?: string; error?: string }>> => {
-    return apiClient.get('/ai/health');
-  },
+  checkHealth:
+    async (): Promise<
+      APIResponse<{
+        status: string;
+        provider?: string;
+        error?: string;
+      }>
+    > => {
+      return unwrapAPIResponse(
+        apiClient.get<
+          APIResponse<{
+            status: string;
+            provider?: string;
+            error?: string;
+          }>
+        >(
+          "/ai/health"
+        )
+      );
+    },
 };
+

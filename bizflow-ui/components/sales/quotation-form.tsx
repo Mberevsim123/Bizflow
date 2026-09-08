@@ -1,7 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { useForm, useFieldArray } from "react-hook-form"
+import { useForm, useFieldArray, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -42,25 +41,21 @@ export function QuotationForm({ className }: QuotationFormProps) {
   const createMutation = useCreateQuotation()
   const isPending = createMutation.isPending
 
-  const { data: customersData } = useCustomers({
-    organizationId: currentOrganization?.id || "",
-    page: 1,
-    pageSize: 100,
-  })
+  const { data: customersData } = useCustomers(currentOrganization?.id || "", { limit: 100, offset: 0 })
   const { data: productsData } = useProducts(currentOrganization?.id || "", 1, 100)
 
   const customers = customersData?.items || []
   const products = productsData?.items || []
 
   const form = useForm<CreateQuotationFormValues>({
-    resolver: zodResolver(createQuotationSchema),
+    resolver: zodResolver(createQuotationSchema as never) as never,
     defaultValues: {
       customer_id: "",
       currency: "USD",
       notes: "",
       terms: "",
-      items: [{ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata: {} }],
-      metadata: {},
+      items: [{ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata_: {} }],
+      metadata_: {},
     },
   })
 
@@ -72,7 +67,6 @@ export function QuotationForm({ className }: QuotationFormProps) {
   const onSubmit = (data: CreateQuotationFormValues) => {
     const submitData = {
       ...data,
-      organization_id: currentOrganization?.id,
     }
     createMutation.mutate(submitData, {
       onSuccess: (result) => {
@@ -81,7 +75,7 @@ export function QuotationForm({ className }: QuotationFormProps) {
     })
   }
 
-  const items = form.watch("items") || []
+  const items = useWatch({ control: form.control, name: "items" }) || []
   const subtotal = items.reduce((sum, item) => sum + (item.unit_price || 0) * (item.quantity || 0), 0)
 
   return (
@@ -174,7 +168,7 @@ export function QuotationForm({ className }: QuotationFormProps) {
               <FormItem>
                 <FormLabel>Terms & Conditions</FormLabel>
                 <FormControl>
-                  <Input placeholder="Payment terms, delivery terms..." disabled={isPending} {...field} />
+                  <Input placeholder="Payment terms, delivery terms..." disabled={isPending} {...field} value={String(field.value ?? "")} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -191,9 +185,10 @@ export function QuotationForm({ className }: QuotationFormProps) {
               <FormControl>
                 <Textarea
                   placeholder="Additional notes"
-                  className="min-h-[60px]"
+                  className="min-h-15"
                   disabled={isPending}
                   {...field}
+                  value={String(field.value ?? "")}
                 />
               </FormControl>
               <FormMessage />
@@ -209,7 +204,7 @@ export function QuotationForm({ className }: QuotationFormProps) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => append({ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata: {} })}
+              onClick={() => append({ product_id: "", variant_id: null, quantity: 1, unit_price: 0, discount_type: null, discount_value: null, tax_rate: null, metadata_: {} })}
               disabled={isPending}
             >
               <Plus className="mr-1 h-4 w-4" />

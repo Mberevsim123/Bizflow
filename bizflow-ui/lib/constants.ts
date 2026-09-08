@@ -22,7 +22,7 @@ export const ROUTES = {
 
   // Core Platform
   DASHBOARD: "/dashboard",
-  PROFILE: "/profile",
+  PROFILE: "/settings/profile",
   SETTINGS: "/settings",
 
   // Business Modules
@@ -124,7 +124,7 @@ export function createUrlWithParams<T extends string>(
       ? params.toString()
       : new URLSearchParams(
           Object.entries(params)
-            .filter(([_, v]) => v !== undefined && v !== null)
+            .filter((entry) => entry[1] !== undefined && entry[1] !== null)
             .map(([k, v]) => [k, String(v)])
         ).toString()
 

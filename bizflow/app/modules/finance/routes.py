@@ -18,10 +18,9 @@ from app.core.dependencies import (
     get_db,
     require_permission,
 )
-from app.common.enums import JournalEntryStatus
+from app.common.enums import AccountType, FinancialPeriodStatus, JournalEntryStatus, PaymentStatus
 from app.common.pagination import PaginationParams
 from app.common.responses import APIResponse
-from app.core.exceptions import ValidationError
 from app.core.logging import get_logger
 from app.modules.access.service import ActorContext
 from app.modules.finance.schemas import (
@@ -79,7 +78,7 @@ async def create_account(
         is_active=request_data.is_active,
         is_system=request_data.is_system,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        extra_metadata=request_data.extra_metadata,
     )
 
     return APIResponse(
@@ -97,7 +96,7 @@ async def create_account(
 async def get_accounts(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    account_type: Optional[str] = Query(None, description="Filter by account type"),
+    account_type: Optional[AccountType] = Query(None, description="Filter by account type"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     parent_id: Optional[UUID] = Query(None, description="Filter by parent account"),
     session: AsyncSession = Depends(get_db),
@@ -157,12 +156,13 @@ async def get_account_tree(
 )
 async def get_account(
     account_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[AccountDetailResponse]:
     """Get account details with children."""
     service = FinanceService(session)
 
-    account = await service.get_account(account_id)
+    account = await service.get_account(account_id, organization_id)
 
     return APIResponse(
         data=AccountDetailResponse.model_validate(account),
@@ -179,15 +179,15 @@ async def get_account(
 async def update_account(
     account_id: UUID,
     request_data: AccountUpdateRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[AccountResponse]:
     """Update an account."""
     service = FinanceService(session)
 
-    account = await service._account_repo.get_by_id_or_raise(account_id)
-
-    updated_account = await service._account_repo.update(
-        account,
+    updated_account = await service.update_account(
+        account_id=account_id,
+        organization_id=organization_id,
         **request_data.model_dump(exclude_unset=True),
     )
 
@@ -206,20 +206,12 @@ async def update_account(
 )
 async def delete_account(
     account_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete an account."""
     service = FinanceService(session)
-
-    account = await service._account_repo.get_by_id_or_raise(account_id)
-
-    if account.is_system:
-        raise ValidationError("Cannot delete system accounts")
-
-    if account.children:
-        raise ValidationError("Cannot delete account with child accounts")
-
-    await service._account_repo.delete(account)
+    await service.delete_account(account_id, organization_id)
 
 
 # ===== Financial Period Endpoints =====
@@ -246,7 +238,7 @@ async def create_period(
         start_date=request_data.start_date,
         end_date=request_data.end_date,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        extra_metadata=request_data.extra_metadata,
     )
 
     return APIResponse(
@@ -264,13 +256,13 @@ async def create_period(
 async def get_periods(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[FinancialPeriodStatus] = Query(None, description="Filter by status"),
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
     """List financial periods with filters."""
     service = FinanceService(session)
 
-    periods, total = await service._period_repo.get_by_organization(
+    periods, total = await service.get_periods(
         organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -328,26 +320,19 @@ async def get_current_period(
 async def close_period(
     period_id: UUID,
     request_data: FinancialPeriodCloseRequest,
+    actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[FinancialPeriodResponse]:
     """Close a financial period."""
     service = FinanceService(session)
+    _ = request_data
 
-    period = await service._period_repo.get_by_id_or_raise(period_id)
-
-    if period.is_closed:
-        raise ValidationError("Period is already closed")
-
-    entries, _ = await service._journal_repo.get_by_period(
-        period_id=period.id,
-        status=JournalEntryStatus.DRAFT,
-        limit=1,
+    period = await service.close_period(
+        period_id=period_id,
+        organization_id=organization_id,
+        closed_by=actor.actor_id,
     )
-    if entries:
-        raise ValidationError("Cannot close period with draft journal entries")
-
-    period.close(request_data.closed_by)
-    await session.flush()
 
     return APIResponse(
         data=FinancialPeriodResponse.model_validate(period),
@@ -382,7 +367,7 @@ async def create_journal_entry(
         reference_type=request_data.reference_type,
         reference_id=request_data.reference_id,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        extra_metadata=request_data.extra_metadata,
     )
 
     return APIResponse(
@@ -398,17 +383,17 @@ async def create_journal_entry(
     dependencies=[Depends(require_permission("finance.journal.read"))],
 )
 async def get_journal_entries(
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
     period_id: UUID = Query(..., description="Period ID"),
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[JournalEntryStatus] = Query(None, description="Filter by status"),
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
     """List journal entries for a period."""
     service = FinanceService(session)
 
-    await service._period_repo.get_by_id_or_raise(period_id)
-
-    entries, total = await service._journal_repo.get_by_period(
+    entries, total = await service.get_journal_entries(
+        organization_id=organization_id,
         period_id=period_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -437,12 +422,13 @@ async def get_journal_entries(
 )
 async def get_journal_entry(
     entry_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[JournalEntryDetailResponse]:
     """Get journal entry details."""
     service = FinanceService(session)
 
-    entry = await service.get_journal_entry(entry_id)
+    entry = await service.get_journal_entry(entry_id, organization_id)
 
     return APIResponse(
         data=JournalEntryDetailResponse.model_validate(entry),
@@ -460,14 +446,18 @@ async def get_journal_entry(
 async def post_journal_entry(
     entry_id: UUID,
     request_data: JournalEntryPostRequest,
+    actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[JournalEntryResponse]:
     """Post a journal entry."""
     service = FinanceService(session)
+    _ = request_data
 
     entry = await service.post_journal_entry(
+        organization_id=organization_id,
         entry_id=entry_id,
-        posted_by=request_data.posted_by,
+        posted_by=actor.actor_id,
     )
 
     return APIResponse(
@@ -485,18 +475,13 @@ async def post_journal_entry(
 )
 async def cancel_journal_entry(
     entry_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[JournalEntryResponse]:
     """Cancel a journal entry."""
     service = FinanceService(session)
 
-    entry = await service._journal_repo.get_by_id_or_raise(entry_id)
-
-    if entry.status == JournalEntryStatus.POSTED:
-        raise ValidationError("Cannot cancel a posted entry. Create a reversing entry instead.")
-
-    entry.cancel()
-    await session.flush()
+    entry = await service.cancel_journal_entry(entry_id, organization_id)
 
     return APIResponse(
         data=JournalEntryResponse.model_validate(entry),
@@ -531,7 +516,7 @@ async def create_receivable(
         due_date=request_data.due_date,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        extra_metadata=request_data.extra_metadata,
     )
 
     return APIResponse(
@@ -549,7 +534,7 @@ async def create_receivable(
 async def get_receivables(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[PaymentStatus] = Query(None, description="Filter by status"),
     customer_id: Optional[UUID] = Query(None, description="Filter by customer"),
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
@@ -558,7 +543,7 @@ async def get_receivables(
     """List receivables with filters."""
     service = FinanceService(session)
 
-    receivables, total = await service._receivable_repo.get_by_organization(
+    receivables, total = await service.get_receivables(
         organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -595,7 +580,7 @@ async def get_overdue_receivables(
     """Get all overdue receivables."""
     service = FinanceService(session)
 
-    receivables = await service._receivable_repo.get_overdue(organization_id)
+    receivables = await service.get_overdue_receivables(organization_id)
 
     return APIResponse(
         data=[ReceivableResponse.model_validate(r) for r in receivables],
@@ -614,12 +599,14 @@ async def record_receivable_payment(
     receivable_id: UUID,
     request_data: ReceivablePaymentRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
     """Record a payment against a receivable."""
     service = FinanceService(session)
 
     payment = await service.record_receivable_payment(
+        organization_id=organization_id,
         receivable_id=receivable_id,
         amount=request_data.amount,
         payment_method=request_data.payment_method,
@@ -627,9 +614,10 @@ async def record_receivable_payment(
         reference_number=request_data.reference_number,
         notes=request_data.notes,
         actor_id=actor.actor_id,
+        extra_metadata=request_data.extra_metadata,
     )
 
-    receivable = await service._receivable_repo.get_by_id(receivable_id)
+    receivable = await service.get_receivable(receivable_id, organization_id)
 
     return APIResponse(
         data={
@@ -667,7 +655,7 @@ async def create_payable(
         due_date=request_data.due_date,
         notes=request_data.notes,
         actor_id=actor.actor_id,
-        metadata=request_data.metadata,
+        extra_metadata=request_data.extra_metadata,
     )
 
     return APIResponse(
@@ -685,7 +673,7 @@ async def create_payable(
 async def get_payables(
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     pagination: Annotated[PaginationParams, Depends()],
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status: Optional[PaymentStatus] = Query(None, description="Filter by status"),
     supplier_id: Optional[UUID] = Query(None, description="Filter by supplier"),
     start_date: Optional[datetime] = Query(None, description="Start date"),
     end_date: Optional[datetime] = Query(None, description="End date"),
@@ -694,7 +682,7 @@ async def get_payables(
     """List payables with filters."""
     service = FinanceService(session)
 
-    payables, total = await service._payable_repo.get_by_organization(
+    payables, total = await service.get_payables(
         organization_id=organization_id,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -731,7 +719,7 @@ async def get_overdue_payables(
     """Get all overdue payables."""
     service = FinanceService(session)
 
-    payables = await service._payable_repo.get_overdue(organization_id)
+    payables = await service.get_overdue_payables(organization_id)
 
     return APIResponse(
         data=[PayableResponse.model_validate(p) for p in payables],
@@ -750,12 +738,14 @@ async def record_payable_payment(
     payable_id: UUID,
     request_data: PayablePaymentRequest,
     actor: Annotated[ActorContext, Depends(get_actor_context)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[dict]:
     """Record a payment against a payable."""
     service = FinanceService(session)
 
     payment = await service.record_payable_payment(
+        organization_id=organization_id,
         payable_id=payable_id,
         amount=request_data.amount,
         payment_method=request_data.payment_method,
@@ -763,9 +753,10 @@ async def record_payable_payment(
         reference_number=request_data.reference_number,
         notes=request_data.notes,
         actor_id=actor.actor_id,
+        extra_metadata=request_data.extra_metadata,
     )
 
-    payable = await service._payable_repo.get_by_id(payable_id)
+    payable = await service.get_payable(payable_id, organization_id)
 
     return APIResponse(
         data={
@@ -785,6 +776,7 @@ async def record_payable_payment(
     dependencies=[Depends(require_permission("finance.report.read"))],
 )
 async def get_trial_balance(
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     period_id: UUID = Query(..., description="Period ID"),
     session: AsyncSession = Depends(get_db),
 ) -> APIResponse[TrialBalanceResponse]:
@@ -792,6 +784,7 @@ async def get_trial_balance(
     service = FinanceService(session)
 
     trial_balance = await service.get_trial_balance(
+        organization_id=organization_id,
         period_id=period_id,
     )
 

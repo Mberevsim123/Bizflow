@@ -1,7 +1,7 @@
 "use client"
 
-import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { useEffect, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, Edit, Trash2, Building2, Users, Warehouse, GitBranch, Calendar, Clock, ShieldAlert } from "lucide-react"
 import { format } from "date-fns"
 import { useOrganization, useDeleteOrganization } from "@/features/organization/hooks"
@@ -23,9 +23,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
+import { useOrganizationStore } from "@/stores"
 import { BranchList } from "./branch-list"
 import { WarehouseList } from "./warehouse-list"
 import { MembershipList } from "./membership-list"
+import type { OrganizationDetail as OrganizationDetailType } from "@/features/organization/types"
 
 interface OrganizationDetailProps {
   organizationId: string
@@ -41,15 +43,34 @@ const STATUS_COLORS: Record<string, string> = {
   cancelled: "bg-red-500/10 text-red-700 border-red-200",
 }
 
+function getHttpStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined
+  const response = "response" in error ? (error as { response?: { status?: number } }).response : undefined
+  return response?.status
+}
+
+function getParsedErrorMessage(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined
+  const parsedError = "parsedError" in error ? (error as { parsedError?: { message?: string } }).parsedError : undefined
+  if (parsedError?.message) return parsedError.message
+  const response = "response" in error ? (error as { response?: { data?: { message?: string; detail?: string } } }).response : undefined
+  return response?.data?.message || response?.data?.detail
+}
+
 export function OrganizationDetail({ organizationId, className, showTabs = true }: OrganizationDetailProps) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const setCurrentOrganization = useOrganizationStore((state) => state.setCurrentOrganization)
 
-  const { data: rawData, isLoading, error } = useOrganization(organizationId)
+  const { data: org, isLoading, error } = useOrganization(organizationId)
   const deleteOrg = useDeleteOrganization()
 
-  // Safely extract the organization entity from possible wrapper shapes ({ data: { ... } } vs { ... })
-  const org = (rawData as any)?.data || rawData
+  useEffect(() => {
+    if (org?.id) {
+      setCurrentOrganization(org)
+    }
+  }, [org, setCurrentOrganization])
 
   if (isLoading) {
     return (
@@ -63,11 +84,9 @@ export function OrganizationDetail({ organizationId, className, showTabs = true 
 
   // Handle 403 Forbidden or general errors cleanly
   if (error || !org || !org.id) {
-    const isForbidden = (error as any)?.response?.status === 403 || (error as any)?.status === 403
+    const isForbidden = getHttpStatus(error) === 403
     const errorMessage =
-      (error as any)?.parsedError?.message ||
-      (error as any)?.response?.data?.message ||
-      (error as any)?.response?.data?.detail ||
+      getParsedErrorMessage(error) ||
       (isForbidden ? "You don't have permission to access this organization." : error?.message || "Organization not found")
 
     return (
@@ -95,9 +114,9 @@ export function OrganizationDetail({ organizationId, className, showTabs = true 
   }
 
   const stats = [
-    { label: "Members", value: org.memberships?.length || org.members_count || 0, icon: Users },
-    { label: "Branches", value: org.branches?.length || org.branches_count || 0, icon: GitBranch },
-    { label: "Warehouses", value: org.warehouses?.length || org.warehouses_count || 0, icon: Warehouse },
+    { label: "Members", value: (org as OrganizationDetailType).memberships?.length || 0, icon: Users },
+    { label: "Branches", value: (org as OrganizationDetailType).branches?.length || 0, icon: GitBranch },
+    { label: "Warehouses", value: (org as OrganizationDetailType).warehouses?.length || 0, icon: Warehouse },
     { label: "Plan", value: org.subscription_plan || "Free", icon: Building2 },
   ]
 
@@ -113,6 +132,11 @@ export function OrganizationDetail({ organizationId, className, showTabs = true 
 
   const createdAtFormatted = formatDateSafely(org.created_at)
   const updatedAtFormatted = formatDateSafely(org.updated_at)
+  const requestedTab = searchParams.get("tab")
+  const activeTab =
+    requestedTab === "branches" || requestedTab === "warehouses" || requestedTab === "members"
+      ? requestedTab
+      : "members"
 
   return (
     <div className={cn("space-y-6", className)}>
@@ -135,13 +159,13 @@ export function OrganizationDetail({ organizationId, className, showTabs = true 
           </div>
         </div>
         <div className="flex gap-2">
-          <PermissionGuard permission="organization.tenant.update">
+          <PermissionGuard permission="org.organization.update">
             <Button onClick={() => router.push(ORGANIZATION_ROUTES.EDIT(org.id))}>
               <Edit className="mr-2 h-4 w-4" />
               Edit
             </Button>
           </PermissionGuard>
-          <PermissionGuard permission="organization.tenant.delete">
+          <PermissionGuard permission="org.organization.delete">
             <Button variant="destructive" onClick={() => setShowDeleteDialog(true)}>
               <Trash2 className="mr-2 h-4 w-4" />
               Delete
@@ -196,7 +220,7 @@ export function OrganizationDetail({ organizationId, className, showTabs = true 
 
       {/* Tabs or Direct Lists */}
       {showTabs ? (
-        <Tabs defaultValue="members" className="space-y-4">
+        <Tabs defaultValue={activeTab} className="space-y-4">
           <TabsList>
             <TabsTrigger value="members">Members</TabsTrigger>
             <TabsTrigger value="branches">Branches</TabsTrigger>
@@ -229,7 +253,7 @@ export function OrganizationDetail({ organizationId, className, showTabs = true 
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Organization</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete "{org.name}"? This action cannot be undone.
+              Are you sure you want to delete &quot;{org.name}&quot;? This action cannot be undone.
               All data associated with this organization will be permanently removed.
             </AlertDialogDescription>
           </AlertDialogHeader>

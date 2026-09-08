@@ -307,12 +307,10 @@ class InspectFileChunksTool(BaseBizFlowTool):
         chunk_repo = AIFileChunkRepository(db)
 
         chunks = await chunk_repo.get_by_file_id(
-            file_id
+            file_id,
+            organization_id=ctx.organization_id,
+            limit=max_chunks,
         )
-
-        # Defensive application-level limit even if the repository returns
-        # more rows than expected.
-        chunks = chunks[:max_chunks]
 
         output_chunks = []
 
@@ -362,6 +360,15 @@ class InspectFileChunksTool(BaseBizFlowTool):
             ),
         }
 
+    @classmethod
+    def _normalize_max_chunks(cls, value: Any) -> int:
+        """Apply strict server-side chunk inspection limits."""
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return 20
+        return max(1, min(value, cls.MAX_CHUNKS))
+
 
 # ----------------------------------------------------------------------
 # Registry integration
@@ -377,4 +384,3 @@ def register_document_tools() -> None:
     tool_registry.register(
         InspectFileChunksTool()
     )
-

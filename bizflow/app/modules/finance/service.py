@@ -19,6 +19,7 @@ from app.common.enums import (
     PaymentMethod,
     PaymentStatus,
 )
+from app.common.utils import utc_now
 from app.core.exceptions import (
     ConflictError,
     ResourceNotFoundError,
@@ -28,7 +29,6 @@ from app.core.logging import get_logger
 from app.modules.crm.repository import CustomerRepository, SupplierRepository
 from app.modules.finance.models import (
     Account,
-    AccountBalance,
     FinancialPeriod,
     JournalEntry,
     JournalEntryLine,
@@ -46,6 +46,8 @@ from app.modules.finance.repository import (
     ReceivableRepository,
 )
 from app.modules.identity.repository import UserRepository
+from app.modules.purchasing.repository import PurchaseOrderRepository
+from app.modules.sales.repository import InvoiceRepository
 
 logger = get_logger(__name__)
 
@@ -65,16 +67,18 @@ class FinanceService:
         self._customer_repo = CustomerRepository(session)
         self._supplier_repo = SupplierRepository(session)
         self._user_repo = UserRepository(session)
+        self._invoice_repo = InvoiceRepository(session)
+        self._purchase_order_repo = PurchaseOrderRepository(session)
 
     # ===== Number Generation =====
 
     def _generate_entry_number(self) -> str:
         """Generate a unique journal entry number."""
-        return f"JE-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"JE-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     def _generate_payment_number(self) -> str:
         """Generate a unique payment number."""
-        return f"PMT-{datetime.utcnow().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
+        return f"PMT-{utc_now().strftime('%Y%m%d')}-{uuid4().hex[:8].upper()}"
 
     # ===== Account Operations =====
 
@@ -88,6 +92,9 @@ class FinanceService:
         **kwargs: Any,
     ) -> Account:
         """Create a new account."""
+        if kwargs.get("parent_id"):
+            await self._account_repo.get_by_id_or_raise(kwargs["parent_id"], organization_id)
+
         # Domain Invariant: Code uniqueness per organization
         existing = await self._account_repo.get_by_code(organization_id, code)
         if existing:
@@ -108,9 +115,23 @@ class FinanceService:
         )
         return account
 
-    async def get_account(self, account_id: UUID) -> Account:
-        """Get an account by ID."""
-        return await self._account_repo.get_by_id_or_raise(account_id)
+    async def get_account(self, account_id: UUID, organization_id: UUID) -> Account:
+        """Get an account by ID within an organization."""
+        return await self._account_repo.get_by_id_or_raise(account_id, organization_id)
+
+    async def update_account(self, account_id: UUID, organization_id: UUID, **kwargs: Any) -> Account:
+        """Update an account within an organization."""
+        account = await self._account_repo.get_by_id_or_raise(account_id, organization_id)
+        return await self._account_repo.update(account, **kwargs)
+
+    async def delete_account(self, account_id: UUID, organization_id: UUID) -> None:
+        """Delete an account within an organization if it has no protected activity."""
+        account = await self._account_repo.get_by_id_or_raise(account_id, organization_id)
+        if account.is_system:
+            raise ValidationError("Cannot delete system accounts")
+        if account.children:
+            raise ValidationError("Cannot delete account with child accounts")
+        await self._account_repo.delete(account)
 
     async def get_accounts(
         self,
@@ -143,11 +164,8 @@ class FinanceService:
         **kwargs: Any,
     ) -> FinancialPeriod:
         """Create a new financial period."""
-        # Domain Invariant: Check for overlapping periods
-        periods, _ = await self._period_repo.get_by_organization(organization_id)
-        for p in periods:
-            if not (end_date < p.start_date or start_date > p.end_date):
-                raise ConflictError("Period overlaps with an existing period")
+        if await self._period_repo.has_overlap(organization_id, start_date, end_date):
+            raise ConflictError("Period overlaps with an existing period")
 
         period = await self._period_repo.create(
             organization_id=organization_id,
@@ -158,10 +176,10 @@ class FinanceService:
         )
 
         # Domain Rule: Initialize balances for existing accounts
-        accounts, _ = await self._account_repo.get_by_organization(organization_id)
-        for account in accounts:
+        account_ids = await self._account_repo.get_ids_by_organization(organization_id)
+        for account_id in account_ids:
             await self._balance_repo.create(
-                account_id=account.id,
+                account_id=account_id,
                 period_id=period.id,
                 opening_balance=Decimal(0),
             )
@@ -173,13 +191,51 @@ class FinanceService:
         )
         return period
 
-    async def get_period(self, period_id: UUID) -> FinancialPeriod:
-        """Get a period by ID."""
-        return await self._period_repo.get_by_id_or_raise(period_id)
+    async def get_period(self, period_id: UUID, organization_id: UUID) -> FinancialPeriod:
+        """Get a period by ID within an organization."""
+        return await self._period_repo.get_by_id_or_raise(period_id, organization_id)
 
     async def get_current_period(self, organization_id: UUID) -> Optional[FinancialPeriod]:
         """Get the current open period."""
         return await self._period_repo.get_current(organization_id)
+
+    async def get_periods(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[FinancialPeriodStatus] = None,
+    ) -> Tuple[list[FinancialPeriod], int]:
+        """Get financial periods for an organization."""
+        return await self._period_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+        )
+
+    async def close_period(
+        self,
+        period_id: UUID,
+        organization_id: UUID,
+        closed_by: UUID,
+    ) -> FinancialPeriod:
+        """Close an open financial period after all draft entries are handled."""
+        period = await self._period_repo.get_by_id_or_raise(period_id, organization_id)
+        if period.is_closed:
+            raise ValidationError("Period is already closed")
+
+        entries, _ = await self._journal_repo.get_by_period(
+            period_id=period.id,
+            status=JournalEntryStatus.DRAFT,
+            limit=1,
+        )
+        if entries:
+            raise ValidationError("Cannot close period with draft journal entries")
+
+        period.close(closed_by)
+        await self._session.flush()
+        return period
 
     # ===== Journal Entry Operations =====
 
@@ -194,20 +250,18 @@ class FinanceService:
     ) -> JournalEntry:
         """Create a journal entry."""
         # Validate period
-        period = await self._period_repo.get_by_id_or_raise(period_id)
-        if period.organization_id != organization_id:
-            raise ValidationError("Period does not belong to the organization")
+        period = await self._period_repo.get_by_id_or_raise(period_id, organization_id)
 
-        if period.status == FinancialPeriodStatus.CLOSED:
-            raise ValidationError("Cannot post to a closed period")
+        if period.status != FinancialPeriodStatus.OPEN:
+            raise ValidationError("Cannot create entries in a closed or locked period")
 
         # Validate accounts belong to organization
         for line in lines:
-            account = await self._account_repo.get_by_id(line["account_id"])
-            if not account:
+            account = await self._account_repo.get_by_id(line["account_id"], organization_id)
+            if account is None:
                 raise ResourceNotFoundError("Account", str(line["account_id"]))
-            if account.organization_id != organization_id:
-                raise ValidationError("Account does not belong to the organization")
+            if not account.is_active:
+                raise ValidationError("Cannot post to inactive accounts")
 
         entry_number = self._generate_entry_number()
 
@@ -217,22 +271,23 @@ class FinanceService:
             entry_number=entry_number,
             description=description,
             created_by=actor_id,
-            entry_date=kwargs.get("entry_date") or datetime.utcnow(),
+            entry_date=kwargs.get("entry_date") or utc_now(),
             reference_type=kwargs.get("reference_type"),
             reference_id=kwargs.get("reference_id"),
-            metadata=kwargs.get("metadata"),
+            extra_metadata=kwargs.get("extra_metadata"),
         )
 
+        entry_lines = []
         for line_data in lines:
-            line = JournalEntryLine.create(
+            entry_lines.append(JournalEntryLine.create(
                 entry_id=entry.id,
                 account_id=line_data["account_id"],
                 debit=line_data.get("debit", Decimal(0)),
                 credit=line_data.get("credit", Decimal(0)),
                 description=line_data.get("description"),
-                metadata=line_data.get("metadata"),
-            )
-            self._session.add(line)
+                extra_metadata=line_data.get("extra_metadata"),
+            ))
+        entry.lines.extend(entry_lines)
 
         # Domain Invariant: Entry must be balanced
         if not entry.is_balanced():
@@ -250,18 +305,21 @@ class FinanceService:
 
     async def post_journal_entry(
         self,
+        organization_id: UUID,
         entry_id: UUID,
         posted_by: UUID,
     ) -> JournalEntry:
         """Post a journal entry."""
-        entry = await self._journal_repo.get_by_id_or_raise(entry_id)
+        entry = await self._journal_repo.get_by_id_or_raise(entry_id, organization_id)
 
         if entry.status != JournalEntryStatus.DRAFT:
             raise ValidationError(f"Cannot post entry with status {entry.status}")
 
-        period = await self._period_repo.get_by_id(entry.period_id)
+        period = await self._period_repo.get_by_id(entry.period_id, organization_id)
         if period and period.status != FinancialPeriodStatus.OPEN:
             raise ValidationError("Cannot post to a closed period")
+        if not entry.is_balanced():
+            raise ValidationError("Journal entry is not balanced")
 
         entry.post(posted_by)
         await self._session.flush()
@@ -286,6 +344,7 @@ class FinanceService:
             if not balance:
                 opening_balance = await self._get_account_opening_balance(
                     line.account_id,
+                    entry.organization_id,
                     entry.period_id,
                 )
                 balance = await self._balance_repo.create(
@@ -294,19 +353,33 @@ class FinanceService:
                     opening_balance=opening_balance,
                 )
 
-            balance.total_debits += line.debit
-            balance.total_credits += line.credit
-            balance.closing_balance = balance.opening_balance + balance.total_debits - balance.total_credits
+            account = line.account or await self._account_repo.get_by_id(
+                line.account_id,
+                entry.organization_id,
+            )
+            if account is None:
+                raise ResourceNotFoundError("Account", str(line.account_id))
+
+            total_debits = balance.total_debits + line.debit
+            total_credits = balance.total_credits + line.credit
+            balance.total_debits = total_debits
+            balance.total_credits = total_credits
+            if account.is_debit_account():
+                net_change = total_debits - total_credits
+            else:
+                net_change = total_credits - total_debits
+            balance.closing_balance = balance.opening_balance + net_change
 
         await self._session.flush()
 
     async def _get_account_opening_balance(
         self,
         account_id: UUID,
+        organization_id: UUID,
         period_id: UUID,
     ) -> Decimal:
         """Get opening balance from previous period."""
-        period = await self._period_repo.get_by_id(period_id)
+        period = await self._period_repo.get_by_id(period_id, organization_id)
         if not period:
             return Decimal(0)
 
@@ -334,9 +407,35 @@ class FinanceService:
 
         return Decimal(0)
 
-    async def get_journal_entry(self, entry_id: UUID) -> JournalEntry:
-        """Get a journal entry by ID."""
-        return await self._journal_repo.get_by_id_or_raise(entry_id)
+    async def get_journal_entries(
+        self,
+        organization_id: UUID,
+        period_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[JournalEntryStatus] = None,
+    ) -> Tuple[list[JournalEntry], int]:
+        """Get journal entries for a tenant-owned period."""
+        await self._period_repo.get_by_id_or_raise(period_id, organization_id)
+        return await self._journal_repo.get_by_period(
+            period_id=period_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+        )
+
+    async def get_journal_entry(self, entry_id: UUID, organization_id: UUID) -> JournalEntry:
+        """Get a journal entry by ID within an organization."""
+        return await self._journal_repo.get_by_id_or_raise(entry_id, organization_id)
+
+    async def cancel_journal_entry(self, entry_id: UUID, organization_id: UUID) -> JournalEntry:
+        """Cancel a draft journal entry within an organization."""
+        entry = await self._journal_repo.get_by_id_or_raise(entry_id, organization_id)
+        if entry.status == JournalEntryStatus.POSTED:
+            raise ValidationError("Cannot cancel a posted entry. Create a reversing entry instead.")
+        entry.cancel()
+        await self._session.flush()
+        return entry
 
     # ===== Receivable Operations =====
 
@@ -350,12 +449,15 @@ class FinanceService:
         **kwargs: Any,
     ) -> Receivable:
         """Create a receivable."""
-        customer = await self._customer_repo.get_by_id(customer_id)
-        if not customer:
-            raise ResourceNotFoundError("Customer", str(customer_id))
+        await self._customer_repo.get_by_id_or_raise(customer_id, organization_id)
 
-        if customer.organization_id != organization_id:
-            raise ValidationError("Customer does not belong to the organization")
+        invoice_id = kwargs.get("invoice_id")
+        if invoice_id is not None:
+            invoice = await self._invoice_repo.get_by_id(invoice_id)
+            if invoice is None:
+                raise ResourceNotFoundError("Invoice", str(invoice_id))
+            if invoice.organization_id != organization_id or invoice.customer_id != customer_id:
+                raise ValidationError("Invoice does not belong to this customer and organization")
 
         receivable = await self._receivable_repo.create(
             organization_id=organization_id,
@@ -374,8 +476,38 @@ class FinanceService:
 
         return receivable
 
+    async def get_receivables(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[PaymentStatus] = None,
+        customer_id: Optional[UUID] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Tuple[list[Receivable], int]:
+        """Get tenant receivables with filters."""
+        return await self._receivable_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+            customer_id=customer_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
+
+    async def get_overdue_receivables(self, organization_id: UUID) -> list[Receivable]:
+        """Get overdue receivables within an organization."""
+        return await self._receivable_repo.get_overdue(organization_id)
+
+    async def get_receivable(self, receivable_id: UUID, organization_id: UUID) -> Receivable:
+        """Get a receivable within an organization."""
+        return await self._receivable_repo.get_by_id_or_raise(receivable_id, organization_id)
+
     async def record_receivable_payment(
         self,
+        organization_id: UUID,
         receivable_id: UUID,
         amount: Decimal,
         payment_method: PaymentMethod = PaymentMethod.BANK_TRANSFER,
@@ -383,7 +515,7 @@ class FinanceService:
         **kwargs: Any,
     ) -> ReceivablePayment:
         """Record a payment against a receivable."""
-        receivable = await self._receivable_repo.get_by_id_or_raise(receivable_id)
+        receivable = await self._receivable_repo.get_by_id_or_raise(receivable_id, organization_id)
 
         if receivable.status == PaymentStatus.PAID:
             raise ConflictError("Receivable is already paid")
@@ -402,16 +534,15 @@ class FinanceService:
             payment_number=payment_number,
             amount=amount,
             created_by=actor_id,
-            payment_date=kwargs.get("payment_date") or datetime.utcnow(),
+            payment_date=kwargs.get("payment_date") or utc_now(),
             payment_method=payment_method,
             reference_number=kwargs.get("reference_number"),
             notes=kwargs.get("notes"),
-            metadata=kwargs.get("metadata"),
+            extra_metadata=kwargs.get("extra_metadata"),
         )
         self._session.add(payment)
 
-        receivable.record_payment(amount)
-        await self._session.flush()
+        await self._receivable_repo.record_payment(receivable, amount)
 
         await self._create_receivable_payment_journal_entry(
             receivable,
@@ -483,7 +614,7 @@ class FinanceService:
         await self._session.flush()
 
         if actor_id:
-            await self.post_journal_entry(entry.id, posted_by=actor_id)
+            await self.post_journal_entry(receivable.organization_id, entry.id, posted_by=actor_id)
 
     # ===== Payable Operations =====
 
@@ -497,12 +628,15 @@ class FinanceService:
         **kwargs: Any,
     ) -> Payable:
         """Create a payable."""
-        supplier = await self._supplier_repo.get_by_id(supplier_id)
-        if not supplier:
-            raise ResourceNotFoundError("Supplier", str(supplier_id))
+        await self._supplier_repo.get_by_id_or_raise(supplier_id, organization_id)
 
-        if supplier.organization_id != organization_id:
-            raise ValidationError("Supplier does not belong to the organization")
+        purchase_order_id = kwargs.get("purchase_order_id")
+        if purchase_order_id is not None:
+            purchase_order = await self._purchase_order_repo.get_by_id(purchase_order_id)
+            if purchase_order is None:
+                raise ResourceNotFoundError("PurchaseOrder", str(purchase_order_id))
+            if purchase_order.organization_id != organization_id or purchase_order.supplier_id != supplier_id:
+                raise ValidationError("Purchase order does not belong to this supplier and organization")
 
         payable = await self._payable_repo.create(
             organization_id=organization_id,
@@ -521,8 +655,38 @@ class FinanceService:
 
         return payable
 
+    async def get_payables(
+        self,
+        organization_id: UUID,
+        limit: int = 100,
+        offset: int = 0,
+        status: Optional[PaymentStatus] = None,
+        supplier_id: Optional[UUID] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Tuple[list[Payable], int]:
+        """Get tenant payables with filters."""
+        return await self._payable_repo.get_by_organization(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+            supplier_id=supplier_id,
+            start_date=start_date,
+            end_date=end_date,
+        )
+
+    async def get_overdue_payables(self, organization_id: UUID) -> list[Payable]:
+        """Get overdue payables within an organization."""
+        return await self._payable_repo.get_overdue(organization_id)
+
+    async def get_payable(self, payable_id: UUID, organization_id: UUID) -> Payable:
+        """Get a payable within an organization."""
+        return await self._payable_repo.get_by_id_or_raise(payable_id, organization_id)
+
     async def record_payable_payment(
         self,
+        organization_id: UUID,
         payable_id: UUID,
         amount: Decimal,
         payment_method: PaymentMethod = PaymentMethod.BANK_TRANSFER,
@@ -530,7 +694,7 @@ class FinanceService:
         **kwargs: Any,
     ) -> PayablePayment:
         """Record a payment against a payable."""
-        payable = await self._payable_repo.get_by_id_or_raise(payable_id)
+        payable = await self._payable_repo.get_by_id_or_raise(payable_id, organization_id)
 
         if payable.status == PaymentStatus.PAID:
             raise ConflictError("Payable is already paid")
@@ -549,16 +713,15 @@ class FinanceService:
             payment_number=payment_number,
             amount=amount,
             created_by=actor_id,
-            payment_date=kwargs.get("payment_date") or datetime.utcnow(),
+            payment_date=kwargs.get("payment_date") or utc_now(),
             payment_method=payment_method,
             reference_number=kwargs.get("reference_number"),
             notes=kwargs.get("notes"),
-            metadata=kwargs.get("metadata"),
+            extra_metadata=kwargs.get("extra_metadata"),
         )
         self._session.add(payment)
 
-        payable.record_payment(amount)
-        await self._session.flush()
+        await self._payable_repo.record_payment(payable, amount)
 
         await self._create_payable_payment_journal_entry(
             payable,
@@ -630,16 +793,17 @@ class FinanceService:
         await self._session.flush()
 
         if actor_id:
-            await self.post_journal_entry(entry.id, posted_by=actor_id)
+            await self.post_journal_entry(payable.organization_id, entry.id, posted_by=actor_id)
 
     # ===== Trial Balance =====
 
     async def get_trial_balance(
         self,
+        organization_id: UUID,
         period_id: UUID,
     ) -> dict[str, Any]:
         """Get the trial balance for a period."""
-        period = await self._period_repo.get_by_id_or_raise(period_id)
+        period = await self._period_repo.get_by_id_or_raise(period_id, organization_id)
         balances, _ = await self._balance_repo.get_by_period(period_id)
 
         items = []
@@ -647,7 +811,7 @@ class FinanceService:
         total_credits = Decimal(0)
 
         for balance in balances:
-            account = await self._account_repo.get_by_id(balance.account_id)
+            account = await self._account_repo.get_by_id(balance.account_id, organization_id)
             if not account:
                 continue
 

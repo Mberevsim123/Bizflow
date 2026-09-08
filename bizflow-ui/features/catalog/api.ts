@@ -5,7 +5,6 @@ import type {
   Product,
   ProductDetail,
   ProductVariant,
-  ProductImage,
   PriceList,
   PriceListDetail,
   PriceListEntry,
@@ -21,7 +20,7 @@ import type {
   CreatePriceListEntryRequest,
   UpdatePriceListEntryRequest,
 } from "./types"
-import type { PaginatedResponse } from "@/types/api.types"
+import type { PaginatedResponse } from "@/lib/api-types"
 
 const BASE_PATH = "/catalog"
 

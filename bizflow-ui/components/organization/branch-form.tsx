@@ -1,10 +1,15 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
+import { useForm, type Resolver } from "react-hook-form"
 import { z } from "zod"
-import { Save, X } from "lucide-react"
+import { GitBranch, Save, X } from "lucide-react"
 import { useCreateBranch, useUpdateBranch } from "@/features/organization/hooks"
+import {
+  createBranchSchema,
+  type CreateBranchFormValues,
+  type UpdateBranchFormValues,
+} from "@/features/organization/schemas"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
@@ -13,39 +18,11 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import type { Branch } from "@/features/organization/types"
 
-// Schema with all fields
-const branchFormSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters").max(255),
-  code: z.string().min(2, "Code must be at least 2 characters").max(20),
-  address_line1: z.string().optional(),
-  address_line2: z.string().optional(),
-  city: z.string().optional(),
-  state: z.string().optional(),
-  country: z.string().max(2, "Country code must be 2 characters").optional(),
-  postal_code: z.string().optional(),
-  phone_number: z.string().optional(),
-  email: z.string().email("Invalid email").optional().or(z.literal("")),
-  is_headquarters: z.boolean().default(false),
+const branchFormSchema = createBranchSchema.extend({
   is_active: z.boolean().default(true),
-  metadata_: z.record(z.unknown()).optional(),
 })
 
-// Explicit type for form values
-type FormValues = {
-  name: string
-  code: string
-  address_line1?: string
-  address_line2?: string
-  city?: string
-  state?: string
-  country?: string
-  postal_code?: string
-  phone_number?: string
-  email?: string
-  is_headquarters?: boolean
-  is_active?: boolean
-  metadata_?: Record<string, unknown>
-}
+type FormValues = CreateBranchFormValues & UpdateBranchFormValues & z.infer<typeof branchFormSchema>
 
 interface BranchFormProps {
   organizationId: string
@@ -69,8 +46,8 @@ export function BranchForm({
   const createBranch = useCreateBranch()
   const updateBranch = useUpdateBranch()
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(branchFormSchema),
+  const form = useForm<FormValues, unknown, FormValues>({
+    resolver: zodResolver(branchFormSchema) as Resolver<FormValues>,
     defaultValues: isEdit && initialData
       ? {
           name: initialData.name,
@@ -126,9 +103,14 @@ export function BranchForm({
   }
 
   return (
-    <Card className={cn("max-w-2xl", className)}>
+    <Card className={cn("max-w-3xl", className)}>
       <CardHeader>
-        <CardTitle>{isEdit ? "Edit Branch" : "Create Branch"}</CardTitle>
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md border bg-muted">
+            <GitBranch className="h-5 w-5 text-muted-foreground" />
+          </div>
+          <CardTitle>{isEdit ? "Edit Branch" : "Create Branch"}</CardTitle>
+        </div>
       </CardHeader>
 
       <Form {...form}>
@@ -142,7 +124,7 @@ export function BranchForm({
                   <FormItem>
                     <FormLabel>Name *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Branch name" {...field} />
+                      <Input placeholder="Lagos Headquarters" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -159,6 +141,7 @@ export function BranchForm({
                       <Input
                         placeholder="Branch code"
                         {...field}
+                        disabled={isLoading}
                         onChange={(e) => field.onChange(e.target.value.toUpperCase())}
                       />
                     </FormControl>
@@ -175,7 +158,7 @@ export function BranchForm({
                 <FormItem>
                   <FormLabel>Address Line 1</FormLabel>
                   <FormControl>
-                    <Input placeholder="Street address" {...field} />
+                    <Input placeholder="Street address" {...field} disabled={isLoading} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -189,7 +172,7 @@ export function BranchForm({
                 <FormItem>
                   <FormLabel>Address Line 2</FormLabel>
                   <FormControl>
-                    <Input placeholder="Apartment, suite, etc." {...field} />
+                    <Input placeholder="Apartment, suite, etc." {...field} disabled={isLoading} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -204,7 +187,7 @@ export function BranchForm({
                   <FormItem>
                     <FormLabel>City</FormLabel>
                     <FormControl>
-                      <Input placeholder="City" {...field} />
+                      <Input placeholder="City" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -218,7 +201,7 @@ export function BranchForm({
                   <FormItem>
                     <FormLabel>State / Province</FormLabel>
                     <FormControl>
-                      <Input placeholder="State" {...field} />
+                      <Input placeholder="State" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -237,6 +220,7 @@ export function BranchForm({
                       <Input
                         placeholder="US"
                         {...field}
+                        disabled={isLoading}
                         onChange={(e) => field.onChange(e.target.value.toUpperCase())}
                         maxLength={2}
                       />
@@ -253,7 +237,7 @@ export function BranchForm({
                   <FormItem>
                     <FormLabel>Postal Code</FormLabel>
                     <FormControl>
-                      <Input placeholder="Postal code" {...field} />
+                      <Input placeholder="Postal code" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -269,7 +253,7 @@ export function BranchForm({
                   <FormItem>
                     <FormLabel>Phone Number</FormLabel>
                     <FormControl>
-                      <Input placeholder="+1234567890" {...field} />
+                      <Input placeholder="+1234567890" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -283,7 +267,7 @@ export function BranchForm({
                   <FormItem>
                     <FormLabel>Email</FormLabel>
                     <FormControl>
-                      <Input placeholder="branch@example.com" {...field} />
+                      <Input placeholder="branch@example.com" {...field} disabled={isLoading} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
