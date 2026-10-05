@@ -1,15 +1,17 @@
 "use client"
 
-import { useState } from "react"
-import { Edit, MapPin, Plus, RotateCw, Warehouse } from "lucide-react"
+import { useMemo, useState } from "react"
+import { Edit, MapPin, Plus, RotateCw, Search, Warehouse } from "lucide-react"
 import { useWarehouses } from "@/features/organization/hooks"
 import { WAREHOUSE_TYPES } from "@/features/organization/constants"
 import { PermissionGuard } from "@/components/access/permission-guard"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { WarehouseForm } from "./warehouse-form"
 
@@ -21,10 +23,32 @@ interface WarehouseListProps {
 export function WarehouseList({ organizationId, className }: WarehouseListProps) {
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [editingWarehouseId, setEditingWarehouseId] = useState<string | null>(null)
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all")
+  const [typeFilter, setTypeFilter] = useState("all")
 
-  const { data, isLoading, error, refetch } = useWarehouses(organizationId)
-  const warehouses = data?.items || []
+  const { data, isLoading, error, refetch } = useWarehouses(organizationId, 1, 100, true)
+  const warehouses = useMemo(() => data?.items || [], [data?.items])
   const total = data?.total ?? warehouses.length
+  const filteredWarehouses = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return warehouses.filter((warehouse) => {
+      const searchable = [
+        warehouse.name,
+        warehouse.code,
+        warehouse.type,
+        warehouse.city ?? "",
+        warehouse.state ?? "",
+        warehouse.country ?? "",
+      ].join(" ").toLowerCase()
+      const matchesSearch = !query || searchable.includes(query)
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "active" ? warehouse.is_active : !warehouse.is_active)
+      const matchesType = typeFilter === "all" || warehouse.type === typeFilter
+      return matchesSearch && matchesStatus && matchesType
+    })
+  }, [search, statusFilter, typeFilter, warehouses])
 
   const getWarehouseTypeLabel = (type: string) => {
     const found = WAREHOUSE_TYPES.find((t) => t.value === type)
@@ -103,10 +127,45 @@ export function WarehouseList({ organizationId, className }: WarehouseListProps)
         </PermissionGuard>
       </div>
 
-      {warehouses.length === 0 ? (
+      <div className="flex flex-col gap-2 md:flex-row md:items-center">
+        <div className="relative md:max-w-sm md:flex-1">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search warehouses"
+            className="pl-8"
+          />
+        </div>
+        <Select value={typeFilter} onValueChange={setTypeFilter}>
+          <SelectTrigger className="w-full md:w-48">
+            <SelectValue placeholder="Type" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All types</SelectItem>
+            {WAREHOUSE_TYPES.map((type) => (
+              <SelectItem key={type.value} value={type.value}>
+                {type.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as typeof statusFilter)}>
+          <SelectTrigger className="w-full md:w-44">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {filteredWarehouses.length === 0 ? (
         <Card className="p-8 text-center">
           <Warehouse className="mx-auto h-10 w-10 text-muted-foreground/50" />
-          <p className="mt-3 font-medium">No warehouses yet</p>
+          <p className="mt-3 font-medium">No warehouses found</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
             Add storage or fulfillment facilities to support inventory and operations.
           </p>
@@ -131,7 +190,7 @@ export function WarehouseList({ organizationId, className }: WarehouseListProps)
               </TableRow>
             </TableHeader>
             <TableBody>
-              {warehouses.map((warehouse) => (
+              {filteredWarehouses.map((warehouse) => (
                 <TableRow key={warehouse.id}>
                   <TableCell>
                     <div>

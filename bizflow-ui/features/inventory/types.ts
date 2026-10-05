@@ -380,7 +380,6 @@ export interface RecordCountItemRequest {
 }
 
 export interface CompleteCountRequest {
-  completed_by: string
   apply_adjustments?: boolean
   items: RecordCountItemRequest[]
 }

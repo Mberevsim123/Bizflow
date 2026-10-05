@@ -9,12 +9,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import ResourceNotFoundError
 from app.core.logging import get_logger
 from app.modules.ai.enums import (
+    AIApprovalStatus,
+    AIExecutionStatus,
     AIFileScope,
     AIProvider,
     ConversationStatus,
@@ -22,7 +25,10 @@ from app.modules.ai.enums import (
     MessageRole,
 )
 from app.modules.ai.models import (
+    AIApproval,
     AIConfig,
+    AIControlPolicy,
+    AIExecution,
     AIFile,
     AIFileChunk,
     AIKnowledgeBase,
@@ -938,6 +944,43 @@ class AIConfigRepository:
 
 
 # ============================================================================
+# AI Control Policy Repository
+# ============================================================================
+
+
+class AIControlPolicyRepository:
+    """Repository for organization-level AI control center policies."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_organization(self, organization_id: UUID) -> Optional[AIControlPolicy]:
+        stmt = select(AIControlPolicy).where(AIControlPolicy.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_or_create(self, organization_id: UUID) -> AIControlPolicy:
+        policy = await self.get_by_organization(organization_id)
+        if policy is not None:
+            return policy
+
+        policy = AIControlPolicy(organization_id=organization_id)
+        self._session.add(policy)
+        await self._session.flush()
+        logger.info("ai_control_policy_created", organization_id=str(organization_id))
+        return policy
+
+    async def update(self, policy: AIControlPolicy, **kwargs: Any) -> AIControlPolicy:
+        for key, value in kwargs.items():
+            if value is not None and hasattr(policy, key):
+                setattr(policy, key, value)
+        policy.updated_at = datetime.now(timezone.utc)
+        await self._session.flush()
+        logger.info("ai_control_policy_updated", organization_id=str(policy.organization_id))
+        return policy
+
+
+# ============================================================================
 # AI Usage Repository
 # ============================================================================
 
@@ -1045,6 +1088,176 @@ class AIUsageRepository:
                 for row in provider_result.all()
             ],
         }
+
+
+# ============================================================================
+# AI Execution Repository
+# ============================================================================
+
+
+class AIExecutionRepository:
+    """Repository for structured AI execution audit records."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIExecution:
+        """Create a running AI execution audit record."""
+        execution = AIExecution(**kwargs)
+        self._session.add(execution)
+        await self._session.flush()
+        logger.info(
+            "ai_execution_created",
+            execution_id=str(execution.id),
+            request_id=execution.request_id,
+            agent_id=execution.agent_id,
+        )
+        return execution
+
+    async def complete(
+        self,
+        execution: AIExecution,
+        *,
+        status: AIExecutionStatus,
+        duration_ms: int,
+        tools_requested: list[dict[str, Any]] | None = None,
+        tools_executed: list[dict[str, Any]] | None = None,
+        error: str | None = None,
+        risk_level: Any | None = None,
+        approval_required: bool | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> AIExecution:
+        """Finalize an AI execution audit record."""
+        execution.status = status
+        execution.duration_ms = duration_ms
+        execution.completed_at = datetime.now(timezone.utc)
+        execution.error = error
+        if tools_requested is not None:
+            execution.tools_requested = tools_requested
+        if tools_executed is not None:
+            execution.tools_executed = tools_executed
+        if risk_level is not None:
+            execution.risk_level = risk_level
+        if approval_required is not None:
+            execution.approval_required = approval_required
+        if metadata:
+            execution.metadata_ = {
+                **(execution.metadata_ or {}),
+                **metadata,
+            }
+        await self._session.flush()
+        return execution
+
+
+# ============================================================================
+# AI Approval Repository
+# ============================================================================
+
+
+class AIApprovalRepository:
+    """Repository for durable human approval workflow records."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **kwargs: Any) -> AIApproval:
+        """Create a new approval request."""
+        approval = AIApproval(**kwargs)
+        self._session.add(approval)
+        await self._session.flush()
+        logger.info(
+            "ai_approval_created",
+            approval_id=str(approval.id),
+            tool_call_id=str(approval.tool_call_id),
+            organization_id=str(approval.organization_id),
+        )
+        return approval
+
+    async def get_by_id(
+        self,
+        approval_id: UUID,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[AIApproval]:
+        """Get an approval by ID with optional tenant boundary."""
+        stmt = select(AIApproval).where(AIApproval.id == approval_id).options(
+            selectinload(AIApproval.tool_call)
+        )
+        if organization_id:
+            stmt = stmt.where(AIApproval.organization_id == organization_id)
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_id_or_raise(
+        self,
+        approval_id: UUID,
+        organization_id: UUID,
+    ) -> AIApproval:
+        """Get an approval by ID or raise."""
+        approval = await self.get_by_id(approval_id, organization_id)
+        if approval is None:
+            raise ResourceNotFoundError("AIApproval", str(approval_id))
+        return approval
+
+    async def get_by_tool_call(
+        self,
+        tool_call_id: UUID,
+        organization_id: UUID,
+    ) -> Optional[AIApproval]:
+        """Get approval attached to a tool call."""
+        stmt = (
+            select(AIApproval)
+            .where(AIApproval.tool_call_id == tool_call_id)
+            .where(AIApproval.organization_id == organization_id)
+            .options(selectinload(AIApproval.tool_call))
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_organization(
+        self,
+        organization_id: UUID,
+        *,
+        status: AIApprovalStatus | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Tuple[List[AIApproval], int]:
+        """List approval records for an organization."""
+        conditions = [AIApproval.organization_id == organization_id]
+        if status is not None:
+            conditions.append(AIApproval.status == status)
+
+        count_stmt = select(func.count()).select_from(AIApproval).where(and_(*conditions))
+        total = await self._session.scalar(count_stmt) or 0
+
+        stmt = (
+            select(AIApproval)
+            .where(and_(*conditions))
+            .options(selectinload(AIApproval.tool_call))
+            .offset(offset)
+            .limit(limit)
+            .order_by(AIApproval.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all()), total
+
+    async def get_expired_pending(
+        self,
+        organization_id: UUID,
+        now: datetime,
+        *,
+        limit: int = 100,
+    ) -> List[AIApproval]:
+        """Return pending approvals that have expired."""
+        stmt = (
+            select(AIApproval)
+            .where(AIApproval.organization_id == organization_id)
+            .where(AIApproval.status == AIApprovalStatus.PENDING)
+            .where(AIApproval.expires_at <= now)
+            .options(selectinload(AIApproval.tool_call))
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
 
 
 # ============================================================================

@@ -67,10 +67,8 @@ export async function getMovements(params: {
   return response.data.data
 }
 
-export async function approveMovement(movementId: string, approvedBy: string): Promise<InventoryMovement> {
-  const response = await apiClient.post(`${BASE_PATH}/movements/${movementId}/approve`, {
-    approved_by: approvedBy,
-  })
+export async function approveMovement(movementId: string): Promise<InventoryMovement> {
+  const response = await apiClient.post(`${BASE_PATH}/movements/${movementId}/approve`, {})
   return response.data.data
 }
 
@@ -83,6 +81,16 @@ export async function rejectMovement(movementId: string, reason: string): Promis
 
 export async function createReservation(data: CreateReservationRequest): Promise<StockReservation> {
   const response = await apiClient.post(`${BASE_PATH}/reservations`, data)
+  return response.data.data
+}
+
+export async function getReservations(params: {
+  organization_id: string
+  page?: number
+  page_size?: number
+  status?: string
+}): Promise<PaginatedResponse<StockReservation>> {
+  const response = await apiClient.get(`${BASE_PATH}/reservations`, { params })
   return response.data.data
 }
 
@@ -118,10 +126,8 @@ export async function getTransfers(params: {
   return response.data.data
 }
 
-export async function approveTransfer(transferId: string, approvedBy: string): Promise<StockTransfer> {
-  const response = await apiClient.post(`${BASE_PATH}/transfers/${transferId}/approve`, {
-    approved_by: approvedBy,
-  })
+export async function approveTransfer(transferId: string): Promise<StockTransfer> {
+  const response = await apiClient.post(`${BASE_PATH}/transfers/${transferId}/approve`, {})
   return response.data.data
 }
 
@@ -153,10 +159,8 @@ export async function getCounts(params: {
   return response.data.data
 }
 
-export async function startCount(countId: string, startedBy: string): Promise<InventoryCount> {
-  const response = await apiClient.post(`${BASE_PATH}/counts/${countId}/start`, {
-    started_by: startedBy,
-  })
+export async function startCount(countId: string): Promise<InventoryCount> {
+  const response = await apiClient.post(`${BASE_PATH}/counts/${countId}/start`, {})
   return response.data.data
 }
 
@@ -170,7 +174,6 @@ export async function recordCountItems(
 
 export async function completeCount(countId: string, data: CompleteCountRequest): Promise<InventoryCount> {
   const response = await apiClient.post(`${BASE_PATH}/counts/${countId}/complete`, {
-    completed_by: data.completed_by,
     apply_adjustments: data.apply_adjustments ?? true,
     items: data.items,
   })
@@ -189,9 +192,7 @@ export async function getAlerts(params: {
   return response.data.data
 }
 
-export async function resolveAlert(alertId: string, resolvedBy: string): Promise<LowStockAlert> {
-  const response = await apiClient.post(`${BASE_PATH}/alerts/${alertId}/resolve`, {
-    resolved_by: resolvedBy,
-  })
+export async function resolveAlert(alertId: string): Promise<LowStockAlert> {
+  const response = await apiClient.post(`${BASE_PATH}/alerts/${alertId}/resolve`, {})
   return response.data.data
 }

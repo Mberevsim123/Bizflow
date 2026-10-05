@@ -27,6 +27,7 @@ from datetime import datetime
 from typing import Awaitable, Callable, Sequence
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.utils import utc_now
@@ -90,6 +91,42 @@ class AccessService:
             updated=updated_count,
         )
         return created_count, updated_count
+
+    async def sync_managed_organization_role_templates(self) -> int:
+        """Synchronize existing managed organization roles with current role templates.
+
+        Permission bootstrapping upserts the permission catalog, but organizations
+        created before a new managed permission exists still have managed roles
+        mapped to the old template. This keeps default roles aligned with the
+        canonical templates while leaving custom tenant roles untouched.
+        """
+        db_permissions = await self.permission_repo.get_all_permissions()
+        perm_map = {permission.code: permission for permission in db_permissions}
+        templates = RoleTemplate.get_organization_roles()
+        synced_count = 0
+
+        async with self.session.begin_nested():
+            for role_code, permission_codes in templates.items():
+                stmt = select(Role).where(
+                    Role.code == role_code,
+                    Role.role_type == RoleType.ORGANIZATION,
+                    Role.organization_id.is_not(None),
+                    Role.is_managed == True,  # noqa: E712
+                )
+                result = await self.session.execute(stmt)
+                roles = list(result.scalars().all())
+                permission_ids = [
+                    perm_map[code].id
+                    for code in permission_codes
+                    if code in perm_map
+                ]
+
+                for role in roles:
+                    await self.role_repo.sync_permissions(role.id, permission_ids)
+                    synced_count += 1
+
+        logger.info("managed_organization_role_templates_synced", roles=synced_count)
+        return synced_count
 
     async def sync_permissions_from_registry(self, actor: ActorContext) -> tuple[int, int]:
         """Runtime re-synchronization of in-memory PermissionRegistry definitions into the database."""
@@ -684,7 +721,14 @@ class AccessService:
             request=auth_request,
             candidate_assignments=auth_context.effective_assignments,
         )
-        return decision == Decision.ALLOW
+        if decision == Decision.ALLOW:
+            return True
+
+        return await self.assignment_repo.user_has_effective_organization_role(
+            user_id=actor.actor_id,
+            organization_id=actor.organization_id,
+            role_code=ORGANIZATION_OWNER_ROLE_CODE,
+        )
 
     async def require_permission(
         self,

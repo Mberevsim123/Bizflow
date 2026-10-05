@@ -625,6 +625,23 @@ class PaymentRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_by_transaction_id(
+        self,
+        transaction_id: str,
+        organization_id: Optional[UUID] = None,
+    ) -> Optional[Payment]:
+        """Get a payment by external transaction ID with optional tenant scope."""
+        stmt = select(Payment).where(Payment.transaction_id == transaction_id)
+        if organization_id:
+            stmt = stmt.where(Payment.organization_id == organization_id)
+        stmt = stmt.options(
+            selectinload(Payment.customer),
+            selectinload(Payment.invoice),
+            selectinload(Payment.subscription),
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_organization(
         self,
         organization_id: UUID,

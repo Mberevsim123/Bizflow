@@ -39,6 +39,8 @@ from app.modules.integrations.repository import (
 
 logger = get_logger(__name__)
 
+MAX_INTEGRATION_QUERY_LIMIT = 1000
+
 
 class IntegrationService:
     """Integration service handling domain logic, configurations, and webhook execution."""
@@ -106,8 +108,8 @@ class IntegrationService:
         """Get integrations with filters."""
         return await self._integration_repo.get_by_organization(
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
             **filters,
         )
 
@@ -247,8 +249,8 @@ class IntegrationService:
         """Get webhooks with filters."""
         return await self._webhook_repo.get_by_organization(
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
             **filters,
         )
 
@@ -435,7 +437,7 @@ class IntegrationService:
 
     async def process_retries(self, limit: int = 100) -> int:
         """Process pending retry deliveries."""
-        deliveries = await self._delivery_repo.get_pending_retries(limit)
+        deliveries = await self._delivery_repo.get_pending_retries(self._clamp_limit(limit))
 
         processed = 0
         for delivery in deliveries:
@@ -503,6 +505,10 @@ class IntegrationService:
         return await self._delivery_repo.get_by_webhook(
             webhook_id=webhook_id,
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
         )
+
+    @staticmethod
+    def _clamp_limit(limit: int) -> int:
+        return max(1, min(limit, MAX_INTEGRATION_QUERY_LIMIT))

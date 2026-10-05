@@ -156,7 +156,7 @@ export function RoleDetail({ roleId, className }: RoleDetailProps) {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Role</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete "{role.name}"? This cannot be undone.
+              Are you sure you want to delete &quot;{role.name}&quot;? This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

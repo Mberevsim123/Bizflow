@@ -27,6 +27,20 @@ export interface PermissionState {
   setLoading: (isLoading: boolean) => void
 }
 
+type PersistedPermissionState = PermissionState & {
+  userPermissions?: string[] | Set<string>
+}
+
+function arePermissionSetsEqual(current: Set<string>, next: Set<string>) {
+  if (current.size !== next.size) return false
+
+  for (const permission of current) {
+    if (!next.has(permission)) return false
+  }
+
+  return true
+}
+
 export const usePermissionStore = create<PermissionState>()(
   persist(
     (set, get) => ({
@@ -38,7 +52,15 @@ export const usePermissionStore = create<PermissionState>()(
         set({ availablePermissions: permissions }),
 
       setUserPermissions: (permissionCodes) =>
-        set({ userPermissions: new Set(permissionCodes) }),
+        set((state) => {
+          const nextPermissions = new Set(permissionCodes)
+
+          if (arePermissionSetsEqual(state.userPermissions, nextPermissions)) {
+            return state
+          }
+
+          return { userPermissions: nextPermissions }
+        }),
 
       addUserPermissions: (permissionCodes) =>
         set((state) => {
@@ -48,7 +70,13 @@ export const usePermissionStore = create<PermissionState>()(
         }),
 
       clearUserPermissions: () =>
-        set({ userPermissions: new Set<string>() }),
+        set((state) => {
+          if (state.userPermissions.size === 0) {
+            return state
+          }
+
+          return { userPermissions: new Set<string>() }
+        }),
 
       hasPermission: (permissionCode: string) => {
         const state = get()
@@ -77,7 +105,14 @@ export const usePermissionStore = create<PermissionState>()(
         )
       },
 
-      setLoading: (isLoading) => set({ isLoading }),
+      setLoading: (isLoading) =>
+        set((state) => {
+          if (state.isLoading === isLoading) {
+            return state
+          }
+
+          return { isLoading }
+        }),
     }),
     {
       name: "permission-storage",
@@ -86,7 +121,7 @@ export const usePermissionStore = create<PermissionState>()(
       }),
       onRehydrateStorage: () => (state) => {
         if (state) {
-          const partialState = state as any
+          const partialState = state as PersistedPermissionState
           if (Array.isArray(partialState.userPermissions)) {
             state.userPermissions = new Set(partialState.userPermissions)
           }

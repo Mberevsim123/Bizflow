@@ -24,11 +24,16 @@ from app.core.dependencies import (
 from app.core.exceptions import ValidationError
 from app.core.logging import get_logger
 from app.modules.access.models import ScopeType
-from app.modules.ai.enums import AIFileScope, AIProvider, FileProcessingStatus
+from app.modules.ai.enums import AIApprovalStatus, AIFileScope, AIProvider, FileProcessingStatus
+from app.modules.ai.exceptions import FileProcessingException
 from app.modules.ai.schemas import (
+    AIApprovalDecisionRequest,
+    AIApprovalResponse,
     AIConfigCreateRequest,
     AIConfigResponse,
     AIConfigUpdateRequest,
+    AIControlPolicyResponse,
+    AIControlPolicyUpdateRequest,
     AIFileResponse,
     AIUsageResponse,
     AIUsageSummaryResponse,
@@ -136,11 +141,19 @@ async def upload_chat_attachment(
         file_bytes=file_bytes,
         scope=AIFileScope.CONVERSATION,
         knowledge_base_id=None,
+        enqueue_processing=False,
     )
+    try:
+        file_record = await service.process_file_for_rag(
+            file_id=file_record.id,
+            organization_id=organization_id,
+        )
+    except FileProcessingException as exc:
+        raise ValidationError(str(exc)) from exc
 
     return APIResponse(
         data=AIFileResponse.model_validate(file_record),
-        message="Chat attachment uploaded and queued for processing.",
+        message="Chat attachment uploaded and processed for conversation context.",
     )
 
 
@@ -346,6 +359,172 @@ async def confirm_tool_execution(
         confirm=request_data.confirm,
     )
     return APIResponse(data=result, message="Tool execution request processed.")
+
+
+@router.get(
+    "/approvals",
+    response_model=APIResponse[dict],
+    summary="List pending and historical AI approval requests",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.approval.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
+)
+async def list_approvals(
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    pagination: Annotated[PaginationParams, Depends()],
+    status_filter: Optional[AIApprovalStatus] = Query(None, alias="status"),
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> APIResponse[dict]:
+    service = AIService(session)
+    approvals, total = await service.get_approvals(
+        organization_id=organization_id,
+        status=status_filter,
+        limit=pagination.limit,
+        offset=pagination.offset,
+    )
+    items = [AIApprovalResponse.model_validate(approval) for approval in approvals]
+    return APIResponse(
+        data={
+            "items": items,
+            "total": total,
+            "page": pagination.page,
+            "page_size": pagination.page_size,
+            "pages": (
+                (total + pagination.page_size - 1) // pagination.page_size
+                if total > 0
+                else 1
+            ),
+        },
+        message="AI approval requests retrieved.",
+    )
+
+
+@router.get(
+    "/approvals/{approval_id}",
+    response_model=APIResponse[AIApprovalResponse],
+    summary="Get an AI approval request",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.approval.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
+)
+async def get_approval(
+    approval_id: UUID,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> APIResponse[AIApprovalResponse]:
+    service = AIService(session)
+    approval = await service.get_approval(
+        approval_id=approval_id,
+        organization_id=organization_id,
+    )
+    return APIResponse(
+        data=AIApprovalResponse.model_validate(approval),
+        message="AI approval request retrieved.",
+    )
+
+
+@router.post(
+    "/approvals/{approval_id}/decision",
+    response_model=APIResponse[dict],
+    summary="Approve or reject an AI approval request",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.approval.manage",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
+)
+async def decide_approval(
+    approval_id: UUID,
+    request_data: AIApprovalDecisionRequest,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> APIResponse[dict]:
+    service = AIService(session)
+    result = await service.decide_approval(
+        approval_id=approval_id,
+        user_id=user_id,
+        organization_id=organization_id,
+        approve=request_data.approve,
+        reason=request_data.reason,
+    )
+    return APIResponse(data=result, message="AI approval decision processed.")
+
+
+# -----------------------------------------------------------------------------
+# AI Control Center
+# -----------------------------------------------------------------------------
+
+
+@router.get(
+    "/control-policy",
+    response_model=APIResponse[AIControlPolicyResponse],
+    summary="Get organization AI Control Center policy",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.config.read",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
+)
+async def get_control_policy(
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> APIResponse[AIControlPolicyResponse]:
+    service = AIService(session)
+    policy = await service.get_control_policy(organization_id)
+    return APIResponse(
+        data=AIControlPolicyResponse.model_validate(policy),
+        message="AI control policy retrieved.",
+    )
+
+
+@router.patch(
+    "/control-policy",
+    response_model=APIResponse[AIControlPolicyResponse],
+    summary="Update organization AI Control Center policy",
+    dependencies=[
+        Depends(
+            require_permission(
+                "ai.config.update",
+                scope_type=ScopeType.ORGANIZATION,
+            )
+        )
+    ],
+)
+async def update_control_policy(
+    request_data: AIControlPolicyUpdateRequest,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> APIResponse[AIControlPolicyResponse]:
+    service = AIService(session)
+    policy = await service.update_control_policy(
+        organization_id=organization_id,
+        **request_data.model_dump(exclude_unset=True),
+    )
+    return APIResponse(
+        data=AIControlPolicyResponse.model_validate(policy),
+        message="AI control policy updated.",
+    )
 
 
 # -----------------------------------------------------------------------------

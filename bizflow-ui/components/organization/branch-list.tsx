@@ -1,14 +1,16 @@
 "use client"
 
-import { useState } from "react"
-import { Edit, GitBranch, MapPin, Plus, RotateCw } from "lucide-react"
+import { useMemo, useState } from "react"
+import { Edit, GitBranch, MapPin, Plus, RotateCw, Search } from "lucide-react"
 import { useBranches } from "@/features/organization/hooks"
 import { PermissionGuard } from "@/components/access/permission-guard"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { BranchForm } from "./branch-form"
 
@@ -20,10 +22,29 @@ interface BranchListProps {
 export function BranchList({ organizationId, className }: BranchListProps) {
   const [showCreateForm, setShowCreateForm] = useState(false)
   const [editingBranchId, setEditingBranchId] = useState<string | null>(null)
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all")
 
-  const { data, isLoading, error, refetch } = useBranches(organizationId)
-  const branches = data?.items || []
+  const { data, isLoading, error, refetch } = useBranches(organizationId, 1, 100, true)
+  const branches = useMemo(() => data?.items || [], [data?.items])
   const total = data?.total ?? branches.length
+  const filteredBranches = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return branches.filter((branch) => {
+      const searchable = [
+        branch.name,
+        branch.code,
+        branch.city ?? "",
+        branch.state ?? "",
+        branch.country ?? "",
+      ].join(" ").toLowerCase()
+      const matchesSearch = !query || searchable.includes(query)
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "active" ? branch.is_active : !branch.is_active)
+      return matchesSearch && matchesStatus
+    })
+  }, [branches, search, statusFilter])
 
   const handleSuccess = () => {
     setShowCreateForm(false)
@@ -79,7 +100,7 @@ export function BranchList({ organizationId, className }: BranchListProps) {
   }
 
   return (
-      <div className={cn("space-y-4", className)}>
+    <div className={cn("space-y-4", className)}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -97,10 +118,32 @@ export function BranchList({ organizationId, className }: BranchListProps) {
         </PermissionGuard>
       </div>
 
-      {branches.length === 0 ? (
+      <div className="flex flex-col gap-2 md:flex-row md:items-center">
+        <div className="relative md:max-w-sm md:flex-1">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search branches"
+            className="pl-8"
+          />
+        </div>
+        <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as typeof statusFilter)}>
+          <SelectTrigger className="w-full md:w-44">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {filteredBranches.length === 0 ? (
         <Card className="p-8 text-center">
           <GitBranch className="mx-auto h-10 w-10 text-muted-foreground/50" />
-          <p className="mt-3 font-medium">No branches yet</p>
+          <p className="mt-3 font-medium">No branches found</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
             Create branches for offices, shops, service points, or regional operating units.
           </p>
@@ -124,7 +167,7 @@ export function BranchList({ organizationId, className }: BranchListProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {branches.map((branch) => (
+              {filteredBranches.map((branch) => (
                 <TableRow key={branch.id}>
                   <TableCell>
                     <div>

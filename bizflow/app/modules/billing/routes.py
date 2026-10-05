@@ -27,6 +27,9 @@ from app.modules.billing.schemas import (
     BillingInvoiceCreateRequest,
     BillingInvoiceDetailResponse,
     BillingInvoiceResponse,
+    ExternalInvoicePaymentInitializeRequest,
+    ExternalInvoicePaymentInitializeResponse,
+    ExternalInvoicePaymentVerificationResponse,
     PaymentRequest,
     PaymentResponse,
     SubscriptionCreateRequest,
@@ -42,6 +45,7 @@ from app.modules.billing.schemas import (
     UsageLimitResponse,
 )
 from app.modules.billing.service import BillingService
+from app.modules.payments.schemas import PaymentInitializationResponse, PaymentTransactionResponse, PaymentVerificationResponse
 
 logger = get_logger(__name__)
 
@@ -627,6 +631,67 @@ async def send_invoice(
     return APIResponse(
         data=BillingInvoiceResponse.model_validate(invoice),
         message="Invoice sent successfully",
+    )
+
+
+@router.post(
+    "/invoices/{invoice_id}/external-payment/initialize",
+    status_code=status.HTTP_201_CREATED,
+    response_model=APIResponse[ExternalInvoicePaymentInitializeResponse],
+    summary="Initialize external payment for a billing invoice",
+    dependencies=[Depends(require_permission("billing.payment.create"))],
+)
+async def initialize_external_invoice_payment(
+    invoice_id: UUID,
+    request_data: ExternalInvoicePaymentInitializeRequest,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[ExternalInvoicePaymentInitializeResponse]:
+    """Create and initialize a provider payment for an invoice."""
+    service = BillingService(session)
+    invoice, transaction, initialization = await service.initialize_external_invoice_payment(
+        invoice_id=invoice_id,
+        organization_id=organization_id,
+        payment_method=request_data.payment_method,
+        provider=request_data.provider,
+        callback_url=request_data.callback_url,
+    )
+    return APIResponse(
+        data=ExternalInvoicePaymentInitializeResponse(
+            invoice=BillingInvoiceResponse.model_validate(invoice),
+            payment=PaymentTransactionResponse.model_validate(transaction),
+            initialization=PaymentInitializationResponse(**{key: value for key, value in initialization.__dict__.items() if key != "raw"}),
+        ),
+        message="External invoice payment initialized",
+    )
+
+
+@router.post(
+    "/invoices/{invoice_id}/external-payment/{transaction_id}/verify",
+    response_model=APIResponse[ExternalInvoicePaymentVerificationResponse],
+    summary="Verify external payment for a billing invoice",
+    dependencies=[Depends(require_permission("billing.payment.create"))],
+)
+async def verify_external_invoice_payment(
+    invoice_id: UUID,
+    transaction_id: UUID,
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[ExternalInvoicePaymentVerificationResponse]:
+    """Verify a provider payment for an invoice and apply billing state."""
+    service = BillingService(session)
+    invoice, transaction, verification = await service.verify_external_invoice_payment(
+        invoice_id=invoice_id,
+        transaction_id=transaction_id,
+        organization_id=organization_id,
+    )
+    return APIResponse(
+        data=ExternalInvoicePaymentVerificationResponse(
+            invoice=BillingInvoiceResponse.model_validate(invoice),
+            payment=PaymentTransactionResponse.model_validate(transaction),
+            verification=PaymentVerificationResponse(**{key: value for key, value in verification.__dict__.items() if key != "raw"}),
+        ),
+        message="External invoice payment verified",
     )
 
 

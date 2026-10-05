@@ -2,8 +2,10 @@
 
 import { useSearchParams } from "next/navigation"
 import { CategoryForm } from "@/components/catalog/category-form"
+import { EnterprisePage, EnterprisePageHeader } from "@/components/shared/enterprise-ui"
 import { useCategories } from "@/features/catalog/hooks"
 import { useOrganizationStore } from "@/stores"
+import { FolderPlus } from "lucide-react"
 
 export default function CreateCategoryPage() {
   const searchParams = useSearchParams()
@@ -18,18 +20,18 @@ export default function CreateCategoryPage() {
   const categories = categoriesData?.items || []
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Create Category</h1>
-        <p className="text-muted-foreground">
-          Create a new category to organize your products.
-        </p>
-      </div>
+    <EnterprisePage className="max-w-5xl">
+      <EnterprisePageHeader
+        eyebrow="Catalog"
+        title="Create Category"
+        description="Create a taxonomy node for organizing products, navigation, and reporting."
+        icon={FolderPlus}
+      />
 
       <CategoryForm
         categories={categories}
-        initialData={parentId ? { parent_id: parentId } as any : undefined}
+        defaultParentId={parentId}
       />
-    </div>
+    </EnterprisePage>
   )
 }

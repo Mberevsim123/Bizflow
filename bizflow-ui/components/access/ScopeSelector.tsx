@@ -5,7 +5,6 @@
 
 "use client"
 
-import { useState, useEffect } from "react"
 import { Building2, Warehouse, GitBranch, Search } from "lucide-react"
 import {
   Select,
@@ -41,24 +40,16 @@ export function ScopeSelector({
   showLabel = true,
   organizationId,
 }: ScopeSelectorProps) {
-  const [scopeType, setScopeType] = useState<ScopeType>(value.scopeType || ScopeType.ORGANIZATION)
-  const [scopeId, setScopeId] = useState<string | null>(value.scopeId || null)
-
-  useEffect(() => {
-    setScopeType(value.scopeType || ScopeType.ORGANIZATION)
-    setScopeId(value.scopeId || null)
-  }, [value])
+  const scopeType = value.scopeType || ScopeType.ORGANIZATION
+  const scopeId = value.scopeId || null
 
   const handleScopeTypeChange = (type: ScopeType) => {
-    setScopeType(type)
     const newScopeId = type === ScopeType.ORGANIZATION ? null : scopeId
-    setScopeId(newScopeId)
     onChange({ scopeType: type, scopeId: newScopeId })
   }
 
   const handleScopeIdChange = (id: string) => {
     const newId = id.trim() || null
-    setScopeId(newId)
     onChange({ scopeType, scopeId: newId })
   }
 

@@ -2,12 +2,17 @@
  * Access Module - React Query Hooks
  */
 
+import { useMemo } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { useOrganizationStore } from "@/stores"
 import * as api from "./api"
 import { QUERY_KEYS } from "./constants"
 import type {
   Permission,
+  RoleDetail,
+  RoleAssignment,
+  RoleAssignmentDetail,
   RoleCreateRequest,
   RoleUpdateRequest,
   RoleAssignmentCreateRequest,
@@ -16,6 +21,11 @@ import type {
   ListRolesParams,
   ListUserAssignmentsParams,
 } from "./types"
+
+const OWNER_ROLE_CODE = "owner"
+const OWNER_MARKER_PERMISSIONS = ["organization.tenant.manage", "org.organization.delete"]
+
+type HydratedRoleAssignment = RoleAssignment | RoleAssignmentDetail
 
 // ===== Safe Error Message Helper =====
 
@@ -61,10 +71,11 @@ export function usePermissions(params?: ListPermissionsParams) {
 
 // ===== Role Hooks =====
 
-export function useRoles(params?: ListRolesParams) {
+export function useRoles(params?: ListRolesParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: [...QUERY_KEYS.roles, params],
     queryFn: () => api.listRoles(params),
+    enabled: options?.enabled ?? true,
     staleTime: 60 * 1000,
     gcTime: 5 * 60 * 1000,
     retry: 2,
@@ -203,6 +214,7 @@ export function useCheckPermission() {
 export function useUserPermissions(
   userIdOrOptions: string | null | { userId: string | null; enabled?: boolean }
 ) {
+  const organizationId = useOrganizationStore((state) => state.currentOrganization?.id ?? null)
   const userId =
     typeof userIdOrOptions === "object" && userIdOrOptions !== null
       ? userIdOrOptions.userId
@@ -214,19 +226,67 @@ export function useUserPermissions(
       : !!userId
 
   const { data, isLoading, error } = useQuery({
-    queryKey: [...QUERY_KEYS.assignments, userId, { active_only: true }],
-    queryFn: () => api.listUserAssignments(userId!, { active_only: true }),
-    enabled: enabled && !!userId,
+    queryKey: [
+      ...QUERY_KEYS.assignments,
+      userId,
+      organizationId,
+      { active_only: true, permissions: true },
+    ],
+    queryFn: async () => {
+      const assignments = await api.listUserAssignments(userId!, {
+        active_only: true,
+        limit: 100,
+      })
+      const roleCache = new Map<string, RoleDetail>()
+
+      const hydratedItems = await Promise.all(
+        assignments.items.map(async (assignment): Promise<HydratedRoleAssignment> => {
+          if ("role" in assignment && assignment.role) {
+            return assignment
+          }
+
+          const cachedRole = roleCache.get(assignment.role_id)
+          if (cachedRole) {
+            return { ...assignment, role: cachedRole }
+          }
+
+          const role = await api.getRole(assignment.role_id)
+          roleCache.set(assignment.role_id, role)
+          return { ...assignment, role }
+        })
+      )
+
+      return {
+        ...assignments,
+        items: hydratedItems,
+      }
+    },
+    enabled: enabled && !!userId && !!organizationId,
     staleTime: 60 * 1000,
     gcTime: 5 * 60 * 1000,
     retry: 2,
   })
 
-  const permissions =
-    data?.items
-      .flatMap((assignment) => (assignment as any).role?.permissions || [])
-      .filter((p): p is Permission => !!p)
-      .map((p) => p.code) || []
+  const permissions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          data?.items.flatMap((assignment) => {
+            const role = "role" in assignment ? assignment.role : null
+            const permissionCodes = (role?.permissions || [])
+              .filter((permission): permission is Permission => !!permission)
+              .map((permission) => permission.code)
+
+            if (role?.code === OWNER_ROLE_CODE) {
+              return [...permissionCodes, ...OWNER_MARKER_PERMISSIONS]
+            }
+
+            return permissionCodes
+          }) || []
+        )
+      ),
+    [data?.items]
+  )
 
   return { data: permissions, isLoading, error }
 }

@@ -184,7 +184,15 @@
   --input: 214.3 31.8% 91.4%;
   --ring: 221.2 83.2% 53.3%;
 
-  --radius: 0.625rem;
+  --radius: 0.5rem;
+  --bf-surface: 0 0% 99%;
+  --bf-surface-subtle: 210 20% 98%;
+  --bf-border-strong: 214 22% 84%;
+  --bf-sidebar: 0 0% 98.5%;
+  --bf-table-header: 210 25% 97%;
+  --bf-control-height-sm: 2rem;
+  --bf-control-height-md: 2.25rem;
+  --bf-control-height-lg: 2.5rem;
 }
 
 /* System Dark Theme fallback when no explicitly controlled .dark class is active */
@@ -250,6 +258,11 @@
   --border: 215 27.9% 16.9%;
   --input: 215 27.9% 16.9%;
   --ring: 224.3 76.3% 48%;
+  --bf-surface: 224 24% 7%;
+  --bf-surface-subtle: 224 20% 10%;
+  --bf-border-strong: 215 18% 24%;
+  --bf-sidebar: 224 24% 6%;
+  --bf-table-header: 224 18% 11%;
 }
 
 /* ==========================================================================
@@ -279,7 +292,7 @@
     font-size: var(--text-base);
     font-weight: 400;
     line-height: 1.5;
-    letter-spacing: -0.006em;
+    letter-spacing: 0;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11", "rlig" 1, "calt" 1;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -291,28 +304,28 @@
     font-size: var(--text-6xl);
     line-height: var(--text-6xl--line-height);
     font-weight: 700;
-    letter-spacing: -0.02em;
+    letter-spacing: 0;
   }
 
   h2 {
     font-size: var(--text-4xl);
     line-height: var(--text-4xl--line-height);
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: 0;
   }
 
   h3 {
     font-size: var(--text-2xl);
     line-height: var(--text-2xl--line-height);
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: 0;
   }
 
   h4 {
     font-size: var(--text-xl);
     line-height: var(--text-xl--line-height);
     font-weight: 600;
-    letter-spacing: -0.008em;
+    letter-spacing: 0;
   }
 
   h5 {
@@ -356,8 +369,7 @@
   }
 
   a:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
+    text-decoration: none;
   }
 
   button,
@@ -411,21 +423,21 @@
     font-size: var(--text-6xl);
     line-height: var(--text-6xl--line-height);
     font-weight: 700;
-    letter-spacing: -0.02em;
+    letter-spacing: 0;
   }
 
   .text-section-title {
     font-size: var(--text-4xl);
     line-height: var(--text-4xl--line-height);
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: 0;
   }
 
   .text-subsection-title {
     font-size: var(--text-2xl);
     line-height: var(--text-2xl--line-height);
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: 0;
   }
 
   .text-body {
@@ -489,7 +501,7 @@
     font-size: var(--text-5xl);
     line-height: var(--text-5xl--line-height);
     font-weight: 700;
-    letter-spacing: -0.02em;
+    letter-spacing: 0;
     font-variant-numeric: tabular-nums;
   }
 
@@ -497,7 +509,7 @@
     font-size: var(--text-3xl);
     line-height: var(--text-3xl--line-height);
     font-weight: 600;
-    letter-spacing: -0.015em;
+    letter-spacing: 0;
     font-variant-numeric: tabular-nums;
   }
 }
@@ -516,6 +528,65 @@
 
 .font-numeric {
   font-variant-numeric: tabular-nums lining-nums;
+}
+
+.bf-workspace {
+  background:
+    linear-gradient(to bottom, hsl(var(--bf-surface-subtle)), hsl(var(--background)) 13rem);
+}
+
+.bf-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.bf-page-header {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-bottom: 1px solid hsl(var(--border));
+  padding-bottom: 1rem;
+}
+
+@media (min-width: 768px) {
+  .bf-page-header {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+}
+
+.bf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid hsl(var(--border));
+  padding-block: 0.75rem;
+}
+
+.bf-section {
+  min-width: 0;
+}
+
+.bf-section-title {
+  font-size: var(--text-lg);
+  line-height: var(--text-lg--line-height);
+  font-weight: 600;
+}
+
+.bf-table-surface {
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+}
+
+.bf-density-compact :where(th, td) {
+  height: 2.5rem;
+  padding-block: 0.5rem;
 }
 
 .glass-panel {

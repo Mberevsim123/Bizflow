@@ -7,9 +7,5 @@ export const metadata: Metadata = {
 }
 
 export default function StockBalancesPage() {
-  return (
-    <div className="container mx-auto py-6">
-      <StockBalanceList />
-    </div>
-  )
+  return <StockBalanceList />
 }

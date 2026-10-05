@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient, } from '@tanstack/react-query';
 import { generateUUID } from '@/lib/utils';
-import { aiApi, type ConversationQueryParams, type FileQueryParams, } from './api';
+import { useOrganizationStore } from '@/stores';
+import { invalidateAgentActionQueries } from './agent-actions';
+import { aiApi, type ApprovalQueryParams, type ConversationQueryParams, type FileQueryParams, } from './api';
 import { AI_QUERY_KEYS } from './constants';
+import type { AgentActionRequest, AgentActionResponse } from './agent-actions';
 import type { AIProvider, IAIConfigCreateRequest, IAIConfigUpdateRequest, IChatRequest, IConversation, IConversationCreateRequest, IConversationUpdateRequest, IKnowledgeBaseCreateRequest, IMessage, IQueryRequest, IToolConfirmationRequest, StreamChunkPayload, } from './types';
 // Constants
 const DEFAULT_CONVERSATION_PAGE_SIZE = 20;
@@ -17,6 +20,11 @@ function invalidateConfigsTree(queryClient: QueryClient) {
         queryKey: ['ai', 'configs'],
     });
 }
+function invalidateControlPolicy(queryClient: QueryClient) {
+    return queryClient.invalidateQueries({
+        queryKey: AI_QUERY_KEYS.controlPolicy(),
+    });
+}
 function invalidateFilesTree(queryClient: QueryClient) {
     return queryClient.invalidateQueries({
         queryKey: ['ai', 'files'],
@@ -25,6 +33,11 @@ function invalidateFilesTree(queryClient: QueryClient) {
 function invalidateKnowledgeBasesTree(queryClient: QueryClient) {
     return queryClient.invalidateQueries({
         queryKey: ['ai', 'knowledge-bases'],
+    });
+}
+function invalidateApprovalsTree(queryClient: QueryClient) {
+    return queryClient.invalidateQueries({
+        queryKey: ['ai', 'approvals'],
     });
 }
 function cacheConversation(queryClient: QueryClient, conversation: IConversation) {
@@ -169,6 +182,12 @@ export function useAIConfigs(params?: {
         queryFn: () => aiApi.getConfigs(params),
     });
 }
+export function useAIControlPolicy() {
+    return useQuery({
+        queryKey: AI_QUERY_KEYS.controlPolicy(),
+        queryFn: () => aiApi.getControlPolicy(),
+    });
+}
 export function useAIUsage(params?: {
     page?: number;
     page_size?: number;
@@ -195,6 +214,12 @@ export function useAITools() {
     return useQuery({
         queryKey: AI_QUERY_KEYS.tools(),
         queryFn: () => aiApi.listTools(),
+    });
+}
+export function useAIApprovals(params?: ApprovalQueryParams) {
+    return useQuery({
+        queryKey: AI_QUERY_KEYS.approvals(params),
+        queryFn: () => aiApi.getApprovals(params),
     });
 }
 export function useAIHealth() {
@@ -285,6 +310,21 @@ export function useSendChat() {
         },
     });
 }
+export function useAgentAction() {
+    const queryClient = useQueryClient();
+    const organizationId = useOrganizationStore((state) => state.currentOrganization?.id ?? null);
+    return useMutation<AgentActionResponse, Error, AgentActionRequest>({
+        mutationFn: (payload) => aiApi.executeAgentAction(payload),
+        onSuccess: async (response, variables) => {
+            const conversation = response.chatResponse.conversation;
+            if (conversation) {
+                cacheConversation(queryClient, conversation);
+            }
+            void invalidateConversationsTree(queryClient);
+            await invalidateAgentActionQueries(queryClient, variables.context, response.result, organizationId);
+        },
+    });
+}
 // File mutations
 export function useUploadFile() {
     const queryClient = useQueryClient();
@@ -367,12 +407,39 @@ export function useDeleteAIConfig() {
         },
     });
 }
+export function useUpdateAIControlPolicy() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: aiApi.updateControlPolicy,
+        onSuccess: () => {
+            void invalidateControlPolicy(queryClient);
+        },
+    });
+}
 // Tool execution
 export function useConfirmTool() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (payload: IToolConfirmationRequest) => aiApi.confirmTool(payload),
         onSuccess: () => {
+            void invalidateConversationsTree(queryClient);
+            void invalidateApprovalsTree(queryClient);
+        },
+    });
+}
+export function useDecideAIApproval() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, approve, reason, }: {
+            id: string;
+            approve: boolean;
+            reason?: string | null;
+        }) => aiApi.decideApproval(id, {
+            approve,
+            reason,
+        }),
+        onSuccess: () => {
+            void invalidateApprovalsTree(queryClient);
             void invalidateConversationsTree(queryClient);
         },
     });

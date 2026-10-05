@@ -8,6 +8,8 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.modules.ai.enums import (
+    ActionRisk,
+    AIApprovalStatus,
     AIFileScope,
     AIProvider,
     ConversationStatus,
@@ -18,12 +20,13 @@ from app.modules.ai.enums import (
     ToolRiskLevel,
 )
 
-_METADATA_FIELD = Field(
-    default=None,
-    validation_alias=AliasChoices("metadata_", "metadata"),
-    serialization_alias="metadata",
-    description="Additional metadata",
-)
+def _metadata_field() -> Any:
+    return Field(
+        default=None,
+        validation_alias=AliasChoices("metadata_", "metadata"),
+        serialization_alias="metadata",
+        description="Additional metadata",
+    )
 
 
 def _strip_required(value: str) -> str:
@@ -72,7 +75,7 @@ class ConversationCreateRequest(BaseModel):
         None,
         description="Conversation context",
     )
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
 
     @field_validator("title", "model")
     @classmethod
@@ -109,7 +112,7 @@ class MessageResponse(BaseModel):
     token_usage: Optional[dict[str, int]] = None
     tool_calls: Optional[List[dict[str, Any]]] = None
     is_summary: bool = False
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -127,7 +130,7 @@ class ConversationResponse(BaseModel):
     model: str
     status: ConversationStatus
     context: Optional[dict[str, Any]] = None
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
     message_count: int = 0
     token_usage_total: int = 0
     last_message_at: Optional[datetime] = None
@@ -164,6 +167,21 @@ class ChatRequest(BaseModel):
         return _strip_optional(value)
 
 
+class ChatToolExecutionResponse(BaseModel):
+    """Lightweight tool execution summary returned from chat turns."""
+
+    id: UUID | str = Field(validation_alias=AliasChoices("id", "tool_call_id"))
+    tool_name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    status: ToolExecutionStatus
+    result: Optional[dict[str, Any]] = None
+    error: Optional[str] = None
+    duration_ms: Optional[int] = None
+    requires_user_confirmation: bool = False
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class ChatResponse(BaseModel):
     """Chat response schema."""
 
@@ -171,7 +189,7 @@ class ChatResponse(BaseModel):
     title: str
     message: MessageResponse
     usage: Optional[AIUsageResponse] = None
-    tool_calls: Optional[List[AIToolCallResponse]] = None
+    tool_calls: Optional[List[ChatToolExecutionResponse]] = None
     rag_sources: Optional[List[dict[str, Any]]] = None
     conversation: Optional[ConversationResponse] = None
 
@@ -198,7 +216,7 @@ class AIFileResponse(BaseModel):
     checksum: str
     processing_status: FileProcessingStatus
     processing_error: Optional[str] = None
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
     created_at: datetime
     updated_at: datetime
 
@@ -290,7 +308,43 @@ class AIConfigResponse(BaseModel):
     max_tokens: int
     temperature: float
     is_active: bool
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+
+class AIControlPolicyUpdateRequest(BaseModel):
+    """Organization-level AI Control Center switches."""
+
+    ai_enabled: Optional[bool] = None
+    analytics_enabled: Optional[bool] = None
+    recommendations_enabled: Optional[bool] = None
+    catalog_actions_enabled: Optional[bool] = None
+    inventory_actions_enabled: Optional[bool] = None
+    purchasing_actions_enabled: Optional[bool] = None
+    finance_actions_enabled: Optional[bool] = None
+    autonomous_actions_enabled: Optional[bool] = None
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class AIControlPolicyResponse(BaseModel):
+    """Current organization AI Control Center policy."""
+
+    id: UUID
+    organization_id: UUID
+    ai_enabled: bool
+    analytics_enabled: bool
+    recommendations_enabled: bool
+    catalog_actions_enabled: bool
+    inventory_actions_enabled: bool
+    purchasing_actions_enabled: bool
+    finance_actions_enabled: bool
+    autonomous_actions_enabled: bool
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
     created_at: datetime
     updated_at: datetime
 
@@ -318,7 +372,7 @@ class AIUsageResponse(BaseModel):
     duration_ms: Optional[int] = None
     success: bool
     error: Optional[str] = None
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -353,7 +407,7 @@ class AIToolCallResponse(BaseModel):
     result: Optional[dict[str, Any]] = None
     error: Optional[str] = None
     duration_ms: Optional[int] = None
-    metadata_: Optional[dict[str, Any]] = _METADATA_FIELD
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
@@ -381,6 +435,49 @@ class ToolConfirmationRequest(BaseModel):
 
     tool_call_id: UUID = Field(..., description="ID of the pending tool call requiring approval")
     confirm: bool = Field(True, description="Whether the user explicitly approves execution")
+
+
+class AIApprovalDecisionRequest(BaseModel):
+    """Approve or reject an AI approval request."""
+
+    approve: bool = Field(True, description="Approve when true, reject when false")
+    reason: Optional[str] = Field(None, max_length=1000, description="Optional rejection or approval note")
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: Optional[str]) -> Optional[str]:
+        return _strip_optional(value)
+
+
+class AIApprovalResponse(BaseModel):
+    """Human approval workflow response."""
+
+    id: UUID
+    organization_id: UUID
+    business_scope_id: UUID
+    tool_call_id: UUID
+    conversation_id: UUID
+    requested_by_user_id: UUID
+    approved_by_user_id: Optional[UUID] = None
+    agent_id: Optional[str] = None
+    agent_version: str
+    request_id: Optional[str] = None
+    proposed_action: str
+    resource_type: Optional[str] = None
+    resource_id: Optional[UUID] = None
+    arguments: dict[str, Any]
+    risk_level: ActionRisk
+    status: AIApprovalStatus
+    result: Optional[dict[str, Any]] = None
+    rejection_reason: Optional[str] = None
+    expires_at: datetime
+    approved_at: Optional[datetime] = None
+    executed_at: Optional[datetime] = None
+    metadata_: Optional[dict[str, Any]] = _metadata_field()
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
 
 class ToolSpecResponse(BaseModel):

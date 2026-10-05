@@ -318,6 +318,53 @@ async def create_reservation(
     )
 
 
+@router.get(
+    "/reservations",
+    response_model=APIResponse[dict],
+    summary="Get stock reservations",
+    dependencies=[Depends(require_permission("inventory.reservation.read"))],
+)
+async def get_reservations(
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    pagination: Annotated[PaginationParams, Depends()],
+    reservation_status: Optional[str] = Query(None, description="Filter by status", alias="status"),
+    warehouse_id: Optional[UUID] = Query(None, description="Filter by warehouse"),
+    product_id: Optional[UUID] = Query(None, description="Filter by product"),
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[dict]:
+    """Get stock reservations with filters."""
+    service = InventoryService(session)
+
+    reservations, total = await service.get_reservations(
+        organization_id=organization_id,
+        limit=pagination.limit,
+        offset=pagination.offset,
+        status=reservation_status,
+        warehouse_id=warehouse_id,
+        product_id=product_id,
+    )
+
+    response_items = [
+        StockReservationResponse.model_validate(reservation)
+        for reservation in reservations
+    ]
+
+    return APIResponse(
+        data={
+            "items": response_items,
+            "total": total,
+            "page": pagination.page,
+            "page_size": pagination.page_size,
+            "pages": (
+                (total + pagination.page_size - 1) // pagination.page_size
+                if total > 0
+                else 1
+            ),
+        },
+        message="Stock reservations retrieved",
+    )
+
+
 @router.post(
     "/reservations/{reservation_id}/fulfill",
     status_code=status.HTTP_200_OK,

@@ -107,9 +107,15 @@ class FakeFileRepository:
         conversation_id: UUID,
         file_id: UUID,
         organization_id: UUID,
+        user_id: UUID,
     ):
         assert self.file_record is not None
         assert organization_id == self.file_record.organization_id
+        if (
+            self.file_record.scope == AIFileScope.USER
+            and self.file_record.user_id != user_id
+        ):
+            raise ForbiddenError("Cannot attach another user's private file")
         return await self.attach_to_conversation(conversation_id, file_id)
 
 
@@ -130,6 +136,7 @@ def build_service(
     service = AIChatService(FakeSession())  # type: ignore[arg-type]
     service._conversation_repo = FakeConversationRepository(conversation)
     service._file_repo = file_repo or FakeFileRepository()
+    service._ai_service._file_repo = service._file_repo
     service._usage_repo = FakeUsageRepository()
     return service
 
@@ -163,6 +170,15 @@ async def test_send_message_denies_private_file_owned_by_another_user(monkeypatc
     file_repo = FakeFileRepository(file_record)
     service = build_service(conversation, file_repo)
     monkeypatch.setattr(service, "_get_provider", lambda *args, **kwargs: FakeProvider())
+
+    class FakeSecurityGateway:
+        def __init__(self, session) -> None:
+            self.session = session
+
+        async def validate_ai_enabled(self, organization_id) -> None:
+            del organization_id
+
+    monkeypatch.setattr("app.modules.ai.chat_service.AISecurityGateway", FakeSecurityGateway)
 
     with pytest.raises(ForbiddenError, match="private file"):
         await service.send_message(

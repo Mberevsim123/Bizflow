@@ -23,8 +23,10 @@ import { useToast } from "@/hooks"
 // ===== Hooks =====
 
 export function useOrganizations(page: number = 1, pageSize: number = 20) {
+  const activeOrgId = useOrganizationStore((state) => state.currentOrganization?.id ?? null)
+
   return useQuery({
-    queryKey: orgKeys.list(page, pageSize),
+    queryKey: orgKeys.list(activeOrgId, page, pageSize),
     queryFn: () => api.getOrganizations(page, pageSize),
     // Don't retry on 403 - it's not going to change
     retry: (failureCount, error: Error & { response?: { status?: number } }) => {
@@ -44,26 +46,41 @@ export function useOrganization(id: string | null) {
   })
 }
 
-export function useBranches(organizationId: string, page: number = 1, pageSize: number = 20) {
+export function useBranches(
+  organizationId: string,
+  page: number = 1,
+  pageSize: number = 20,
+  includeInactive: boolean = false
+) {
   return useQuery({
-    queryKey: orgKeys.branches(organizationId, page, pageSize),
-    queryFn: () => api.getBranches(organizationId, page, pageSize),
+    queryKey: orgKeys.branches(organizationId, page, pageSize, includeInactive),
+    queryFn: () => api.getBranches(organizationId, page, pageSize, includeInactive),
     enabled: Boolean(organizationId),
   })
 }
 
-export function useWarehouses(organizationId: string, page: number = 1, pageSize: number = 20) {
+export function useWarehouses(
+  organizationId: string,
+  page: number = 1,
+  pageSize: number = 20,
+  includeInactive: boolean = false
+) {
   return useQuery({
-    queryKey: orgKeys.warehouses(organizationId, page, pageSize),
-    queryFn: () => api.getWarehouses(organizationId, page, pageSize),
+    queryKey: orgKeys.warehouses(organizationId, page, pageSize, includeInactive),
+    queryFn: () => api.getWarehouses(organizationId, page, pageSize, includeInactive),
     enabled: Boolean(organizationId),
   })
 }
 
-export function useMembers(organizationId: string, page: number = 1, pageSize: number = 20) {
+export function useMembers(
+  organizationId: string,
+  page: number = 1,
+  pageSize: number = 20,
+  includeInactive: boolean = false
+) {
   return useQuery({
-    queryKey: orgKeys.members(organizationId, page, pageSize),
-    queryFn: () => api.getMembers(organizationId, page, pageSize),
+    queryKey: orgKeys.members(organizationId, page, pageSize, includeInactive),
+    queryFn: () => api.getMembers(organizationId, page, pageSize, includeInactive),
     enabled: Boolean(organizationId),
   })
 }

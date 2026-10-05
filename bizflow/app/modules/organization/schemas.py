@@ -327,6 +327,7 @@ class OrganizationResponse(BaseModel):
     settings: dict[str, Any] | None
     subscription_plan: str | None
     subscription_expires_at: datetime | None
+    business_scope_id: UUID
     created_by: UUID | None
     created_at: datetime
     updated_at: datetime

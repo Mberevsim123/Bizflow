@@ -15,11 +15,11 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
+import { EnterpriseSection } from "@/components/shared/enterprise-ui"
 import {
   createVariantSchema,
-  updateVariantSchema,
   type CreateVariantFormValues,
-  type UpdateVariantFormValues,
+  type CreateVariantSubmitValues,
 } from "@/features/catalog/schemas"
 import { useCreateVariant, useUpdateVariant } from "@/features/catalog/hooks"
 import type { ProductVariant } from "@/features/catalog/types"
@@ -33,6 +33,14 @@ interface VariantFormProps {
   onSuccess?: () => void
 }
 
+const optionalNumberValue = (value: number | null | undefined) => value ?? undefined
+const parseOptionalNumber = (value: string) => {
+  if (value === "") return undefined
+
+  const parsed = parseFloat(value)
+  return Number.isNaN(parsed) ? undefined : parsed
+}
+
 export function VariantForm({
   className,
   productId,
@@ -44,18 +52,15 @@ export function VariantForm({
   const updateMutation = useUpdateVariant()
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreateVariantFormValues | UpdateVariantFormValues>({
-    resolver: zodResolver(isEditing ? updateVariantSchema : createVariantSchema),
+  const form = useForm<CreateVariantFormValues, unknown, CreateVariantSubmitValues>({
+    resolver: zodResolver(createVariantSchema),
     defaultValues: {
       sku: initialData?.sku || "",
       name: initialData?.name || "",
       attributes: initialData?.attributes || {},
-      price_adjustment: initialData?.price_adjustment || undefined,
-      cost_price: initialData?.cost_price || undefined,
-      stock_quantity: initialData?.stock_quantity || 0,
-      reserved_quantity: initialData?.reserved_quantity || 0,
-      low_stock_threshold: initialData?.low_stock_threshold || undefined,
-      weight: initialData?.weight || undefined,
+      price_adjustment: optionalNumberValue(initialData?.price_adjustment),
+      cost_price: optionalNumberValue(initialData?.cost_price),
+      weight: optionalNumberValue(initialData?.weight),
       image_url: initialData?.image_url || "",
       is_active: initialData?.is_active !== undefined ? initialData.is_active : true,
       metadata: initialData?.metadata || {},
@@ -68,12 +73,9 @@ export function VariantForm({
         sku: initialData.sku,
         name: initialData.name,
         attributes: initialData.attributes || {},
-        price_adjustment: initialData.price_adjustment || undefined,
-        cost_price: initialData.cost_price || undefined,
-        stock_quantity: initialData.stock_quantity || 0,
-        reserved_quantity: initialData.reserved_quantity || 0,
-        low_stock_threshold: initialData.low_stock_threshold || undefined,
-        weight: initialData.weight || undefined,
+        price_adjustment: optionalNumberValue(initialData.price_adjustment),
+        cost_price: optionalNumberValue(initialData.cost_price),
+        weight: optionalNumberValue(initialData.weight),
         image_url: initialData.image_url || "",
         is_active: initialData.is_active !== undefined ? initialData.is_active : true,
         metadata: initialData.metadata || {},
@@ -81,21 +83,25 @@ export function VariantForm({
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreateVariantFormValues | UpdateVariantFormValues) => {
+  const onSubmit = (data: CreateVariantSubmitValues) => {
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: data as UpdateVariantFormValues },
+        { id: initialData.id, data },
         { onSuccess }
       )
     } else {
-      createMutation.mutate(data as CreateVariantFormValues, { onSuccess })
+      createMutation.mutate(data, { onSuccess })
     }
   }
 
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className={cn("space-y-4", className)}>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <EnterpriseSection
+          title="Variant Identity"
+          description="Define the sellable option name, SKU, and structured variant attributes."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="sku"
@@ -123,9 +129,9 @@ export function VariantForm({
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <FormField
+          <FormField
           control={form.control}
           name="attributes"
           render={({ field }) => (
@@ -153,9 +159,14 @@ export function VariantForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <EnterpriseSection
+          title="Commercial & Physical Profile"
+          description="Set pricing adjustments, cost, weight, imagery, and storefront availability."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="price_adjustment"
@@ -169,7 +180,8 @@ export function VariantForm({
                     placeholder="0.00"
                     disabled={isPending}
                     {...field}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || undefined)}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(parseOptionalNumber(e.target.value))}
                   />
                 </FormControl>
                 <FormMessage />
@@ -190,78 +202,17 @@ export function VariantForm({
                     placeholder="0.00"
                     disabled={isPending}
                     {...field}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || undefined)}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(parseOptionalNumber(e.target.value))}
                   />
                 </FormControl>
                 <FormMessage />
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FormField
-            control={form.control}
-            name="stock_quantity"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Stock Quantity</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    placeholder="0"
-                    disabled={isPending}
-                    {...field}
-                    onChange={(e) => field.onChange(parseInt(e.target.value, 10) || 0)}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name="reserved_quantity"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Reserved Quantity</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    placeholder="0"
-                    disabled={isPending}
-                    {...field}
-                    onChange={(e) => field.onChange(parseInt(e.target.value, 10) || 0)}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FormField
-            control={form.control}
-            name="low_stock_threshold"
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>Low Stock Threshold</FormLabel>
-                <FormControl>
-                  <Input
-                    type="number"
-                    placeholder="0"
-                    disabled={isPending}
-                    {...field}
-                    onChange={(e) => field.onChange(parseInt(e.target.value, 10) || undefined)}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="weight"
@@ -275,16 +226,17 @@ export function VariantForm({
                     placeholder="0"
                     disabled={isPending}
                     {...field}
-                    onChange={(e) => field.onChange(parseFloat(e.target.value) || undefined)}
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(parseOptionalNumber(e.target.value))}
                   />
                 </FormControl>
                 <FormMessage />
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <FormField
+          <FormField
           control={form.control}
           name="image_url"
           render={({ field }) => (
@@ -300,16 +252,16 @@ export function VariantForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        <FormField
+          <FormField
           control={form.control}
           name="is_active"
           render={({ field }) => (
             <FormItem className="flex flex-row items-start gap-3 space-y-0 rounded-md border p-4">
               <FormControl>
                 <Checkbox
-                  checked={field.value}
+                  checked={field.value ?? false}
                   onCheckedChange={field.onChange}
                   disabled={isPending}
                 />
@@ -322,9 +274,10 @@ export function VariantForm({
               </div>
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" onClick={onSuccess} disabled={isPending}>
             Cancel
           </Button>
@@ -334,7 +287,7 @@ export function VariantForm({
         </div>
 
         {(createMutation.isError || updateMutation.isError) && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {createMutation.error?.message ||
               updateMutation.error?.message ||
               "Failed to save variant. Please try again."}

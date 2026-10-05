@@ -3,7 +3,7 @@
 
 import {
   useCallback,
-  useEffect,
+  useMemo,
   useState,
 } from "react";
 
@@ -14,13 +14,17 @@ import {
 
 import {
   BarChart3,
+  Bot,
   Menu,
   MessageSquare,
+  ShieldCheck,
   Settings,
 } from "lucide-react";
 
 import {
   AIChatConsole,
+  AIAgentDirectory,
+  AIApprovalQueue,
   AIConfigManagement,
   AIUsageDashboard,
 } from "@/components/ai";
@@ -41,6 +45,7 @@ import {
   AI_PROVIDERS,
   DEFAULT_AI_PROVIDER,
 } from "@/features/ai/constants";
+import { decodeAIContext } from "@/features/ai/context";
 
 import { cn } from "@/lib/utils";
 
@@ -55,9 +60,19 @@ const TABS = [
     icon: MessageSquare,
   },
   {
+    value: "agents",
+    label: "Agents",
+    icon: Bot,
+  },
+  {
     value: "configs",
     label: "Configs",
     icon: Settings,
+  },
+  {
+    value: "approvals",
+    label: "Approvals",
+    icon: ShieldCheck,
   },
   {
     value: "usage",
@@ -100,6 +115,17 @@ export default function AIPage() {
     searchParams.get(
       "conversation_id"
     ) ?? undefined;
+
+  const initialContext =
+    useMemo(
+      () =>
+        decodeAIContext(
+          searchParams.get(
+            "context"
+          )
+        ),
+      [searchParams]
+    );
 
   const [
     provider,
@@ -179,6 +205,12 @@ export default function AIPage() {
           currentTab
         ) {
           return;
+        }
+
+        if (tab !== "chat") {
+          setMobileChatSidebarOpen(
+            false
+          );
         }
 
         const params =
@@ -268,30 +300,6 @@ export default function AIPage() {
       },
       []
     );
-
-  // ===========================================================================
-  // Mobile workspace behavior
-  // ===========================================================================
-
-  /**
-   * Conversation history only belongs to the Assistant tab.
-   *
-   * Close the mobile drawer when navigating to another AI workspace section.
-   */
-  useEffect(() => {
-    if (
-      currentTab !==
-        "chat" &&
-      mobileChatSidebarOpen
-    ) {
-      setMobileChatSidebarOpen(
-        false
-      );
-    }
-  }, [
-    currentTab,
-    mobileChatSidebarOpen,
-  ]);
 
   // ===========================================================================
   // Render
@@ -452,14 +460,29 @@ export default function AIPage() {
               onConversationChange={
                 handleConversationChange
               }
+              initialContext={
+                initialContext
+              }
             />
           </div>
+        )}
+
+        {currentTab ===
+          "agents" && (
+          <AIAgentDirectory />
         )}
 
         {currentTab ===
           "configs" && (
           <div className="h-full min-h-0 overflow-y-auto overscroll-contain">
             <AIConfigManagement />
+          </div>
+        )}
+
+        {currentTab ===
+          "approvals" && (
+          <div className="h-full min-h-0 overflow-y-auto overscroll-contain">
+            <AIApprovalQueue />
           </div>
         )}
 

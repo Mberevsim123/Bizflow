@@ -86,7 +86,7 @@ async def cache_delete(key: str) -> None:
     logger.debug("cache_delete", key=key)
 
 
-async def cache_delete_pattern(pattern: str) -> None:
+async def cache_delete_pattern(pattern: str) -> int:
     """Delete all keys matching a pattern.
 
     Args:
@@ -98,6 +98,7 @@ async def cache_delete_pattern(pattern: str) -> None:
         await r.delete(key)
         deleted += 1
     logger.debug("cache_delete_pattern", pattern=pattern, count=deleted)
+    return deleted
 
 
 async def cache_exists(key: str) -> bool:

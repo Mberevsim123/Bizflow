@@ -2,17 +2,17 @@
 
 import { z } from "zod"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm, useFieldArray } from "react-hook-form"
+import { useForm, useFieldArray, useWatch } from "react-hook-form"
 import { Save, X, Plus, Trash2 } from "lucide-react"
 import { useCreateCount } from "@/features/inventory/hooks"
 import { createCountSchema } from "@/features/inventory/schemas"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { ProductSelector, VariantSelector, WarehouseSelector } from "./entity-selectors"
 
 // z.input (not z.infer/z.output): zodResolver types the form around the
 // pre-parse shape, where defaulted fields (count_type, items[].system_quantity)
@@ -46,6 +46,7 @@ export function CountForm({ className, onSuccess, onCancel }: CountFormProps) {
     control: form.control,
     name: "items",
   })
+  const watchedItems = useWatch({ control: form.control, name: "items" }) || []
 
   const isLoading = createCount.isPending
 
@@ -78,24 +79,19 @@ export function CountForm({ className, onSuccess, onCancel }: CountFormProps) {
   }
 
   return (
-    <Card className={cn("max-w-3xl", className)}>
-      <CardHeader>
-        <CardTitle>Create Inventory Count</CardTitle>
-        <CardDescription>Schedule a new inventory counting cycle</CardDescription>
-      </CardHeader>
-
+    <div className={cn("max-w-3xl", className)}>
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <CardContent className="space-y-6">
+          <div className="space-y-6">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
                 name="warehouse_id"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Warehouse ID *</FormLabel>
+                    <FormLabel>Warehouse *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Enter warehouse UUID" {...field} value={field.value ?? ""} />
+                      <WarehouseSelector value={field.value} onChange={(value) => field.onChange(value || "")} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -170,16 +166,40 @@ export function CountForm({ className, onSuccess, onCancel }: CountFormProps) {
 
               <div className="space-y-4">
                 {fields.map((field, index) => (
-                  <div key={field.id} className="relative rounded-md border p-4">
+                  <div key={field.id} className="relative rounded-lg border bg-muted/10 p-4">
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         control={form.control}
                         name={`items.${index}.product_id`}
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Product ID *</FormLabel>
+                            <FormLabel>Product *</FormLabel>
                             <FormControl>
-                              <Input placeholder="Product UUID" {...field} value={field.value ?? ""} />
+                              <ProductSelector
+                                value={field.value}
+                                onChange={(value) => {
+                                  field.onChange(value || "")
+                                  form.setValue(`items.${index}.variant_id`, null)
+                                }}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`items.${index}.variant_id`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Variant</FormLabel>
+                            <FormControl>
+                              <VariantSelector
+                                productId={watchedItems[index]?.product_id}
+                                value={field.value}
+                                onChange={field.onChange}
+                              />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -205,6 +225,20 @@ export function CountForm({ className, onSuccess, onCancel }: CountFormProps) {
                           </FormItem>
                         )}
                       />
+
+                      <FormField
+                        control={form.control}
+                        name={`items.${index}.notes`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Notes</FormLabel>
+                            <FormControl>
+                              <Input placeholder="Optional item notes" {...field} value={field.value ?? ""} />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                     </div>
 
                     <Button
@@ -221,9 +255,9 @@ export function CountForm({ className, onSuccess, onCancel }: CountFormProps) {
                 ))}
               </div>
             </div>
-          </CardContent>
+          </div>
 
-          <CardFooter className="flex justify-between border-t px-6 py-4">
+          <div className="mt-6 flex justify-between border-t pt-4">
             <Button type="button" variant="outline" onClick={onCancel} disabled={isLoading}>
               <X className="mr-2 h-4 w-4" />
               Cancel
@@ -232,9 +266,9 @@ export function CountForm({ className, onSuccess, onCancel }: CountFormProps) {
               <Save className="mr-2 h-4 w-4" />
               {isLoading ? "Creating..." : "Create Count"}
             </Button>
-          </CardFooter>
+          </div>
         </form>
       </Form>
-    </Card>
+    </div>
   )
 }

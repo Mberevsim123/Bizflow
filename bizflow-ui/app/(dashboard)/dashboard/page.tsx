@@ -1,7 +1,8 @@
 "use client"
 
 import { cn } from "@/lib/utils"
-import { useAuthStore } from "@/stores"
+import { useAuthStore, useOrganizationStore } from "@/stores"
+import { CustomerDashboard } from "@/components/customer/customer-dashboard"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
@@ -17,6 +18,11 @@ import {
 
 export default function DashboardPage() {
   const { user } = useAuthStore()
+  const { contextMode, currentOrganization } = useOrganizationStore()
+
+  if (contextMode === "personal" || !currentOrganization) {
+    return <CustomerDashboard />
+  }
 
   const stats = [
     {
@@ -69,7 +75,7 @@ export default function DashboardPage() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
         <p className="text-muted-foreground">
-          Welcome back, {user?.full_name || user?.email || "User"}! Here's your business overview.
+          Welcome back, {user?.full_name || user?.email || "User"}! Here is your business overview.
         </p>
       </div>
 

@@ -3,11 +3,23 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { DollarSign, Edit, Trash2, MoreHorizontal, Star } from "lucide-react"
+import { DollarSign, Edit, Eye, MoreHorizontal, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  EnterpriseEmptyState,
+  EnterpriseErrorState,
+  EnterpriseStatusBadge,
+  EnterpriseTableSurface,
+} from "@/components/shared/enterprise-ui"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,7 +38,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { usePriceLists, useDeletePriceList } from "@/features/catalog/hooks"
 import { CATALOG_ROUTES } from "@/features/catalog/constants"
-import { cn, formatDate } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 
 interface PriceListListProps {
   organizationId: string
@@ -40,7 +52,7 @@ export function PriceListList({ organizationId, className }: PriceListListProps)
   const pageSize = 10
   const includeInactive = true
 
-  const { data, isLoading, isError } = usePriceLists(organizationId, page, pageSize, includeInactive)
+  const { data, isLoading, isError, refetch } = usePriceLists(organizationId, page, pageSize, includeInactive)
   const deleteMutation = useDeletePriceList()
 
   const priceLists = data?.items || []
@@ -57,121 +69,110 @@ export function PriceListList({ organizationId, className }: PriceListListProps)
   if (isLoading) {
     return (
       <div className={cn("space-y-4", className)}>
-        {Array.from({ length: 3 }).map((_, i) => (
-          <Skeleton key={i} className="h-20 w-full" />
-        ))}
+        <Skeleton className="h-80 w-full" />
       </div>
     )
   }
 
   if (isError) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Failed to load price lists. Please try again.
-      </div>
-    )
+    return <EnterpriseErrorState title="Failed to load price lists" onRetry={() => refetch()} />
   }
 
   if (priceLists.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">
-        <DollarSign className="h-8 w-8 text-muted-foreground/50" />
-        <h4 className="mt-2 text-sm font-medium">No price lists</h4>
-        <p className="text-xs text-muted-foreground">Create your first price list</p>
-        <Button className="mt-4" asChild>
-          <Link href={CATALOG_ROUTES.PRICE_LIST_CREATE}>Create Price List</Link>
-        </Button>
-      </div>
+      <EnterpriseEmptyState
+        icon={DollarSign}
+        title="No price lists"
+        description="Create the first price list for this catalog."
+        action={
+          <Button asChild>
+            <Link href={CATALOG_ROUTES.PRICE_LIST_CREATE}>Create Price List</Link>
+          </Button>
+        }
+      />
     )
   }
 
   return (
     <div className={cn("space-y-4", className)}>
-      {priceLists.map((priceList) => (
-        <Card
-          key={priceList.id}
-          className="cursor-pointer transition-shadow hover:shadow-md"
-          onClick={() => router.push(CATALOG_ROUTES.PRICE_LIST_DETAIL(priceList.id))}
-        >
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                  <DollarSign className="h-5 w-5 text-primary" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="font-medium">{priceList.name}</p>
-                    {priceList.is_default && (
-                      <Badge variant="outline" className="text-xs">
-                        <Star className="mr-1 h-3 w-3" />
-                        Default
-                      </Badge>
-                    )}
-                    {!priceList.is_active && (
-                      <Badge variant="secondary" className="text-xs">
-                        Inactive
-                      </Badge>
-                    )}
+      <EnterpriseTableSurface>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Price List</TableHead>
+              <TableHead>Currency</TableHead>
+              <TableHead>Tax</TableHead>
+              <TableHead>Default</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {priceLists.map((priceList) => (
+              <TableRow
+                key={priceList.id}
+                className="cursor-pointer"
+                onClick={() => router.push(CATALOG_ROUTES.PRICE_LIST_DETAIL(priceList.id))}
+              >
+                <TableCell>
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">{priceList.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{priceList.description || priceList.slug}</p>
                   </div>
-                  <p className="text-sm text-muted-foreground">
-                    {priceList.currency} • {priceList.tax_inclusive ? "Tax Inclusive" : "Tax Exclusive"}
-                  </p>
-                  {priceList.description && (
-                    <p className="text-xs text-muted-foreground/70">{priceList.description}</p>
+                </TableCell>
+                <TableCell className="font-medium">{priceList.currency}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  {priceList.tax_inclusive ? "Tax Inclusive" : "Tax Exclusive"}
+                </TableCell>
+                <TableCell>
+                  {priceList.is_default ? (
+                    <EnterpriseStatusBadge status="confirmed" label="Default" />
+                  ) : (
+                    <span className="text-sm text-muted-foreground">No</span>
                   )}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge variant={priceList.is_active ? "success" : "secondary"}>
-                  {priceList.is_active ? "Active" : "Inactive"}
-                </Badge>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                    <Button variant="ghost" size="icon">
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        router.push(CATALOG_ROUTES.PRICE_LIST_DETAIL(priceList.id))
-                      }}
-                    >
-                      <DollarSign className="mr-2 h-4 w-4" />
-                      Details
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        router.push(`${CATALOG_ROUTES.PRICE_LIST_DETAIL(priceList.id)}/edit`)
-                      }}
-                    >
-                      <Edit className="mr-2 h-4 w-4" />
-                      Edit
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className="text-destructive"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setDeleteId(priceList.id)
-                      }}
-                      disabled={priceList.is_default}
-                    >
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      Delete
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+                </TableCell>
+                <TableCell>
+                  <EnterpriseStatusBadge status={priceList.is_active ? "active" : "inactive"} label={priceList.is_active ? "Active" : "Inactive"} />
+                </TableCell>
+                <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" aria-label={`Actions for ${priceList.name}`}>
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => router.push(CATALOG_ROUTES.PRICE_LIST_DETAIL(priceList.id))}>
+                        <Eye className="mr-2 h-4 w-4" />
+                        View Details
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => router.push(CATALOG_ROUTES.PRICE_LIST_EDIT(priceList.id))}>
+                        <Edit className="mr-2 h-4 w-4" />
+                        Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        className="text-destructive"
+                        onClick={() => setDeleteId(priceList.id)}
+                        disabled={priceList.is_default}
+                      >
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </EnterpriseTableSurface>
 
       {totalPages > 1 && (
-        <div className="flex justify-center gap-2">
+        <div className="flex items-center justify-between gap-2 border-t pt-3">
+          <span className="text-sm text-muted-foreground">
+            Page {page} of {totalPages}
+          </span>
+          <div className="flex gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -180,9 +181,6 @@ export function PriceListList({ organizationId, className }: PriceListListProps)
           >
             Previous
           </Button>
-          <span className="flex items-center text-sm text-muted-foreground">
-            Page {page} of {totalPages}
-          </span>
           <Button
             variant="outline"
             size="sm"
@@ -191,6 +189,7 @@ export function PriceListList({ organizationId, className }: PriceListListProps)
           >
             Next
           </Button>
+          </div>
         </div>
       )}
 

@@ -79,7 +79,6 @@ class CategoryUpdateRequest(SlugMixin):
     is_active: Optional[bool] = Field(None, description="Whether the category is active")
     metadata: Optional[dict] = Field(None, description="Additional metadata")
 
-
 class CategoryResponse(BaseModel):
     """Category response schema."""
 
@@ -124,6 +123,14 @@ class ProductCreateRequest(SlugMixin):
     description: Optional[str] = Field(None, max_length=5000, description="Product description")
     short_description: Optional[str] = Field(None, max_length=500, description="Short description")
     barcode: Optional[str] = Field(None, max_length=50, description="Barcode/UPC/EAN")
+    product_type: str = Field("physical", max_length=30, description="Catalog product type")
+    brand: Optional[str] = Field(None, max_length=120, description="Brand name")
+    manufacturer: Optional[str] = Field(None, max_length=120, description="Manufacturer name")
+    manufacturer_part_number: Optional[str] = Field(None, max_length=100, description="Manufacturer part number")
+    gtin: Optional[str] = Field(None, min_length=8, max_length=14, description="Global Trade Item Number")
+    hs_code: Optional[str] = Field(None, max_length=20, description="Harmonized System customs code")
+    country_of_origin: Optional[str] = Field(None, min_length=2, max_length=2, description="ISO country of origin")
+    external_reference: Optional[str] = Field(None, max_length=100, description="External ERP/PIM reference")
     status: ProductStatus = Field(ProductStatus.DRAFT, description="Product status")
     unit: Optional[str] = Field(None, max_length=20, description="Unit of measurement")
     weight: Optional[Decimal] = Field(None, description="Product weight")
@@ -137,6 +144,37 @@ class ProductCreateRequest(SlugMixin):
     max_stock_level: Optional[int] = Field(None, ge=0, description="Maximum stock level")
     reorder_point: Optional[int] = Field(None, ge=0, description="Reorder point")
     metadata: Optional[dict] = Field(None, description="Additional metadata")
+
+    @field_validator(
+        "brand",
+        "manufacturer",
+        "manufacturer_part_number",
+        "gtin",
+        "hs_code",
+        "country_of_origin",
+        "external_reference",
+        mode="before",
+    )
+    @classmethod
+    def empty_string_to_none(cls, value: Optional[str]) -> Optional[str]:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+    @field_validator("product_type")
+    @classmethod
+    def validate_product_type(cls, value: str) -> str:
+        product_type = value.strip().lower()
+        allowed = {"physical", "service", "digital", "bundle", "component"}
+        if product_type not in allowed:
+            raise ValueError("product_type must be one of: physical, service, digital, bundle, component")
+        return product_type
+
+    @field_validator("country_of_origin")
+    @classmethod
+    def validate_country_of_origin(cls, value: Optional[str]) -> Optional[str]:
+        return value.upper() if value else None
 
     @field_validator("sku")
     @classmethod
@@ -171,6 +209,14 @@ class ProductUpdateRequest(SlugMixin):
     description: Optional[str] = Field(None, max_length=5000, description="Product description")
     short_description: Optional[str] = Field(None, max_length=500, description="Short description")
     barcode: Optional[str] = Field(None, max_length=50, description="Barcode/UPC/EAN")
+    product_type: Optional[str] = Field(None, max_length=30, description="Catalog product type")
+    brand: Optional[str] = Field(None, max_length=120, description="Brand name")
+    manufacturer: Optional[str] = Field(None, max_length=120, description="Manufacturer name")
+    manufacturer_part_number: Optional[str] = Field(None, max_length=100, description="Manufacturer part number")
+    gtin: Optional[str] = Field(None, min_length=8, max_length=14, description="Global Trade Item Number")
+    hs_code: Optional[str] = Field(None, max_length=20, description="Harmonized System customs code")
+    country_of_origin: Optional[str] = Field(None, min_length=2, max_length=2, description="ISO country of origin")
+    external_reference: Optional[str] = Field(None, max_length=100, description="External ERP/PIM reference")
     status: Optional[ProductStatus] = Field(None, description="Product status")
     unit: Optional[str] = Field(None, max_length=20, description="Unit of measurement")
     weight: Optional[Decimal] = Field(None, description="Product weight")
@@ -185,6 +231,39 @@ class ProductUpdateRequest(SlugMixin):
     reorder_point: Optional[int] = Field(None, ge=0, description="Reorder point")
     metadata: Optional[dict] = Field(None, description="Additional metadata")
 
+    @field_validator(
+        "brand",
+        "manufacturer",
+        "manufacturer_part_number",
+        "gtin",
+        "hs_code",
+        "country_of_origin",
+        "external_reference",
+        mode="before",
+    )
+    @classmethod
+    def empty_string_to_none(cls, value: Optional[str]) -> Optional[str]:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+    @field_validator("product_type")
+    @classmethod
+    def validate_product_type(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        product_type = value.strip().lower()
+        allowed = {"physical", "service", "digital", "bundle", "component"}
+        if product_type not in allowed:
+            raise ValueError("product_type must be one of: physical, service, digital, bundle, component")
+        return product_type
+
+    @field_validator("country_of_origin")
+    @classmethod
+    def validate_country_of_origin(cls, value: Optional[str]) -> Optional[str]:
+        return value.upper() if value else None
+
 
 class ProductResponse(BaseModel):
     """Product response schema."""
@@ -194,10 +273,18 @@ class ProductResponse(BaseModel):
     category_id: Optional[UUID]
     sku: str
     barcode: Optional[str]
+    product_type: str
     name: str
     slug: str
     description: Optional[str]
     short_description: Optional[str]
+    brand: Optional[str]
+    manufacturer: Optional[str]
+    manufacturer_part_number: Optional[str]
+    gtin: Optional[str]
+    hs_code: Optional[str]
+    country_of_origin: Optional[str]
+    external_reference: Optional[str]
     status: ProductStatus
     unit: Optional[str]
     weight: Optional[Decimal]
@@ -210,6 +297,8 @@ class ProductResponse(BaseModel):
     min_stock_level: Optional[int]
     max_stock_level: Optional[int]
     reorder_point: Optional[int]
+    published_at: Optional[datetime]
+    discontinued_at: Optional[datetime]
     metadata: Optional[dict] = Field(
         None,
         validation_alias="metadata_",
@@ -239,9 +328,6 @@ class ProductVariantCreateRequest(BaseModel):
     attributes: dict = Field(..., description="Variant attributes")
     price_adjustment: Optional[Decimal] = Field(None, description="Price adjustment")
     cost_price: Optional[Decimal] = Field(None, description="Cost price")
-    stock_quantity: int = Field(0, ge=0, description="Initial stock quantity")
-    reserved_quantity: int = Field(0, ge=0, description="Reserved stock quantity")
-    low_stock_threshold: Optional[int] = Field(None, ge=0, description="Low stock threshold")
     weight: Optional[Decimal] = Field(None, description="Variant weight")
     image_url: Optional[str] = Field(None, max_length=512, description="Image URL")
     is_active: bool = Field(True, description="Whether the variant is active")
@@ -262,9 +348,6 @@ class ProductVariantUpdateRequest(BaseModel):
     attributes: Optional[dict] = Field(None, description="Variant attributes")
     price_adjustment: Optional[Decimal] = Field(None, description="Price adjustment")
     cost_price: Optional[Decimal] = Field(None, description="Cost price")
-    stock_quantity: Optional[int] = Field(None, ge=0, description="Stock quantity")
-    reserved_quantity: Optional[int] = Field(None, ge=0, description="Reserved stock quantity")
-    low_stock_threshold: Optional[int] = Field(None, ge=0, description="Low stock threshold")
     weight: Optional[Decimal] = Field(None, description="Variant weight")
     image_url: Optional[str] = Field(None, max_length=512, description="Image URL")
     is_active: Optional[bool] = Field(None, description="Whether the variant is active")
@@ -282,9 +365,6 @@ class ProductVariantResponse(BaseModel):
     attributes: dict
     price_adjustment: Optional[Decimal]
     cost_price: Optional[Decimal]
-    stock_quantity: int
-    reserved_quantity: int
-    low_stock_threshold: Optional[int]
     weight: Optional[Decimal]
     image_url: Optional[str]
     is_active: bool
@@ -398,6 +478,7 @@ class PriceListResponse(BaseModel):
     valid_from: Optional[datetime]
     valid_to: Optional[datetime]
     is_active: bool
+    entry_count: int = 0
     metadata: Optional[dict] = Field(
         None,
         validation_alias="metadata_",
@@ -448,7 +529,10 @@ class PriceListEntryResponse(BaseModel):
     id: UUID
     price_list_id: UUID
     product_id: UUID
+    product_name: Optional[str] = None
+    product_sku: Optional[str] = None
     variant_id: Optional[UUID]
+    variant_name: Optional[str] = None
     price: Decimal
     compare_at_price: Optional[Decimal]
     cost_price: Optional[Decimal]
@@ -466,6 +550,12 @@ class PriceListEntryResponse(BaseModel):
     model_config = {"from_attributes": True, "populate_by_name": True}
 
 
+class PriceListDetailResponse(PriceListResponse):
+    """Price list detail response with compact entry summaries."""
+
+    entries: list[PriceListEntryResponse] = Field(default_factory=list)
+
+
 class ProductPriceResponse(BaseModel):
     """Product price response schema."""
 
@@ -473,6 +563,7 @@ class ProductPriceResponse(BaseModel):
     variant_id: Optional[UUID] = None
     price: Decimal
     compare_at_price: Optional[Decimal] = None
+    cost_price: Optional[Decimal] = None
     currency: str
     tax_inclusive: bool
     price_list_id: UUID

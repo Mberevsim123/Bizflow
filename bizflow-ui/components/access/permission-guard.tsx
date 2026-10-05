@@ -2,6 +2,9 @@
 
 import { ReactNode } from "react"
 import { useAuthStore } from "@/stores"
+import { usePermissionStore } from "@/stores/permission.store"
+
+const OWNER_MARKER_PERMISSIONS = ["organization.tenant.manage", "org.organization.delete"]
 
 interface PermissionGuardProps {
   children: ReactNode
@@ -21,19 +24,28 @@ export function PermissionGuard({
   fallback = null,
   requireAll = false,
 }: PermissionGuardProps) {
-  const hasPermission = useAuthStore((state) => state.hasPermission)
-  const isLoading = useAuthStore((state) => state.isLoading)
+  const authHasPermission = useAuthStore((state) => state.hasPermission)
+  const isAuthLoading = useAuthStore((state) => state.isLoading)
+  const storedHasPermission = usePermissionStore((state) => state.hasPermission)
+  const isPermissionLoading = usePermissionStore((state) => state.isLoading)
 
   // Guard against checking permissions before store rehydrates or authenticates
-  if (isLoading) {
+  if (isAuthLoading || isPermissionLoading) {
     return null
   }
 
   const permissionsToCheck = Array.isArray(permission) ? permission : [permission]
+  const hasOwnerAuthority = OWNER_MARKER_PERMISSIONS.some(
+    (perm) => authHasPermission(perm) || storedHasPermission(perm)
+  )
+  const hasEffectivePermission = (perm: string) =>
+    authHasPermission(perm) ||
+    storedHasPermission(perm) ||
+    hasOwnerAuthority
 
   const hasAccess = requireAll
-    ? permissionsToCheck.every((perm) => hasPermission(perm))
-    : permissionsToCheck.some((perm) => hasPermission(perm))
+    ? permissionsToCheck.every(hasEffectivePermission)
+    : permissionsToCheck.some(hasEffectivePermission)
 
   if (!hasAccess) {
     return <>{fallback}</>

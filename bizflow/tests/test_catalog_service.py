@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -9,7 +11,13 @@ from app.modules.identity import models as identity_models  # noqa: F401
 from app.modules.organization import models as organization_models  # noqa: F401
 from app.core.exceptions import ResourceNotFoundError, TenantIsolationError, ValidationError
 from app.modules.catalog.models import Category, PriceList, ProductVariant
+from app.modules.catalog.schemas import (
+    PriceListDetailResponse,
+    PriceListEntryResponse,
+    ProductPriceResponse,
+)
 from app.modules.catalog.service import CatalogService
+from app.common.enums import ProductStatus
 
 
 class FakeSession:
@@ -64,6 +72,12 @@ class FakeProductRepository:
         return None
 
     async def get_by_slug(self, organization_id: UUID, slug: str):
+        return None
+
+    async def get_by_gtin(self, organization_id: UUID, gtin: str):
+        return None
+
+    async def get_by_external_reference(self, organization_id: UUID, external_reference: str):
         return None
 
 
@@ -137,6 +151,91 @@ def test_model_factories_generate_slugs_and_scope_variants() -> None:
     assert variant.sku == "BLUE-XL"
 
 
+def test_price_list_entry_response_maps_product_identity_and_nullable_amounts() -> None:
+    product_id = uuid4()
+    now = datetime.now(timezone.utc)
+    entry = SimpleNamespace(
+        id=uuid4(),
+        price_list_id=uuid4(),
+        product_id=product_id,
+        product_name="HP EliteBook 840 G8 Laptop",
+        product_sku="ELEC-LAP-HP840G8-001",
+        variant_id=None,
+        variant_name=None,
+        price=Decimal("500000.00"),
+        compare_at_price=None,
+        cost_price=None,
+        min_quantity=1,
+        max_quantity=None,
+        is_active=True,
+        metadata_=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    response = PriceListEntryResponse.model_validate(entry)
+
+    assert response.product_name == "HP EliteBook 840 G8 Laptop"
+    assert response.product_sku == "ELEC-LAP-HP840G8-001"
+    assert response.variant_name is None
+    assert response.price == Decimal("500000.00")
+    assert response.compare_at_price is None
+    assert response.cost_price is None
+    assert response.max_quantity is None
+    assert response.is_active is True
+
+
+def test_price_list_detail_response_exposes_entry_count_entries_and_nullable_valid_to() -> None:
+    now = datetime.now(timezone.utc)
+    created = PriceList.create(
+        organization_id=uuid4(),
+        name="Standard Retail Price",
+        slug="standard-retail-ngn",
+        currency="NGN",
+        is_default=True,
+        tax_inclusive=False,
+        valid_to=None,
+    )
+    created.id = uuid4()
+    created.is_active = True
+    created.created_at = now
+    created.updated_at = now
+    created.entries = []
+
+    response = PriceListDetailResponse.model_validate(created)
+
+    assert response.currency == "NGN"
+    assert response.is_default is True
+    assert response.tax_inclusive is False
+    assert response.valid_to is None
+    assert response.entry_count == 0
+    assert response.entries == []
+
+
+def test_product_price_response_preserves_decimal_strings_and_cost_price() -> None:
+    response = ProductPriceResponse(
+        product_id=uuid4(),
+        variant_id=None,
+        price=Decimal("500000.00"),
+        compare_at_price=Decimal("550000.00"),
+        cost_price=Decimal("420000.00"),
+        currency="NGN",
+        tax_inclusive=False,
+        price_list_id=uuid4(),
+        price_list_name="Standard Retail Price",
+        min_quantity=1,
+        max_quantity=None,
+    )
+
+    dumped = response.model_dump(mode="json")
+
+    assert dumped["price"] == "500000.00"
+    assert dumped["compare_at_price"] == "550000.00"
+    assert dumped["cost_price"] == "420000.00"
+    assert dumped["currency"] == "NGN"
+    assert dumped["max_quantity"] is None
+
+
 @pytest.mark.asyncio
 async def test_create_category_rejects_mismatched_body_organization() -> None:
     service = build_service()
@@ -188,7 +287,24 @@ async def test_create_product_requires_category_in_same_tenant() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_variant_rejects_over_reserved_stock() -> None:
+async def test_create_product_publishes_active_lifecycle_timestamp() -> None:
+    organization_id = uuid4()
+    service = build_service()
+    service._product_repo = FakeProductRepository()
+
+    product = await service.create_product(
+        organization_id=organization_id,
+        sku="abc",
+        name="Widget",
+        status=ProductStatus.ACTIVE,
+    )
+
+    assert product.status == ProductStatus.ACTIVE
+    assert product.published_at is not None
+
+
+@pytest.mark.asyncio
+async def test_create_variant_does_not_accept_inventory_quantities() -> None:
     organization_id = uuid4()
     product_id = uuid4()
     service = build_service()
@@ -197,16 +313,16 @@ async def test_create_variant_rejects_over_reserved_stock() -> None:
     )
     service._variant_repo = FakeVariantRepository()
 
-    with pytest.raises(ValidationError, match="Reserved quantity"):
-        await service.create_variant(
-            organization_id=organization_id,
-            product_id=product_id,
-            sku="variant-1",
-            name="Variant",
-            attributes={"size": "M"},
-            stock_quantity=1,
-            reserved_quantity=2,
-        )
+    variant = await service.create_variant(
+        organization_id=organization_id,
+        product_id=product_id,
+        sku="variant-1",
+        name="Variant",
+        attributes={"size": "M"},
+    )
+
+    assert not hasattr(variant, "stock_quantity")
+    assert not hasattr(variant, "reserved_quantity")
 
 
 @pytest.mark.asyncio

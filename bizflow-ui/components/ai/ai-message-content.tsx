@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
 import { Check, Copy } from 'lucide-react';
@@ -73,54 +74,54 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
   // Custom component definitions for ReactMarkdown mapping.
   // Body copy is regular weight — bold is reserved for `strong` and headings
   // only, so emphasis in the model's response actually reads as emphasis.
-  const components = useMemo(() => ({
-    p: ({ children }: any) => (
+  const components = useMemo<Components>(() => ({
+    p: ({ children }) => (
       <p className="mb-3.5 text-[15px] font-normal leading-7 text-foreground last:mb-0">
         {children}
       </p>
     ),
 
-    strong: ({ children }: any) => (
+    strong: ({ children }) => (
       <strong className="font-semibold text-foreground">{children}</strong>
     ),
 
-    em: ({ children }: any) => (
+    em: ({ children }) => (
       <em className="italic text-foreground">{children}</em>
     ),
 
-    h1: ({ children }: any) => (
+    h1: ({ children }) => (
       <h1 className="mb-3 mt-6 text-[17px] font-semibold leading-snug text-foreground first:mt-0">
         {children}
       </h1>
     ),
 
-    h2: ({ children }: any) => (
+    h2: ({ children }) => (
       <h2 className="mb-2.5 mt-5 text-[15px] font-semibold leading-snug text-foreground first:mt-0">
         {children}
       </h2>
     ),
 
-    h3: ({ children }: any) => (
+    h3: ({ children }) => (
       <h3 className="mb-2 mt-4 text-[13px] font-semibold leading-snug text-foreground first:mt-0">
         {children}
       </h3>
     ),
 
-    ol: ({ children }: any) => (
+    ol: ({ children }) => (
       <ol className="mb-3.5 list-outside list-decimal space-y-1.5 pl-5 text-[15px] font-normal leading-7 text-foreground last:mb-0">
         {children}
       </ol>
     ),
 
-    ul: ({ children }: any) => (
+    ul: ({ children }) => (
       <ul className="mb-3.5 list-outside list-disc space-y-1.5 pl-5 text-[15px] font-normal leading-7 text-foreground last:mb-0">
         {children}
       </ul>
     ),
 
-    li: ({ children }: any) => <li className="pl-0.5">{children}</li>,
+    li: ({ children }) => <li className="pl-0.5">{children}</li>,
 
-    table: ({ children }: any) => (
+    table: ({ children }) => (
       <div className="my-4 w-full overflow-x-auto rounded-lg border border-border">
         <table className="w-full border-collapse text-left text-[13px]">
           {children}
@@ -128,25 +129,25 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
       </div>
     ),
 
-    thead: ({ children }: any) => (
+    thead: ({ children }) => (
       <thead className="border-b border-border bg-muted/60 text-foreground">
         {children}
       </thead>
     ),
 
-    tbody: ({ children }: any) => (
+    tbody: ({ children }) => (
       <tbody className="divide-y divide-border/70">{children}</tbody>
     ),
 
-    tr: ({ children }: any) => (
+    tr: ({ children }) => (
       <tr className="transition-colors hover:bg-muted/30">{children}</tr>
     ),
 
-    th: ({ children }: any) => (
+    th: ({ children }) => (
       <th className="px-3.5 py-2.5 font-medium text-foreground">{children}</th>
     ),
 
-    td: ({ children }: any) => (
+    td: ({ children }) => (
       <td className="px-3.5 py-2.5 font-normal text-foreground/90">
         {children}
       </td>
@@ -154,13 +155,13 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
 
     hr: () => <hr className="my-5 border-border/70" />,
 
-    blockquote: ({ children }: any) => (
+    blockquote: ({ children }) => (
       <blockquote className="my-3.5 rounded-r-sm border-l-2 border-primary/60 bg-muted/20 py-1.5 pl-4 text-[15px] font-normal leading-7 text-muted-foreground">
         {children}
       </blockquote>
     ),
 
-    a: ({ href, children }: any) => (
+    a: ({ href, children }) => (
       <a
         href={href}
         target="_blank"
@@ -171,7 +172,7 @@ export const AIMessageContent: React.FC<AIMessageContentProps> = React.memo(({
       </a>
     ),
 
-    code: ({ className, children, ...props }: any) => {
+    code: ({ className, children, ...props }) => {
       const match = /language-(\w+)/.exec(className || '');
       const codeString = String(children).replace(/\n$/, '');
       const isInline = !match && !codeString.includes('\n');

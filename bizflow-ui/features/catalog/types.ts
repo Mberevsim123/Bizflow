@@ -25,12 +25,21 @@ export interface Product {
   id: string
   organization_id: string
   category_id: string | null
+  category?: Category | null
   sku: string
   barcode: string | null
+  product_type: ProductType
   name: string
   slug: string
   description: string | null
   short_description: string | null
+  brand: string | null
+  manufacturer: string | null
+  manufacturer_part_number: string | null
+  gtin: string | null
+  hs_code: string | null
+  country_of_origin: string | null
+  external_reference: string | null
   status: ProductStatus
   unit: string | null
   weight: number | null
@@ -43,6 +52,8 @@ export interface Product {
   min_stock_level: number | null
   max_stock_level: number | null
   reorder_point: number | null
+  published_at: string | null
+  discontinued_at: string | null
   metadata: Record<string, unknown> | null
   created_at: string
   updated_at: string
@@ -57,19 +68,18 @@ export interface ProductDetail extends Product {
 }
 
 export type ProductStatus = "draft" | "active" | "inactive" | "discontinued"
+export type ProductType = "physical" | "service" | "digital" | "bundle" | "component"
 
 // ===== Product Variant Types =====
 export interface ProductVariant {
   id: string
+  organization_id: string
   product_id: string
   sku: string
   name: string
   attributes: Record<string, string>
   price_adjustment: number | null
   cost_price: number | null
-  stock_quantity: number
-  reserved_quantity: number
-  low_stock_threshold: number | null
   weight: number | null
   image_url: string | null
   is_active: boolean
@@ -92,6 +102,8 @@ export interface ProductImage {
 }
 
 // ===== Price List Types =====
+export type DecimalValue = string | number
+
 export interface PriceList {
   id: string
   organization_id: string
@@ -104,6 +116,7 @@ export interface PriceList {
   valid_from: string | null
   valid_to: string | null
   is_active: boolean
+  entry_count: number
   metadata: Record<string, unknown> | null
   created_at: string
   updated_at: string
@@ -117,10 +130,13 @@ export interface PriceListEntry {
   id: string
   price_list_id: string
   product_id: string
+  product_name: string | null
+  product_sku: string | null
   variant_id: string | null
-  price: number
-  compare_at_price: number | null
-  cost_price: number | null
+  variant_name: string | null
+  price: DecimalValue
+  compare_at_price: DecimalValue | null
+  cost_price: DecimalValue | null
   min_quantity: number
   max_quantity: number | null
   is_active: boolean
@@ -132,8 +148,9 @@ export interface PriceListEntry {
 export interface ProductPrice {
   product_id: string
   variant_id: string | null
-  price: number
-  compare_at_price: number | null
+  price: DecimalValue
+  compare_at_price: DecimalValue | null
+  cost_price: DecimalValue | null
   min_quantity: number
   max_quantity: number | null
   currency: string
@@ -144,11 +161,10 @@ export interface ProductPrice {
 
 // ===== Request Types =====
 export interface CreateCategoryRequest {
-  organization_id: string
   name: string
   slug?: string
   description?: string
-  parent_id?: string
+  parent_id?: string | null
   display_order?: number
   icon?: string
   image_url?: string
@@ -169,14 +185,21 @@ export interface UpdateCategoryRequest {
 }
 
 export interface CreateProductRequest {
-  organization_id: string
   sku: string
   name: string
   slug?: string
-  category_id?: string
+  category_id?: string | null
   description?: string
   short_description?: string
   barcode?: string
+  product_type?: ProductType
+  brand?: string
+  manufacturer?: string
+  manufacturer_part_number?: string
+  gtin?: string
+  hs_code?: string
+  country_of_origin?: string
+  external_reference?: string
   status?: ProductStatus
   unit?: string
   weight?: number
@@ -200,6 +223,14 @@ export interface UpdateProductRequest {
   description?: string
   short_description?: string
   barcode?: string
+  product_type?: ProductType
+  brand?: string
+  manufacturer?: string
+  manufacturer_part_number?: string
+  gtin?: string
+  hs_code?: string
+  country_of_origin?: string
+  external_reference?: string
   status?: ProductStatus
   unit?: string
   weight?: number
@@ -221,9 +252,6 @@ export interface CreateVariantRequest {
   attributes: Record<string, string>
   price_adjustment?: number
   cost_price?: number
-  stock_quantity?: number
-  reserved_quantity?: number
-  low_stock_threshold?: number
   weight?: number
   image_url?: string
   is_active?: boolean
@@ -236,9 +264,6 @@ export interface UpdateVariantRequest {
   attributes?: Record<string, string>
   price_adjustment?: number
   cost_price?: number
-  stock_quantity?: number
-  reserved_quantity?: number
-  low_stock_threshold?: number
   weight?: number
   image_url?: string
   is_active?: boolean
@@ -246,15 +271,14 @@ export interface UpdateVariantRequest {
 }
 
 export interface CreatePriceListRequest {
-  organization_id: string
   name: string
   slug?: string
   description?: string
   is_default?: boolean
   currency?: string
   tax_inclusive?: boolean
-  valid_from?: string
-  valid_to?: string
+  valid_from?: string | null
+  valid_to?: string | null
   is_active?: boolean
   metadata?: Record<string, unknown>
 }
@@ -266,20 +290,20 @@ export interface UpdatePriceListRequest {
   is_default?: boolean
   currency?: string
   tax_inclusive?: boolean
-  valid_from?: string
-  valid_to?: string
+  valid_from?: string | null
+  valid_to?: string | null
   is_active?: boolean
   metadata?: Record<string, unknown>
 }
 
 export interface CreatePriceListEntryRequest {
   product_id: string
-  variant_id?: string
+  variant_id?: string | null
   price: number
   compare_at_price?: number
   cost_price?: number
   min_quantity?: number
-  max_quantity?: number
+  max_quantity?: number | null
   is_active?: boolean
   metadata?: Record<string, unknown>
 }
@@ -289,7 +313,18 @@ export interface UpdatePriceListEntryRequest {
   compare_at_price?: number
   cost_price?: number
   min_quantity?: number
-  max_quantity?: number
+  max_quantity?: number | null
   is_active?: boolean
   metadata?: Record<string, unknown>
+}
+
+export interface CatalogListParams {
+  page?: number
+  pageSize?: number
+}
+
+export interface ProductListParams extends CatalogListParams {
+  status?: ProductStatus
+  categoryId?: string
+  search?: string
 }

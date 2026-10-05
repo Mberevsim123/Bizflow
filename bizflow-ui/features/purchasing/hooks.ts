@@ -121,10 +121,11 @@ export function useConvertRequisition() {
 }
 
 // Purchase Orders Hooks
-export function useOrders(params?: OrderFilterParams) {
+export function useOrders(params?: OrderFilterParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: PURCHASING_KEYS.orderList(params),
     queryFn: () => purchasingApi.getOrders(params),
+    ...options,
   });
 }
 
@@ -255,10 +256,11 @@ export function useCreateReceipt() {
   });
 }
 
-export function useReceipts(params?: ReceiptFilterParams) {
+export function useReceipts(params?: ReceiptFilterParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: PURCHASING_KEYS.receiptList(params),
     queryFn: () => purchasingApi.getReceipts(params),
+    ...options,
   });
 }
 
@@ -288,10 +290,11 @@ export function useCreateReturn() {
   });
 }
 
-export function useReturns(params?: ReturnFilterParams) {
+export function useReturns(params?: ReturnFilterParams, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: PURCHASING_KEYS.returnList(params),
     queryFn: () => purchasingApi.getReturns(params),
+    ...options,
   });
 }
 

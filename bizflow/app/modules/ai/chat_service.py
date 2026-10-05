@@ -3,29 +3,50 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ForbiddenError, ResourceNotFoundError, ValidationError
 from app.core.logging import get_logger
-from app.modules.ai.enums import AIProvider, ConversationStatus, MessageRole
-from app.modules.ai.models import Conversation, Message
+from app.modules.access.service import AccessService, ActorContext
+from app.modules.ai.enums import (
+    AIExecutionStatus,
+    AIProvider,
+    ActionRisk,
+    ConversationStatus,
+    MessageRole,
+    ToolExecutionStatus,
+)
+from app.modules.ai.models import AIFileChunk, Conversation, ConversationFile, Message
 from app.modules.ai.providers.base import AIProvider as AIProviderInterface, LLMResponse
 from app.modules.ai.providers.factory import AIProviderFactory
 from app.modules.ai.rag.retriever import AuthAwareRetriever
 from app.modules.ai.repository import (
     AIConfigRepository,
+    AIExecutionRepository,
     AIUsageRepository,
     ConversationRepository,
     generate_default_title,
 )
+from app.modules.ai.runtime import (
+    AgentContext,
+    AgentRunResult,
+    AgentRuntime,
+    build_default_agent_registry,
+    extract_permission_codes,
+    sanitize_ui_context,
+)
+from app.modules.ai.security import AISecurityGateway, RISK_ORDER
 from app.modules.ai.service import AIService
 from app.modules.ai.tools.base import ToolContext
 from app.modules.ai.tools.executor import AIToolExecutor, ToolExecutionResult
 from app.modules.ai.tools.registry import tool_registry
+from app.modules.organization.repository import OrganizationRepository
 
 logger = get_logger(__name__)
 
@@ -50,7 +71,12 @@ Rules:
         self._conversation_repo = ConversationRepository(session)
         self._config_repo = AIConfigRepository(session)
         self._usage_repo = AIUsageRepository(session)
+        self._execution_repo = AIExecutionRepository(session)
         self._ai_service = AIService(session)
+        self._agent_runtime = AgentRuntime(
+            agent_registry=build_default_agent_registry(),
+            tools=tool_registry,
+        )
 
     # -------------------------------------------------------------------------
     # Access and normalization helpers
@@ -82,6 +108,99 @@ Rules:
         cleaned = cleaned.replace("\n", " ").replace("\r", " ")
         return cleaned[:252] + "..." if len(cleaned) > 255 else cleaned
 
+    async def _get_attached_file_context(
+        self,
+        conversation_id: UUID,
+        organization_id: UUID,
+    ) -> str:
+        max_chars = getattr(settings, "ai_attached_file_context_max_chars", 12000)
+        stmt = (
+            select(AIFileChunk)
+            .join(ConversationFile, ConversationFile.file_id == AIFileChunk.file_id)
+            .where(ConversationFile.conversation_id == conversation_id)
+            .where(AIFileChunk.organization_id == organization_id)
+            .order_by(AIFileChunk.file_id, AIFileChunk.chunk_index)
+        )
+        result = await self._session.execute(stmt)
+        chunks = result.scalars().all()
+
+        if not chunks:
+            return ""
+
+        parts: list[str] = []
+        remaining = max_chars
+
+        for chunk in chunks:
+            if remaining <= 0:
+                break
+
+            content = chunk.content.strip()
+            if not content:
+                continue
+
+            excerpt = content[:remaining]
+            parts.append(f"[Attached file chunk {chunk.chunk_index + 1}]: {excerpt}")
+            remaining -= len(excerpt)
+
+        if not parts:
+            return ""
+
+        return "\n\n--- Attached File Context ---\n" + "\n".join(parts)
+
+    async def _prepare_agent_turn(
+        self,
+        *,
+        organization_id: UUID,
+        user_id: UUID,
+        conversation_id: UUID,
+        user_message: str,
+        ui_context: Optional[Dict[str, Any]],
+    ) -> tuple[AgentContext, AgentRunResult]:
+        """Build server-owned AI context and route to approved agent orchestration."""
+        org = await OrganizationRepository(self._session).get_by_id_or_raise(
+            organization_id
+        )
+        access_service = AccessService(self._session)
+        auth_context = await access_service.build_authorization_context(
+            ActorContext(actor_id=user_id, organization_id=organization_id)
+        )
+
+        agent_ctx = AgentContext(
+            actor_id=user_id,
+            organization_id=organization_id,
+            business_scope_id=org.business_scope_id,
+            permissions=extract_permission_codes(auth_context.effective_assignments),
+            request_id=str(uuid4()),
+            conversation_id=conversation_id,
+            ui_context=sanitize_ui_context(ui_context),
+        )
+        run = self._agent_runtime.prepare_turn(
+            ctx=agent_ctx,
+            user_message=user_message,
+        )
+        await AISecurityGateway(self._session).validate_agent_context(agent_ctx)
+
+        logger.info(
+            "ai_agent_turn_prepared",
+            conversation_id=str(conversation_id),
+            organization_id=str(organization_id),
+            user_id=str(user_id),
+            business_scope_id=str(agent_ctx.business_scope_id),
+            request_id=agent_ctx.request_id,
+            agent_id=run.route.agent_id,
+            intent=run.route.intent,
+            collaborating_agents=[
+                route.agent_id for route in run.collaborating_routes
+            ],
+            tool_count=len(run.tool_specs),
+        )
+        return agent_ctx, run
+
+    @staticmethod
+    def _max_risk(current: ActionRisk, candidate: ActionRisk) -> ActionRisk:
+        if RISK_ORDER[candidate] > RISK_ORDER[current]:
+            return candidate
+        return current
 
     # -------------------------------------------------------------------------
     # Provider resolution
@@ -432,6 +551,7 @@ Rules:
     ) -> Dict[str, Any]:
         start_time = time.perf_counter()
         content = self._normalize_message_content(content)
+        await AISecurityGateway(self._session).validate_ai_enabled(organization_id)
 
         if conversation_id:
             conv = await self.get_conversation(conversation_id, user_id, organization_id)
@@ -526,6 +646,11 @@ Rules:
                     for m in search_matches
                 ]
 
+        attached_file_context_text = await self._get_attached_file_context(
+            conversation_id=conversation_id,
+            organization_id=organization_id,
+        )
+
         context_messages, _ = await self._conversation_repo.get_conversation_context(
             conversation_id
         )
@@ -537,15 +662,57 @@ Rules:
 
         if rag_context_text:
             formatted_messages.append({"role": "system", "content": rag_context_text})
+        if attached_file_context_text:
+            formatted_messages.append(
+                {"role": "system", "content": attached_file_context_text}
+            )
 
-        tools_schema = tool_registry.get_all_specs()
+        agent_ctx, agent_run = await self._prepare_agent_turn(
+            organization_id=organization_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            user_message=content,
+            ui_context=context or conv.context,
+        )
+        tools_schema = agent_run.tool_specs
+        execution = await self._execution_repo.create(
+            request_id=agent_ctx.request_id,
+            organization_id=organization_id,
+            business_scope_id=agent_ctx.business_scope_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            agent_id=agent_run.route.agent_id,
+            agent_version="1.0",
+            provider=conv.provider,
+            model=conv.model,
+            intent=agent_run.route.intent,
+            metadata_={
+                "route": agent_run.route.model_dump(mode="json"),
+                "collaborating_routes": [
+                    route.model_dump(mode="json")
+                    for route in agent_run.collaborating_routes
+                ],
+                "execution_limits": agent_run.execution_limits,
+            },
+        )
         ai_provider = await self._get_provider(organization_id, conv.provider, conv.model)
 
-        llm_res: LLMResponse = await ai_provider.generate_response(
-            messages=formatted_messages,
-            system_prompt=self.SYSTEM_PROMPT,
-            tools=tools_schema,
-        )
+        try:
+            llm_res: LLMResponse = await ai_provider.generate_response(
+                messages=formatted_messages,
+                system_prompt=self.SYSTEM_PROMPT,
+                tools=tools_schema,
+            )
+        except Exception as exc:
+            duration_ms = int((time.perf_counter() - start_time) * 1000)
+            await self._execution_repo.complete(
+                execution,
+                status=AIExecutionStatus.ERROR,
+                duration_ms=duration_ms,
+                error=str(exc),
+            )
+            await self._session.commit()
+            raise
 
         executed_tool_results: List[Dict[str, Any]] = []
         tool_executor = AIToolExecutor(self._session)
@@ -553,16 +720,83 @@ Rules:
             organization_id=organization_id,
             user_id=user_id,
             conversation_id=conversation_id,
+            business_scope_id=agent_ctx.business_scope_id,
+            request_id=agent_ctx.request_id,
         )
+        allowed_tool_names = set(agent_run.route.allowed_tools)
+        gateway = AISecurityGateway(self._session)
+        max_tool_calls = int(agent_run.execution_limits.get("max_tool_calls", 3))
+        highest_risk = ActionRisk.READ
+        approval_required = False
+        tools_requested = [
+            tc.model_dump(mode="json")
+            for tc in (llm_res.tool_calls or [])
+        ]
 
         if llm_res.tool_calls:
             for tc in llm_res.tool_calls:
+                if tc.name not in allowed_tool_names:
+                    logger.warning(
+                        "ai_tool_call_rejected_by_agent_runtime",
+                        conversation_id=str(conversation_id),
+                        organization_id=str(organization_id),
+                        user_id=str(user_id),
+                        request_id=agent_ctx.request_id,
+                        agent_id=agent_run.route.agent_id,
+                        tool_name=tc.name,
+                    )
+                    executed_tool_results.append(
+                        {
+                            "tool_call_id": tc.id,
+                            "tool_name": tc.name,
+                            "status": ToolExecutionStatus.UNAUTHORIZED.value,
+                            "error": (
+                                "Tool is not available to the routed AI agent "
+                                "for this request."
+                            ),
+                        }
+                    )
+                    continue
+
+                tool = tool_registry.get_tool(tc.name)
+                if tool is None:
+                    executed_tool_results.append(
+                        {
+                            "tool_call_id": tc.id,
+                            "tool_name": tc.name,
+                            "status": ToolExecutionStatus.ERROR.value,
+                            "error": f"Unknown tool '{tc.name}' requested.",
+                        }
+                    )
+                    continue
+
+                try:
+                    decision = gateway.evaluate_tool_request(
+                        ctx=agent_ctx,
+                        tool=tool,
+                        allowed_tool_names=allowed_tool_names,
+                        requested_tool_count=len(executed_tool_results),
+                        max_tool_calls=max_tool_calls,
+                    )
+                except Exception as exc:
+                    executed_tool_results.append(
+                        {
+                            "tool_call_id": tc.id,
+                            "tool_name": tc.name,
+                            "status": ToolExecutionStatus.UNAUTHORIZED.value,
+                            "error": str(exc),
+                        }
+                    )
+                    continue
+
+                highest_risk = self._max_risk(highest_risk, decision.risk)
+                approval_required = approval_required or decision.approval_required
                 t_res: ToolExecutionResult = await tool_executor.execute_tool(
                     ctx=tool_ctx,
                     tool_name=tc.name,
                     arguments=tc.arguments,
                 )
-                executed_tool_results.append(t_res.model_dump())
+                executed_tool_results.append(t_res.model_dump(mode="json"))
 
         assistant_msg = await self._conversation_repo.add_message(
             conversation_id=conversation_id,
@@ -578,10 +812,28 @@ Rules:
             tool_calls=[tc.model_dump() for tc in llm_res.tool_calls]
             if llm_res.tool_calls
             else None,
+            metadata_={
+                "agent": agent_run.route.model_dump(mode="json"),
+                "collaborating_agents": [
+                    route.model_dump(mode="json")
+                    for route in agent_run.collaborating_routes
+                ],
+                "request_id": agent_ctx.request_id,
+                "business_scope_id": str(agent_ctx.business_scope_id),
+            },
         )
 
         duration_ms = int((time.perf_counter() - start_time) * 1000)
         total_tokens = llm_res.input_tokens + llm_res.output_tokens
+        await self._execution_repo.complete(
+            execution,
+            status=AIExecutionStatus.SUCCESS,
+            duration_ms=duration_ms,
+            tools_requested=tools_requested,
+            tools_executed=executed_tool_results,
+            risk_level=highest_risk,
+            approval_required=approval_required,
+        )
         usage_rec = await self._usage_repo.create(
             organization_id=organization_id,
             user_id=user_id,
@@ -642,6 +894,7 @@ Rules:
     ) -> AsyncGenerator[Dict[str, Any], None]:
         start_time = time.perf_counter()
         content = self._normalize_message_content(content)
+        await AISecurityGateway(self._session).validate_ai_enabled(organization_id)
 
         if conversation_id:
             conv = await self.get_conversation(conversation_id, user_id, organization_id)
@@ -751,6 +1004,11 @@ Rules:
                         for m in search_matches
                     ]
 
+            attached_file_context_text = await self._get_attached_file_context(
+                conversation_id=conversation_id,
+                organization_id=organization_id,
+            )
+
             context_messages, _ = await self._conversation_repo.get_conversation_context(
                 conversation_id
             )
@@ -762,8 +1020,40 @@ Rules:
 
             if rag_context_text:
                 formatted_messages.append({"role": "system", "content": rag_context_text})
+            if attached_file_context_text:
+                formatted_messages.append(
+                    {"role": "system", "content": attached_file_context_text}
+                )
 
-            tools_schema = tool_registry.get_all_specs()
+            agent_ctx, agent_run = await self._prepare_agent_turn(
+                organization_id=organization_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                user_message=content,
+                ui_context=context or conv.context,
+            )
+            tools_schema = agent_run.tool_specs
+            execution = await self._execution_repo.create(
+                request_id=agent_ctx.request_id,
+                organization_id=organization_id,
+                business_scope_id=agent_ctx.business_scope_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                agent_id=agent_run.route.agent_id,
+                agent_version="1.0",
+                provider=conv.provider,
+                model=conv.model,
+                intent=agent_run.route.intent,
+                metadata_={
+                    "route": agent_run.route.model_dump(mode="json"),
+                    "collaborating_routes": [
+                        route.model_dump(mode="json")
+                        for route in agent_run.collaborating_routes
+                    ],
+                    "execution_limits": agent_run.execution_limits,
+                    "stream": True,
+                },
+            )
             ai_provider = await self._get_provider(organization_id, conv.provider, conv.model)
 
             full_content = ""
@@ -776,7 +1066,7 @@ Rules:
             stream_iter = ai_provider.stream_response(
                 messages=formatted_messages,
                 system_prompt=self.SYSTEM_PROMPT,
-                tools=tools_schema,
+                tools=None,
             ).__aiter__()
 
             while True:
@@ -813,6 +1103,13 @@ Rules:
                 }
 
             duration_ms = int((time.perf_counter() - start_time) * 1000)
+            await self._execution_repo.complete(
+                execution,
+                status=AIExecutionStatus.SUCCESS,
+                duration_ms=duration_ms,
+                risk_level=ActionRisk.READ,
+                approval_required=False,
+            )
 
             assistant_msg = await self._conversation_repo.add_message(
                 conversation_id=conversation_id,
@@ -824,6 +1121,15 @@ Rules:
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
                     "total_tokens": input_tokens + output_tokens,
+                },
+                metadata_={
+                    "agent": agent_run.route.model_dump(mode="json"),
+                    "collaborating_agents": [
+                        route.model_dump(mode="json")
+                        for route in agent_run.collaborating_routes
+                    ],
+                    "request_id": agent_ctx.request_id,
+                    "business_scope_id": str(agent_ctx.business_scope_id),
                 },
             )
 
@@ -872,6 +1178,33 @@ Rules:
 
             try:
                 await self._session.rollback()
+                if "agent_ctx" in locals() and "agent_run" in locals():
+                    await self._execution_repo.create(
+                        request_id=agent_ctx.request_id,
+                        organization_id=organization_id,
+                        business_scope_id=agent_ctx.business_scope_id,
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        agent_id=agent_run.route.agent_id,
+                        agent_version="1.0",
+                        provider=conv.provider,
+                        model=conv.model,
+                        intent=agent_run.route.intent,
+                        status=AIExecutionStatus.ERROR,
+                        duration_ms=duration_ms,
+                        error=str(exc),
+                        completed_at=datetime.now(timezone.utc),
+                        metadata_={
+                            "route": agent_run.route.model_dump(mode="json"),
+                            "collaborating_routes": [
+                                route.model_dump(mode="json")
+                                for route in agent_run.collaborating_routes
+                            ],
+                            "execution_limits": agent_run.execution_limits,
+                            "stream": True,
+                            "recreated_after_rollback": True,
+                        },
+                    )
                 await self._usage_repo.create(
                     organization_id=organization_id,
                     user_id=user_id,

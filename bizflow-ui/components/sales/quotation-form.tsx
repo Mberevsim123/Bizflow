@@ -28,7 +28,6 @@ import { useCustomers } from "@/features/crm/hooks"
 import { useProducts } from "@/features/catalog/hooks"
 import { useOrganizationStore } from "@/stores"
 import { cn, formatCurrency } from "@/lib"
-import { Card, CardContent } from "@/components/ui/card"
 import { SALES_ROUTES } from "@/features/sales/constants"
 
 interface QuotationFormProps {
@@ -213,8 +212,8 @@ export function QuotationForm({ className }: QuotationFormProps) {
           </div>
 
           {fields.map((field, index) => (
-            <Card key={field.id}>
-              <CardContent className="p-4 space-y-4">
+            <div key={field.id} className="border bg-background p-4">
+              <div className="space-y-4">
                 <div className="flex justify-end">
                   <Button
                     type="button"
@@ -322,13 +321,13 @@ export function QuotationForm({ className }: QuotationFormProps) {
                     )}
                   />
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           ))}
         </div>
 
         {/* Summary */}
-        <div className="rounded-lg border bg-muted/50 p-4">
+        <div className="rounded-md border bg-muted/40 p-4">
           <div className="flex justify-between text-sm">
             <span>Subtotal</span>
             <span className="font-medium">{formatCurrency(subtotal)}</span>
@@ -339,7 +338,7 @@ export function QuotationForm({ className }: QuotationFormProps) {
           </div>
         </div>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-end">
           <Button
             type="button"
             variant="outline"
@@ -354,7 +353,7 @@ export function QuotationForm({ className }: QuotationFormProps) {
         </div>
 
         {createMutation.isError && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {createMutation.error?.message || "Failed to create quotation. Please try again."}
           </div>
         )}

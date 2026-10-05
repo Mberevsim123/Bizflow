@@ -49,10 +49,11 @@ _AUDIT_ENTITY_VALUES = (
 
 def upgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
-        for value in _AUDIT_ACTION_VALUES:
-            op.execute(f"ALTER TYPE auditaction ADD VALUE IF NOT EXISTS '{value}'")
-        for value in _AUDIT_ENTITY_VALUES:
-            op.execute(f"ALTER TYPE auditentitytype ADD VALUE IF NOT EXISTS '{value}'")
+        with op.get_context().autocommit_block():
+            for value in _AUDIT_ACTION_VALUES:
+                op.execute(f"ALTER TYPE auditaction ADD VALUE IF NOT EXISTS '{value}'")
+            for value in _AUDIT_ENTITY_VALUES:
+                op.execute(f"ALTER TYPE auditentitytype ADD VALUE IF NOT EXISTS '{value}'")
 
     op.create_check_constraint(
         "ck_audit_logs_timestamp_not_far_future",

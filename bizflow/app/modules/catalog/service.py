@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.utils import utc_now
 from app.common.enums import ProductStatus
 from app.core.exceptions import ConflictError, ResourceNotFoundError, TenantIsolationError, ValidationError
 from app.core.logging import get_logger
@@ -71,6 +72,14 @@ class CatalogService:
             and reorder_point > max_stock_level
         ):
             raise ValidationError("Reorder point cannot exceed maximum stock level.")
+
+    @staticmethod
+    def _apply_product_lifecycle_defaults(kwargs: dict[str, Any]) -> None:
+        status = kwargs.get("status")
+        if status == ProductStatus.ACTIVE and kwargs.get("published_at") is None:
+            kwargs["published_at"] = utc_now()
+        if status == ProductStatus.DISCONTINUED and kwargs.get("discontinued_at") is None:
+            kwargs["discontinued_at"] = utc_now()
 
     # ===== Category Operations =====
 
@@ -205,6 +214,10 @@ class CatalogService:
             kwargs.get("max_stock_level"),
             kwargs.get("reorder_point"),
         )
+        if kwargs.get("product_type") in {"service", "digital"}:
+            kwargs["is_virtual"] = True
+            kwargs["is_track_inventory"] = False
+        self._apply_product_lifecycle_defaults(kwargs)
 
         category_id = kwargs.get("category_id")
         if category_id:
@@ -219,6 +232,19 @@ class CatalogService:
             existing = await self._product_repo.get_by_slug(organization_id, slug)
             if existing:
                 raise ConflictError(f"Product with slug '{slug}' already exists")
+        if kwargs.get("gtin"):
+            existing = await self._product_repo.get_by_gtin(organization_id, kwargs["gtin"])
+            if existing:
+                raise ConflictError(f"Product with GTIN '{kwargs['gtin']}' already exists")
+        if kwargs.get("external_reference"):
+            existing = await self._product_repo.get_by_external_reference(
+                organization_id,
+                kwargs["external_reference"],
+            )
+            if existing:
+                raise ConflictError(
+                    f"Product with external reference '{kwargs['external_reference']}' already exists"
+                )
 
         product = await self._product_repo.create(
             organization_id=organization_id,
@@ -285,6 +311,11 @@ class CatalogService:
             kwargs.get("max_stock_level", product.max_stock_level),
             kwargs.get("reorder_point", product.reorder_point),
         )
+        if kwargs.get("product_type") in {"service", "digital"}:
+            kwargs["is_virtual"] = True
+            kwargs["is_track_inventory"] = False
+        if "status" in kwargs:
+            self._apply_product_lifecycle_defaults(kwargs)
 
         category_id = kwargs.get("category_id")
         if category_id:
@@ -305,6 +336,22 @@ class CatalogService:
             )
             if existing and existing.id != product_id:
                 raise ConflictError(f"Product with slug '{kwargs['slug']}' already exists")
+        if "gtin" in kwargs and kwargs.get("gtin"):
+            existing = await self._product_repo.get_by_gtin(
+                product.organization_id,
+                kwargs["gtin"],
+            )
+            if existing and existing.id != product_id:
+                raise ConflictError(f"Product with GTIN '{kwargs['gtin']}' already exists")
+        if "external_reference" in kwargs and kwargs.get("external_reference"):
+            existing = await self._product_repo.get_by_external_reference(
+                product.organization_id,
+                kwargs["external_reference"],
+            )
+            if existing and existing.id != product_id:
+                raise ConflictError(
+                    f"Product with external reference '{kwargs['external_reference']}' already exists"
+                )
 
         return await self._product_repo.update(product, **kwargs)
 
@@ -328,8 +375,6 @@ class CatalogService:
         """Create a new product variant."""
         kwargs = self._normalize_kwargs(kwargs)
         product = await self._product_repo.get_by_id_or_raise(product_id, organization_id)
-        if kwargs.get("reserved_quantity", 0) > kwargs.get("stock_quantity", 0):
-            raise ValidationError("Reserved quantity cannot exceed stock quantity.")
 
         existing = await self._variant_repo.get_by_sku(sku, product.organization_id)
         if existing:
@@ -365,10 +410,6 @@ class CatalogService:
         """Update a product variant."""
         kwargs = self._normalize_kwargs(kwargs)
         variant = await self._variant_repo.get_by_id_or_raise(variant_id, organization_id)
-        new_stock = kwargs.get("stock_quantity", variant.stock_quantity)
-        new_reserved = kwargs.get("reserved_quantity", variant.reserved_quantity)
-        if new_reserved > new_stock:
-            raise ValidationError("Reserved quantity cannot exceed stock quantity.")
 
         if "sku" in kwargs and kwargs.get("sku"):
             existing = await self._variant_repo.get_by_sku(kwargs["sku"], organization_id)
@@ -538,6 +579,9 @@ class CatalogService:
             price=price,
             **kwargs,
         )
+        entry.product = product
+        if variant_id:
+            entry.variant = variant
 
         logger.info("price_entry_created", entry_id=str(entry.id), actor_id=str(actor_id) if actor_id else None)
         return entry

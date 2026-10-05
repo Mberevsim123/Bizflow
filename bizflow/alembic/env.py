@@ -24,6 +24,7 @@ import app.modules.audit.models  # noqa: F401
 import app.modules.ai.models  # noqa: F401
 import app.modules.analytics.models  # noqa: F401
 import app.modules.integrations.models  # noqa: F401
+import app.modules.reliability.models  # noqa: F401
 
 
 config = context.config

@@ -1,16 +1,35 @@
 "use client"
 
-import { useState } from "react"
-import { Mail, RotateCw, ShieldCheck, Trash2, User, UserPlus } from "lucide-react"
-import { useMembers, useRemoveMember } from "@/features/organization/hooks"
+import { useMemo, useState } from "react"
+import { format } from "date-fns"
+import { Mail, MoreVertical, RotateCw, Search, ShieldCheck, Trash2, User, UserPlus } from "lucide-react"
+import { useMembers, useRemoveMember, useUpdateMember } from "@/features/organization/hooks"
 import { MEMBERSHIP_ROLES } from "@/features/organization/constants"
+import { useRoles } from "@/features/access/hooks"
+import { usePermissions } from "@/hooks/use-permissions"
 import { PermissionGuard } from "@/components/access/permission-guard"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,6 +42,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { MembershipInvite } from "./membership-invite"
+import type { MembershipWithUser } from "@/features/organization/types"
 
 interface MembershipListProps {
   organizationId: string
@@ -32,12 +52,44 @@ interface MembershipListProps {
 export function MembershipList({ organizationId, className }: MembershipListProps) {
   const [showInviteForm, setShowInviteForm] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<string | null>(null)
+  const [roleTarget, setRoleTarget] = useState<MembershipWithUser | null>(null)
+  const [nextRole, setNextRole] = useState<string>("")
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all")
+  const [roleFilter, setRoleFilter] = useState("all")
+  const { can } = usePermissions()
+  const canReadRoles = can("access.role.read")
 
-  const { data, isLoading, error, refetch } = useMembers(organizationId)
+  const { data, isLoading, error, refetch } = useMembers(organizationId, 1, 100, true)
+  const { data: rolesData } = useRoles(
+    { include_system_roles: true, active_only: true, limit: 100 },
+    { enabled: canReadRoles }
+  )
   const removeMember = useRemoveMember()
+  const updateMember = useUpdateMember()
 
-  const members = data?.items || []
+  const members = useMemo(() => data?.items || [], [data?.items])
   const total = data?.total ?? members.length
+  const roleOptions = rolesData?.items?.length
+    ? rolesData.items.map((role) => ({ value: role.code, label: role.name }))
+    : MEMBERSHIP_ROLES
+
+  const filteredMembers = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return members.filter((member) => {
+      const searchable = [
+        member.user_full_name ?? "",
+        member.user_email ?? "",
+        member.role ?? "",
+      ].join(" ").toLowerCase()
+      const matchesSearch = !query || searchable.includes(query)
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "active" ? member.is_active : !member.is_active)
+      const matchesRole = roleFilter === "all" || member.role === roleFilter
+      return matchesSearch && matchesStatus && matchesRole
+    })
+  }, [members, roleFilter, search, statusFilter])
 
   const getInitials = (name?: string | null) => {
     if (!name) return "U"
@@ -51,8 +103,14 @@ export function MembershipList({ organizationId, className }: MembershipListProp
 
   const getRoleLabel = (role?: string | null) => {
     if (!role) return "Unknown"
-    const found = MEMBERSHIP_ROLES.find((r) => r.value === role)
+    const found = roleOptions.find((r) => r.value === role)
     return found?.label || role
+  }
+
+  const formatDate = (date?: string | null) => {
+    if (!date) return "Not accepted"
+    const parsed = new Date(date)
+    return Number.isNaN(parsed.getTime()) ? "Not accepted" : format(parsed, "MMM yyyy")
   }
 
   const handleRemove = async () => {
@@ -62,6 +120,22 @@ export function MembershipList({ organizationId, className }: MembershipListProp
       membershipId: removeTarget,
     })
     setRemoveTarget(null)
+    refetch()
+  }
+
+  const openRoleDialog = (member: MembershipWithUser) => {
+    setRoleTarget(member)
+    setNextRole(member.role || "member")
+  }
+
+  const handleRoleChange = async () => {
+    if (!roleTarget || !nextRole) return
+    await updateMember.mutateAsync({
+      organizationId,
+      membershipId: roleTarget.id,
+      data: { role: nextRole },
+    })
+    setRoleTarget(null)
     refetch()
   }
 
@@ -115,22 +189,57 @@ export function MembershipList({ organizationId, className }: MembershipListProp
         <PermissionGuard permission="org.member.manage">
           <Button onClick={() => setShowInviteForm(true)} className="w-full gap-2 sm:w-auto" size="sm">
             <UserPlus className="h-4 w-4" />
-            Add Member
+            Invite Member
           </Button>
         </PermissionGuard>
       </div>
 
-      {members.length === 0 ? (
+      <div className="flex flex-col gap-2 md:flex-row md:items-center">
+        <div className="relative md:max-w-sm md:flex-1">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search members"
+            className="pl-8"
+          />
+        </div>
+        <Select value={roleFilter} onValueChange={setRoleFilter}>
+          <SelectTrigger className="w-full md:w-52">
+            <SelectValue placeholder="Role" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All roles</SelectItem>
+            {roleOptions.map((role) => (
+              <SelectItem key={role.value} value={role.value}>
+                {role.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as typeof statusFilter)}>
+          <SelectTrigger className="w-full md:w-44">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="active">Active</SelectItem>
+            <SelectItem value="inactive">Inactive</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {filteredMembers.length === 0 ? (
         <Card className="p-8 text-center">
           <User className="mx-auto h-10 w-10 text-muted-foreground/50" />
-          <p className="mt-3 font-medium">No members yet</p>
+          <p className="mt-3 font-medium">No members found.</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
-            Add trusted users to operate inside this organization boundary.
+            Invite team members to collaborate inside this organization boundary.
           </p>
           <PermissionGuard permission="org.member.manage">
             <Button onClick={() => setShowInviteForm(true)} className="mt-4 gap-2" variant="outline">
               <UserPlus className="h-4 w-4" />
-              Add Member
+              Invite Member
             </Button>
           </PermissionGuard>
         </Card>
@@ -139,15 +248,16 @@ export function MembershipList({ organizationId, className }: MembershipListProp
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>User</TableHead>
-                <TableHead>Contact</TableHead>
+                <TableHead>Member</TableHead>
+                <TableHead>Email</TableHead>
                 <TableHead>Role</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Joined</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {members.map((member) => (
+              {filteredMembers.map((member) => (
                 <TableRow key={member.id}>
                   <TableCell>
                     <div className="flex items-center gap-3">
@@ -156,7 +266,9 @@ export function MembershipList({ organizationId, className }: MembershipListProp
                       </Avatar>
                       <div>
                         <p className="font-medium leading-none">{member.user_full_name || "Unknown User"}</p>
-                        <p className="text-xs text-muted-foreground">{member.user_id.slice(0, 8)}...</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {member.is_active ? "Can access this organization" : "Access suspended"}
+                        </p>
                       </div>
                     </div>
                   </TableCell>
@@ -181,17 +293,32 @@ export function MembershipList({ organizationId, className }: MembershipListProp
                       {member.is_active ? "Active" : "Inactive"}
                     </Badge>
                   </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {formatDate(member.joined_at || member.accepted_at || member.created_at)}
+                  </TableCell>
                   <TableCell className="text-right">
                     <PermissionGuard permission="org.member.manage">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setRemoveTarget(member.id)}
-                        aria-label={`Remove ${member.user_full_name || member.user_id}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" aria-label={`Actions for ${member.user_full_name || "member"}`}>
+                            <MoreVertical className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                          <DropdownMenuItem onClick={() => openRoleDialog(member)}>
+                            Change role
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-destructive"
+                            onClick={() => setRemoveTarget(member.id)}
+                          >
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Remove member
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </PermissionGuard>
                   </TableCell>
                 </TableRow>
@@ -213,6 +340,35 @@ export function MembershipList({ organizationId, className }: MembershipListProp
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={handleRemove} className="bg-destructive">
               {removeMember.isPending ? "Removing..." : "Remove"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!roleTarget} onOpenChange={(open) => !open && setRoleTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change Member Role</AlertDialogTitle>
+            <AlertDialogDescription>
+              Select the role this member should use in the active organization.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Select value={nextRole} onValueChange={setNextRole}>
+            <SelectTrigger>
+              <SelectValue placeholder="Select role" />
+            </SelectTrigger>
+            <SelectContent>
+              {roleOptions.map((role) => (
+                <SelectItem key={role.value} value={role.value}>
+                  {role.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleRoleChange}>
+              {updateMember.isPending ? "Updating..." : "Update Role"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

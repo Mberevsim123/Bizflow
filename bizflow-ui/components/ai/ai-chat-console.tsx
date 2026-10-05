@@ -10,6 +10,7 @@ import {
 
 import type {
   AIProvider,
+  AIUIContext,
   IConversation,
   IMessage,
 } from "@/features/ai/types";
@@ -49,6 +50,7 @@ interface AIChatConsoleProps {
   onMobileSidebarChange?: (open: boolean) => void;
 
   onConversationChange?: (conversationId?: string) => void;
+  initialContext?: AIUIContext;
 }
 
 const SCROLL_BOTTOM_THRESHOLD = 120;
@@ -56,12 +58,26 @@ const SCROLL_BOTTOM_THRESHOLD = 120;
 const isVisibleMessage = (message: IMessage) =>
   message.role !== "system";
 
+function formatContextPart(value?: string) {
+  if (!value) {
+    return undefined;
+  }
+
+  return value
+    .replace(/_/g, " ")
+    .replace(/-/g, " ")
+    .replace(/\b\w/g, (char) =>
+      char.toUpperCase()
+    );
+}
+
 export function AIChatConsole({
   initialConversationId,
   provider,
   mobileSidebarOpen: externalMobileOpen,
   onMobileSidebarChange,
   onConversationChange,
+  initialContext,
 }: AIChatConsoleProps) {
   const { toast } = useToast();
 
@@ -631,6 +647,9 @@ export function AIChatConsole({
               fileIds?.length
                 ? fileIds
                 : undefined,
+
+            context:
+              initialContext,
           }
         );
       },
@@ -639,6 +658,7 @@ export function AIChatConsole({
         resetScrollTracking,
         selectedProvider,
         sendMessage,
+        initialContext,
       ]
     );
 
@@ -671,6 +691,8 @@ export function AIChatConsole({
         {
           provider:
             selectedProvider,
+          context:
+            initialContext,
         }
       );
     }, [
@@ -678,6 +700,7 @@ export function AIChatConsole({
       resetScrollTracking,
       selectedProvider,
       sendMessage,
+      initialContext,
       toast,
     ]);
 
@@ -820,6 +843,27 @@ export function AIChatConsole({
       ? "Loading conversation…"
       : "Conversation");
 
+  const contextLabel =
+    useMemo(() => {
+      const moduleLabel =
+        formatContextPart(
+          initialContext?.module
+        );
+
+      if (!moduleLabel) {
+        return undefined;
+      }
+
+      const resourceLabel =
+        formatContextPart(
+          initialContext?.resource
+        );
+
+      return resourceLabel
+        ? `${moduleLabel} / ${resourceLabel}`
+        : moduleLabel;
+    }, [initialContext]);
+
   const sidebarProps = {
     conversations,
     activeId:
@@ -947,8 +991,8 @@ export function AIChatConsole({
       {/* Main chat workspace */}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
         {conversationId && (
-          <header className="flex h-11 shrink-0 items-center px-4 md:px-6">
-            <div className="min-w-0">
+          <header className="flex h-11 shrink-0 items-center gap-2 px-4 md:px-6">
+            <div className="min-w-0 flex-1">
               <p
                 title={
                   conversationTitle
@@ -960,6 +1004,12 @@ export function AIChatConsole({
                 }
               </p>
             </div>
+
+            {contextLabel && (
+              <span className="hidden h-6 shrink-0 items-center rounded-full border border-border/60 bg-muted/35 px-2.5 text-[11px] font-medium text-muted-foreground sm:inline-flex">
+                {contextLabel}
+              </span>
+            )}
           </header>
         )}
 
@@ -1124,6 +1174,14 @@ export function AIChatConsole({
                     organization data, inspect documents,
                     or perform supported BizFlow actions.
                   </p>
+
+                  {contextLabel && (
+                    <div className="pt-1">
+                      <span className="inline-flex h-6 items-center rounded-full border border-border/60 bg-muted/35 px-2.5 text-[11px] font-medium text-muted-foreground">
+                        {contextLabel}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 

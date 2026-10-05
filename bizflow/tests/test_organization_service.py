@@ -17,13 +17,42 @@ class FakeSession:
 
 
 class FakeOrganizationRepository:
-    def __init__(self, organization_ids: set[UUID]) -> None:
-        self.organization_ids = organization_ids
+    def __init__(
+        self,
+        organization_ids: set[UUID] | None = None,
+        organizations: dict[UUID, SimpleNamespace] | None = None,
+        visible_by_scope: dict[UUID, list[SimpleNamespace]] | None = None,
+    ) -> None:
+        self.organization_ids = organization_ids or set()
+        self.organizations = organizations or {}
+        self.visible_by_scope = visible_by_scope or {}
+        self.visible_by_user: dict[UUID, list[SimpleNamespace]] = {}
+        self.requested_visible_user_id: UUID | None = None
+        self.requested_user_id: UUID | None = None
+        self.requested_business_scope_id: UUID | None = None
 
     async def get_by_id_or_raise(self, organization_id: UUID):
+        if organization_id in self.organizations:
+            return self.organizations[organization_id]
         if organization_id not in self.organization_ids:
             raise ResourceNotFoundError("Organization", str(organization_id))
         return SimpleNamespace(id=organization_id)
+
+    async def lock_by_id(self, organization_id: UUID):
+        return await self.get_by_id_or_raise(organization_id)
+
+    async def get_active_by_user_and_business_scope(
+        self,
+        user_id: UUID,
+        business_scope_id: UUID,
+    ):
+        self.requested_visible_user_id = user_id
+        self.requested_business_scope_id = business_scope_id
+        return self.visible_by_scope.get(business_scope_id, [])
+
+    async def get_active_by_user_id(self, user_id: UUID):
+        self.requested_user_id = user_id
+        return self.visible_by_user.get(user_id, [])
 
 
 class FakeMembershipRepository:
@@ -70,13 +99,16 @@ class FakeAccessService:
         owner_user_ids: set[UUID] | None = None,
         owner_count: int = 0,
         role_code_by_id: dict[UUID, str] | None = None,
+        permission_grants: set[str] | None = None,
     ) -> None:
         self.owner_user_ids = owner_user_ids or set()
         self.owner_count = owner_count
         self.role_code_by_id = role_code_by_id or {}
+        self.permission_grants = permission_grants or set()
         self.revoked_for: list[UUID] = []
         self.assigned: list[tuple[UUID, UUID, UUID]] = []
         self.requested_role_user_ids: set[UUID] | None = None
+        self.checked_permissions: list[tuple[UUID, UUID, str]] = []
 
     async def user_has_organization_role_code(
         self,
@@ -123,9 +155,28 @@ class FakeAccessService:
         self.requested_role_user_ids = user_ids
         return {user_id: self.role_code_by_id[user_id] for user_id in user_ids if user_id in self.role_code_by_id}
 
+    async def check_permission(self, actor: ActorContext, permission_code: str) -> bool:
+        self.checked_permissions.append((actor.actor_id, actor.organization_id, permission_code))
+        return permission_code in self.permission_grants
+
 
 def build_service() -> OrganizationService:
     return OrganizationService(FakeSession())  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_get_user_organizations_lists_active_memberships_without_actor_context() -> None:
+    user_id = uuid4()
+    organization = SimpleNamespace(id=uuid4(), name="Acme")
+    org_repo = FakeOrganizationRepository()
+    org_repo.visible_by_user[user_id] = [organization]
+    service = build_service()
+    service.org_repo = org_repo
+
+    organizations = await service.get_user_organizations(user_id)
+
+    assert organizations == [organization]
+    assert org_repo.requested_user_id == user_id
 
 
 @pytest.mark.asyncio
@@ -282,3 +333,88 @@ async def test_get_memberships_with_users_batches_user_and_role_enrichment() -> 
     assert user_repo.requested_user_ids == {user_a, user_b}
     assert access_service.requested_role_user_ids == {user_a, user_b}
     assert {role_code for _, role_code, _ in enriched} == {"owner", "member"}
+
+
+@pytest.mark.asyncio
+async def test_visible_organizations_returns_only_active_org_without_switch_permission() -> None:
+    business_scope_id = uuid4()
+    active_org_id = uuid4()
+    actor_id = uuid4()
+    active_org = SimpleNamespace(id=active_org_id, business_scope_id=business_scope_id)
+    other_org = SimpleNamespace(id=uuid4(), business_scope_id=business_scope_id)
+    org_repo = FakeOrganizationRepository(
+        organizations={active_org_id: active_org},
+        visible_by_scope={business_scope_id: [active_org, other_org]},
+    )
+    service = build_service()
+    service.org_repo = org_repo
+    service.membership_repo = FakeMembershipRepository(
+        {
+            (actor_id, active_org_id): SimpleNamespace(
+                user_id=actor_id,
+                organization_id=active_org_id,
+                is_active=True,
+            )
+        }
+    )
+    service._access_service = FakeAccessService()
+
+    visible = await service.get_visible_organizations_for_actor(
+        ActorContext(actor_id=actor_id, organization_id=active_org_id)
+    )
+
+    assert visible == [active_org]
+    assert org_repo.requested_business_scope_id is None
+    assert service._access_service.checked_permissions == [
+        (actor_id, active_org_id, "org.organization.switch")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_visible_organizations_with_switch_permission_stays_inside_business_scope() -> None:
+    business_scope_id = uuid4()
+    unrelated_scope_id = uuid4()
+    active_org_id = uuid4()
+    actor_id = uuid4()
+    active_org = SimpleNamespace(id=active_org_id, business_scope_id=business_scope_id)
+    sibling_org = SimpleNamespace(id=uuid4(), business_scope_id=business_scope_id)
+    unrelated_org = SimpleNamespace(id=uuid4(), business_scope_id=unrelated_scope_id)
+    org_repo = FakeOrganizationRepository(
+        organizations={active_org_id: active_org},
+        visible_by_scope={
+            business_scope_id: [active_org, sibling_org],
+            unrelated_scope_id: [unrelated_org],
+        },
+    )
+    service = build_service()
+    service.org_repo = org_repo
+    service.membership_repo = FakeMembershipRepository(
+        {
+            (actor_id, active_org_id): SimpleNamespace(
+                user_id=actor_id,
+                organization_id=active_org_id,
+                is_active=True,
+            ),
+            (actor_id, sibling_org.id): SimpleNamespace(
+                user_id=actor_id,
+                organization_id=sibling_org.id,
+                is_active=True,
+            ),
+            (actor_id, unrelated_org.id): SimpleNamespace(
+                user_id=actor_id,
+                organization_id=unrelated_org.id,
+                is_active=True,
+            ),
+        }
+    )
+    service._access_service = FakeAccessService(
+        permission_grants={"org.organization.switch"},
+    )
+
+    visible = await service.get_visible_organizations_for_actor(
+        ActorContext(actor_id=actor_id, organization_id=active_org_id)
+    )
+
+    assert visible == [active_org, sibling_org]
+    assert org_repo.requested_visible_user_id == actor_id
+    assert org_repo.requested_business_scope_id == business_scope_id

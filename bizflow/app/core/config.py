@@ -8,7 +8,7 @@ import json
 from functools import lru_cache
 from typing import Literal, Optional, List, Union
 
-from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import AliasChoices, Field, PostgresDsn, RedisDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,7 +34,11 @@ class Settings(BaseSettings):
     app_api_v1_prefix: str = Field(default="/api/v1", alias="APP_API_V1_PREFIX")
 
     # CORS Security
-    cors_origins: List[str] = Field(
+    cors_allowed_origins: Union[str, List[str]] = Field(
+        default_factory=list,
+        alias="CORS_ALLOWED_ORIGINS",
+    )
+    cors_origins: Union[str, List[str]] = Field(
         default=[
             "http://localhost:3000",
             "http://127.0.0.1:3000",
@@ -47,11 +51,26 @@ class Settings(BaseSettings):
     @classmethod
     def parse_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
         """Parse string or JSON list representation of CORS origins."""
+        return cls._parse_origin_list(v)
+
+    @field_validator("cors_allowed_origins", mode="before")
+    @classmethod
+    def parse_legacy_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+        """Parse legacy CORS_ALLOWED_ORIGINS values."""
+        return cls._parse_origin_list(v)
+
+    @staticmethod
+    def _parse_origin_list(v: Union[str, List[str]]) -> List[str]:
         if isinstance(v, str):
             if v.startswith("[") and v.endswith("]"):
                 return json.loads(v)
             return [i.strip() for i in v.split(",") if i.strip()]
         return v
+
+    @property
+    def effective_cors_origins(self) -> List[str]:
+        """Resolve CORS origins while preserving the legacy env variable name."""
+        return self._parse_origin_list(self.cors_allowed_origins or self.cors_origins)
 
     # Server
     server_host: str = Field(default="0.0.0.0", alias="SERVER_HOST")
@@ -127,14 +146,22 @@ class Settings(BaseSettings):
 
     # AI Provider
     ai_provider: Literal["gemini", "openai", "anthropic", "azure"] = Field(
-        default="gemini", alias="AI_PROVIDER"
+        default="gemini",
+        validation_alias=AliasChoices("AI_DEFAULT_PROVIDER", "AI_PROVIDER"),
     )
     ai_api_key: Optional[SecretStr] = Field(default=None, alias="AI_API_KEY")
-    ai_model: str = Field(default="gemini-3.6-flash", alias="AI_MODEL")
+    ai_model: str = Field(
+        default="gemini-3.6-flash",
+        validation_alias=AliasChoices("AI_DEFAULT_MODEL", "AI_MODEL"),
+    )
     ai_max_tokens: int = Field(default=4096, alias="AI_MAX_OUTPUT_TOKENS")
     ai_temperature: float = Field(default=0.7, alias="AI_TEMPERATURE")
     ai_timeout: int = Field(default=60, alias="AI_TIMEOUT")
     ai_max_retries: int = Field(default=3, alias="AI_MAX_RETRIES")
+    ai_retry_base_delay_seconds: float = Field(default=0.25, alias="AI_RETRY_BASE_DELAY_SECONDS")
+    ai_retry_max_delay_seconds: float = Field(default=4.0, alias="AI_RETRY_MAX_DELAY_SECONDS")
+    ai_provider_max_concurrency: int = Field(default=16, alias="AI_PROVIDER_MAX_CONCURRENCY")
+    ai_approval_expiry_minutes: int = Field(default=30, alias="AI_APPROVAL_EXPIRY_MINUTES")
 
 
     # AI File & Document Ingestion
@@ -163,11 +190,36 @@ class Settings(BaseSettings):
     payment_webhook_secret: Optional[SecretStr] = Field(
         default=None, alias="PAYMENT_WEBHOOK_SECRET"
     )
+    paystack_secret_key: Optional[SecretStr] = Field(default=None, alias="PAYSTACK_SECRET_KEY")
+    paystack_webhook_secret: Optional[SecretStr] = Field(default=None, alias="PAYSTACK_WEBHOOK_SECRET")
+    paystack_base_url: str = Field(default="https://api.paystack.co", alias="PAYSTACK_BASE_URL")
+    flutterwave_secret_key: Optional[SecretStr] = Field(default=None, alias="FLUTTERWAVE_SECRET_KEY")
+    flutterwave_webhook_secret: Optional[SecretStr] = Field(default=None, alias="FLUTTERWAVE_WEBHOOK_SECRET")
+    flutterwave_base_url: str = Field(default="https://api.flutterwave.com", alias="FLUTTERWAVE_BASE_URL")
+    monnify_api_key: Optional[SecretStr] = Field(default=None, alias="MONNIFY_API_KEY")
+    monnify_secret_key: Optional[SecretStr] = Field(default=None, alias="MONNIFY_SECRET_KEY")
+    monnify_contract_code: Optional[str] = Field(default=None, alias="MONNIFY_CONTRACT_CODE")
+    monnify_webhook_secret: Optional[SecretStr] = Field(default=None, alias="MONNIFY_WEBHOOK_SECRET")
+    monnify_base_url: str = Field(default="https://api.monnify.com", alias="MONNIFY_BASE_URL")
 
     # Observability
     enable_metrics: bool = Field(default=True, alias="ENABLE_METRICS")
     enable_tracing: bool = Field(default=False, alias="ENABLE_TRACING")
     sentry_dsn: Optional[str] = Field(default=None, alias="SENTRY_DSN")
+    reliability_source_root: str = Field(default=".", alias="RELIABILITY_SOURCE_ROOT")
+    reliability_agent_workspace_root: str = Field(
+        default="/tmp/bizflow-reliability-agent",
+        alias="RELIABILITY_AGENT_WORKSPACE_ROOT",
+    )
+    reliability_repo_root: str = Field(default=".", alias="RELIABILITY_REPO_ROOT")
+    reliability_pr_workspace_root: str = Field(
+        default="/tmp/bizflow-reliability-pr",
+        alias="RELIABILITY_PR_WORKSPACE_ROOT",
+    )
+    reliability_pr_base_branch: str = Field(default="main", alias="RELIABILITY_PR_BASE_BRANCH")
+    reliability_pr_remote: str = Field(default="origin", alias="RELIABILITY_PR_REMOTE")
+    reliability_pr_push_enabled: bool = Field(default=False, alias="RELIABILITY_PR_PUSH_ENABLED")
+    reliability_pr_open_enabled: bool = Field(default=False, alias="RELIABILITY_PR_OPEN_ENABLED")
 
     # Feature Flags
     enable_ai_assistant: bool = Field(default=False, alias="ENABLE_AI_ASSISTANT")

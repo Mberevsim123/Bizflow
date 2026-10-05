@@ -2,7 +2,7 @@
 
 import type { Route } from "next"
 import { useRouter } from "next/navigation"
-import { User, Settings, LogOut, HelpCircle, CreditCard, ShieldCheck } from "lucide-react"
+import { User, Settings, LogOut, CreditCard, ShieldCheck } from "lucide-react"
 import { useAuthStore } from "@/stores"
 import { getInitials } from "@/lib/utils"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -39,7 +39,7 @@ export function UserMenu() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative h-9 w-9 rounded-full ring-2 ring-primary/20 hover:ring-primary/40 transition-all"
+          className="relative h-9 w-9 rounded-full transition-colors hover:bg-accent"
           aria-label="User Account Menu"
         >
           <Avatar className="h-9 w-9">
@@ -50,11 +50,11 @@ export function UserMenu() {
         </Button>
       </DropdownMenuTrigger>
       
-      <DropdownMenuContent align="end" className="w-64 p-2 shadow-lg rounded-xl border-border/80">
+      <DropdownMenuContent align="end" className="w-64 rounded-md border-border p-2 shadow-md">
         <DropdownMenuLabel className="p-2 font-normal">
           <div className="flex items-center gap-3">
             <Avatar className="h-9 w-9 shrink-0">
-              <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-[13px] shadow-xs">
+              <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-[13px]">
                 {initials}
               </AvatarFallback>
             </Avatar>
@@ -96,24 +96,9 @@ export function UserMenu() {
             <span>Settings</span>
           </DropdownMenuItem>
 
-          <DropdownMenuItem
-            onClick={() => router.push(ROUTES.BILLING as Route)}
-            className="cursor-pointer py-2 px-3 text-[14px] font-medium rounded-lg text-foreground hover:bg-accent focus:bg-accent"
-          >
+          <DropdownMenuItem onClick={() => router.push(ROUTES.BILLING as Route)} className="cursor-pointer px-3 py-2 text-[14px] font-medium">
             <CreditCard className="mr-2.5 h-4 w-4 text-muted-foreground" />
             <span>Billing</span>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-
-        <DropdownMenuSeparator className="my-1 bg-border/60" />
-
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            onClick={() => router.push("/support" as Route)}
-            className="cursor-pointer py-2 px-3 text-[14px] font-medium rounded-lg text-foreground hover:bg-accent focus:bg-accent"
-          >
-            <HelpCircle className="mr-2.5 h-4 w-4 text-muted-foreground" />
-            <span>Support</span>
           </DropdownMenuItem>
         </DropdownMenuGroup>
 

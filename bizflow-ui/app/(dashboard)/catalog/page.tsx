@@ -1,113 +1,158 @@
 "use client"
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Package, Layers, DollarSign, Tags } from "lucide-react"
+import {
+  CheckCircle2,
+  DollarSign,
+  Layers,
+  Package,
+  Plus,
+} from "lucide-react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
+import {
+  EnterpriseMetric,
+  EnterprisePage,
+  EnterprisePageHeader,
+  EnterpriseSection,
+} from "@/components/shared/enterprise-ui"
 import { CATALOG_ROUTES } from "@/features/catalog/constants"
+import { useCategories, usePriceLists, useProducts } from "@/features/catalog/hooks"
+import { useOrganizationStore } from "@/stores"
+import { Skeleton } from "@/components/ui/skeleton"
 
 export default function CatalogPage() {
+  const { currentOrganization } = useOrganizationStore()
+  const organizationId = currentOrganization?.id || ""
+  const { data: productsData, isLoading: isProductsLoading } = useProducts(organizationId, 1, 1)
+  const { data: activeProductsData, isLoading: isActiveProductsLoading } = useProducts(organizationId, 1, 1, "active")
+  const { data: categoriesData, isLoading: isCategoriesLoading } = useCategories(organizationId, 1, 1, true)
+  const { data: priceListsData, isLoading: isPriceListsLoading } = usePriceLists(organizationId, 1, 1, true)
+
   const stats = [
     {
       title: "Total Products",
-      value: "0",
+      value: productsData?.total,
+      loading: isProductsLoading,
       icon: Package,
       href: CATALOG_ROUTES.PRODUCTS,
     },
     {
       title: "Categories",
-      value: "0",
+      value: categoriesData?.total,
+      loading: isCategoriesLoading,
       icon: Layers,
       href: CATALOG_ROUTES.CATEGORIES,
     },
     {
       title: "Price Lists",
-      value: "0",
+      value: priceListsData?.total,
+      loading: isPriceListsLoading,
       icon: DollarSign,
       href: CATALOG_ROUTES.PRICE_LISTS,
     },
     {
-      title: "Variants",
-      value: "0",
-      icon: Tags,
+      title: "Active Products",
+      value: activeProductsData?.total,
+      loading: isActiveProductsLoading,
+      icon: CheckCircle2,
       href: CATALOG_ROUTES.PRODUCTS,
     },
   ]
 
+  const operations = [
+    {
+      title: "Products",
+      detail: "Items, variants, inventory policy",
+      icon: Package,
+      href: CATALOG_ROUTES.PRODUCTS,
+      createHref: CATALOG_ROUTES.PRODUCT_CREATE,
+      createLabel: "New Product",
+    },
+    {
+      title: "Categories",
+      detail: "Taxonomy and grouping",
+      icon: Layers,
+      href: CATALOG_ROUTES.CATEGORIES,
+      createHref: CATALOG_ROUTES.CATEGORY_CREATE,
+      createLabel: "New Category",
+    },
+    {
+      title: "Price Lists",
+      detail: "Pricing and currencies",
+      icon: DollarSign,
+      href: CATALOG_ROUTES.PRICE_LISTS,
+      createHref: CATALOG_ROUTES.PRICE_LIST_CREATE,
+      createLabel: "New Price List",
+    },
+  ]
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Catalog</h1>
-        <p className="text-muted-foreground">
-          Manage your products, categories, and pricing.
-        </p>
-      </div>
+    <EnterprisePage>
+      <EnterprisePageHeader
+        eyebrow="Catalog"
+        title="Catalog"
+        description="Products, categories, and pricing."
+        icon={Package}
+        actions={
+          <>
+            <Button variant="outline" asChild>
+              <Link href={CATALOG_ROUTES.PRODUCTS}>View Products</Link>
+            </Button>
+            <Button asChild>
+              <Link href={CATALOG_ROUTES.PRODUCT_CREATE}>
+                <Plus className="mr-2 h-4 w-4" />
+                Create Product
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {stats.map((stat) => {
-          const Icon = stat.icon
-          return (
-            <Card key={stat.title}>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground">
-                  {stat.title}
-                </CardTitle>
-                <Icon className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{stat.value}</div>
-                <Button variant="ghost" size="sm" className="mt-2 px-0" asChild>
-                  <Link href={stat.href}>View Details →</Link>
-                </Button>
-              </CardContent>
-            </Card>
-          )
-        })}
+        {stats.map((stat) => (
+          <EnterpriseMetric
+            key={stat.title}
+            label={stat.title}
+            value={stat.loading ? <Skeleton className="h-8 w-16" /> : (stat.value ?? 0).toLocaleString()}
+            icon={stat.icon}
+            description={stat.title === "Active Products" ? "Ready to use" : undefined}
+          />
+        ))}
       </div>
 
-      <div className="grid gap-6 md:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle>Categories</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Organize your products with categories and subcategories.
-            </p>
-            <Button className="mt-4" asChild>
-              <Link href={CATALOG_ROUTES.CATEGORIES}>Manage Categories</Link>
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Products</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Create and manage your product catalog.
-            </p>
-            <Button className="mt-4" asChild>
-              <Link href={CATALOG_ROUTES.PRODUCTS}>Manage Products</Link>
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Price Lists</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">
-              Configure pricing for your products.
-            </p>
-            <Button className="mt-4" variant="outline" asChild>
-              <Link href={CATALOG_ROUTES.PRICE_LISTS}>Manage Price Lists</Link>
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+      <EnterpriseSection
+        title="Operations"
+      >
+        <div className="divide-y border bg-background">
+          {operations.map((operation) => {
+            const Icon = operation.icon
+            return (
+              <div
+                key={operation.title}
+                className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <Link href={operation.href} className="flex min-w-0 flex-1 gap-3 transition-colors hover:text-primary">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border bg-muted/30">
+                    <Icon className="h-4 w-4 text-muted-foreground" />
+                  </span>
+                  <span className="min-w-0 self-center">
+                    <span className="block text-sm font-semibold text-foreground">{operation.title}</span>
+                    <span className="mt-1 block text-sm text-muted-foreground">{operation.detail}</span>
+                  </span>
+                </Link>
+                <div className="flex gap-2 sm:justify-end">
+                  <Button variant="outline" size="sm" asChild>
+                    <Link href={operation.href}>Open</Link>
+                  </Button>
+                  <Button size="sm" asChild>
+                    <Link href={operation.createHref}>{operation.createLabel}</Link>
+                  </Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </EnterpriseSection>
+    </EnterprisePage>
   )
 }

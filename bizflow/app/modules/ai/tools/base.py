@@ -20,6 +20,11 @@ class ToolContext(BaseModel):
     organization_id: UUID = Field(description="Target tenant organization ID")
     user_id: UUID = Field(description="Actor initiating tool call")
     conversation_id: UUID = Field(description="Associated AI conversation ID")
+    business_scope_id: Optional[UUID] = Field(
+        None,
+        description="Server-derived business workspace boundary",
+    )
+    request_id: Optional[str] = Field(None, description="Request correlation ID")
     session: Optional[AsyncSession] = Field(None, description="Active database session")
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -31,6 +36,19 @@ class ToolParameterSpec(BaseModel):
     name: str
     description: str
     parameters: Dict[str, Any]
+
+
+class ToolDefinition(BaseModel):
+    """Server-side metadata for a registered operational tool."""
+
+    name: str
+    description: str
+    category: ToolCategory
+    risk_level: ToolRiskLevel
+    requires_confirmation: bool = False
+    required_permission: Optional[str] = None
+    domain: Optional[str] = None
+    read_only: bool = True
 
 
 class BaseBizFlowTool(ABC):
@@ -68,6 +86,19 @@ class BaseBizFlowTool(ABC):
             name=self.name,
             description=self.description,
             parameters=self.get_parameters_schema(),
+        )
+
+    def get_definition(self) -> ToolDefinition:
+        """Return server-side tool metadata used by agent routing and policy."""
+        return ToolDefinition(
+            name=self.name,
+            description=self.description,
+            category=self.category,
+            risk_level=self.risk_level,
+            requires_confirmation=self.requires_confirmation,
+            required_permission=self.required_permission,
+            domain=getattr(self, "domain", None),
+            read_only=not self.requires_confirmation and self.category != ToolCategory.WRITE,
         )
 
 

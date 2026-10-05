@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { z } from "zod"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { UserPlus, X } from "lucide-react"
 import { useAssignRole } from "@/features/access/hooks"
 import { RoleAssignmentFormSchema } from "@/features/access/schemas"
@@ -42,7 +42,10 @@ export function RoleAssignment({ roleId, className, onAssign }: RoleAssignmentPr
     },
   })
 
-  const scopeType = form.watch("scope_type")
+  const scopeType = useWatch({
+    control: form.control,
+    name: "scope_type",
+  })
 
   const onSubmit = async (values: FormValues) => {
     // role_id isn't a form field — it's injected here from props,

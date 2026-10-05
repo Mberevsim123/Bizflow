@@ -23,7 +23,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -107,6 +107,12 @@ class Organization(Base):
         nullable=True,
         doc="Subscription expiration date",
     )
+    business_scope_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        nullable=False,
+        index=True,
+        doc="Ownership/workspace boundary for authorized cross-organization switching.",
+    )
     created_by: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
@@ -155,6 +161,7 @@ class Organization(Base):
 
     __table_args__ = (
         Index("uix_organizations_slug_active", func.lower(slug), unique=True, postgresql_where=text("deleted_at IS NULL")),
+        Index("ix_organizations_business_scope_status", business_scope_id, status),
         Index("ix_organizations_status", status),
         Index("ix_organizations_created_by", created_by),
         CheckConstraint("(deleted_at IS NULL) OR (status = 'cancelled')", name="ck_organizations_deleted_status_sync"),
@@ -168,6 +175,7 @@ class Organization(Base):
         slug: str,
         description: str | None = None,
         created_by: UUID | None = None,
+        business_scope_id: UUID | None = None,
         settings: dict | None = None,
     ) -> "Organization":
         if not name or not name.strip():
@@ -177,6 +185,7 @@ class Organization(Base):
             name=name.strip(),
             slug=normalize_slug(slug),
             description=description.strip() if description else None,
+            business_scope_id=business_scope_id or uuid4(),
             created_by=created_by,
             settings=settings or {},
             status=OrganizationStatus.ACTIVE,

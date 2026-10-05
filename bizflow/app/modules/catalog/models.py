@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -130,8 +132,10 @@ class Category(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("parent_id IS NULL OR parent_id != id", name="ck_categories_not_self_parent"),
         Index("ix_categories_organization_id", "organization_id"),
         Index("ix_categories_parent_id", "parent_id"),
+        Index("ix_categories_org_parent_active_order", "organization_id", "parent_id", "is_active", "display_order"),
         Index("ix_categories_slug", "slug"),
         Index("ix_categories_is_active", "is_active"),
         Index("ix_categories_display_order", "display_order"),
@@ -207,6 +211,12 @@ class Product(Base):
         nullable=True,
         doc="Barcode/UPC/EAN",
     )
+    product_type: Mapped[str] = mapped_column(
+        String(30),
+        default="physical",
+        nullable=False,
+        doc="Catalog product type: physical, service, digital, bundle, or component",
+    )
     name: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
@@ -226,6 +236,41 @@ class Product(Base):
         String(500),
         nullable=True,
         doc="Short product description",
+    )
+    brand: Mapped[Optional[str]] = mapped_column(
+        String(120),
+        nullable=True,
+        doc="Brand name",
+    )
+    manufacturer: Mapped[Optional[str]] = mapped_column(
+        String(120),
+        nullable=True,
+        doc="Manufacturer name",
+    )
+    manufacturer_part_number: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        doc="Manufacturer part number",
+    )
+    gtin: Mapped[Optional[str]] = mapped_column(
+        String(14),
+        nullable=True,
+        doc="Global Trade Item Number",
+    )
+    hs_code: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        nullable=True,
+        doc="Harmonized System customs classification code",
+    )
+    country_of_origin: Mapped[Optional[str]] = mapped_column(
+        String(2),
+        nullable=True,
+        doc="ISO 3166-1 alpha-2 country of origin",
+    )
+    external_reference: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+        doc="External ERP/PIM reference",
     )
     status: Mapped[ProductStatus] = mapped_column(
         String(50),
@@ -315,6 +360,16 @@ class Product(Base):
         nullable=True,
         doc="Soft delete timestamp",
     )
+    published_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="First publish timestamp",
+    )
+    discontinued_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        doc="Discontinuation timestamp",
+    )
 
     # Relationships
     organization: Mapped["Organization"] = relationship(
@@ -342,10 +397,36 @@ class Product(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("tax_rate IS NULL OR (tax_rate >= 0 AND tax_rate <= 100)", name="ck_products_tax_rate_range"),
+        CheckConstraint("weight IS NULL OR weight >= 0", name="ck_products_weight_non_negative"),
+        CheckConstraint("min_stock_level IS NULL OR min_stock_level >= 0", name="ck_products_min_stock_non_negative"),
+        CheckConstraint("max_stock_level IS NULL OR max_stock_level >= 0", name="ck_products_max_stock_non_negative"),
+        CheckConstraint("reorder_point IS NULL OR reorder_point >= 0", name="ck_products_reorder_point_non_negative"),
+        CheckConstraint(
+            "min_stock_level IS NULL OR max_stock_level IS NULL OR min_stock_level <= max_stock_level",
+            name="ck_products_min_stock_lte_max_stock",
+        ),
+        CheckConstraint(
+            "reorder_point IS NULL OR max_stock_level IS NULL OR reorder_point <= max_stock_level",
+            name="ck_products_reorder_point_lte_max_stock",
+        ),
+        CheckConstraint(
+            "product_type IN ('physical', 'service', 'digital', 'bundle', 'component')",
+            name="ck_products_product_type_valid",
+        ),
+        CheckConstraint(
+            "(status = 'discontinued' AND discontinued_at IS NOT NULL) OR (status != 'discontinued')",
+            name="ck_products_discontinued_status_sync",
+        ),
         Index("ix_products_organization_id", "organization_id"),
         Index("ix_products_category_id", "category_id"),
+        Index("ix_products_org_status_deleted", "organization_id", "status", "deleted_at"),
+        Index("ix_products_org_category_status", "organization_id", "category_id", "status"),
         Index("ix_products_sku", "sku"),
         Index("ix_products_barcode", "barcode"),
+        Index("ix_products_gtin", "gtin"),
+        Index("ix_products_brand", "brand"),
+        Index("ix_products_external_reference", "external_reference"),
         Index("ix_products_slug", "slug"),
         Index("ix_products_status", "status"),
         Index("ix_products_deleted_at", "deleted_at"),
@@ -358,6 +439,16 @@ class Product(Base):
             "organization_id",
             "slug",
             name="uq_products_organization_slug",
+        ),
+        UniqueConstraint(
+            "organization_id",
+            "gtin",
+            name="uq_products_organization_gtin",
+        ),
+        UniqueConstraint(
+            "organization_id",
+            "external_reference",
+            name="uq_products_organization_external_reference",
         ),
     )
 
@@ -398,6 +489,7 @@ class Product(Base):
         """Soft delete the product."""
         self.deleted_at = utc_now()
         self.status = ProductStatus.DISCONTINUED
+        self.discontinued_at = self.discontinued_at or self.deleted_at
 
     def __repr__(self) -> str:
         return f"<Product(id={self.id}, name={self.name}, sku={self.sku})>"
@@ -446,23 +538,6 @@ class ProductVariant(Base):
         nullable=True,
         doc="Cost price for this variant",
     )
-    stock_quantity: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
-        nullable=False,
-        doc="Current stock quantity",
-    )
-    reserved_quantity: Mapped[int] = mapped_column(
-        Integer,
-        default=0,
-        nullable=False,
-        doc="Reserved stock quantity",
-    )
-    low_stock_threshold: Mapped[Optional[int]] = mapped_column(
-        Integer,
-        nullable=True,
-        doc="Low stock alert threshold",
-    )
     weight: Mapped[Optional[Decimal]] = mapped_column(
         Numeric(10, 3),
         nullable=True,
@@ -508,8 +583,11 @@ class ProductVariant(Base):
     )
 
     __table_args__ = (
+        CheckConstraint("cost_price IS NULL OR cost_price >= 0", name="ck_product_variants_cost_price_non_negative"),
+        CheckConstraint("weight IS NULL OR weight >= 0", name="ck_product_variants_weight_non_negative"),
         Index("ix_product_variants_product_id", "product_id"),
         Index("ix_product_variants_organization_id", "organization_id"),
+        Index("ix_product_variants_org_product_active", "organization_id", "product_id", "is_active"),
         Index("ix_product_variants_sku", "sku"),
         Index("ix_product_variants_is_active", "is_active"),
         UniqueConstraint("organization_id", "sku", name="uq_product_variants_org_sku"),
@@ -533,20 +611,6 @@ class ProductVariant(Base):
             attributes=attributes,
             **kwargs,
         )
-
-    def available_stock(self) -> int:
-        """Get available stock (total - reserved)."""
-        return self.stock_quantity - self.reserved_quantity
-
-    def is_in_stock(self) -> bool:
-        """Check if the variant is in stock."""
-        return self.available_stock() > 0
-
-    def is_low_stock(self) -> bool:
-        """Check if the variant is at low stock level."""
-        if self.low_stock_threshold is None:
-            return False
-        return self.available_stock() <= self.low_stock_threshold
 
     def __repr__(self) -> str:
         return f"<ProductVariant(id={self.id}, sku={self.sku}, name={self.name})>"
@@ -613,8 +677,15 @@ class ProductImage(Base):
     __table_args__ = (
         Index("ix_product_images_product_id", "product_id"),
         Index("ix_product_images_variant_id", "variant_id"),
+        Index("ix_product_images_product_order", "product_id", "display_order"),
         Index("ix_product_images_is_primary", "is_primary"),
         Index("ix_product_images_display_order", "display_order"),
+        Index(
+            "uix_product_images_primary_per_product",
+            "product_id",
+            unique=True,
+            postgresql_where=text("is_primary = TRUE"),
+        ),
     )
 
 
@@ -712,13 +783,25 @@ class PriceList(Base):
         lazy="selectin",
     )
 
+    @property
+    def entry_count(self) -> int:
+        """Return the number of entries loaded for response summaries."""
+        return len(self.entries or [])
+
     __table_args__ = (
         Index("ix_price_lists_organization_id", "organization_id"),
+        Index("ix_price_lists_org_active_default", "organization_id", "is_active", "is_default"),
         Index("ix_price_lists_slug", "slug"),
         Index("ix_price_lists_is_default", "is_default"),
         Index("ix_price_lists_is_active", "is_active"),
         Index("ix_price_lists_valid_from", "valid_from"),
         Index("ix_price_lists_valid_to", "valid_to"),
+        Index(
+            "uix_price_lists_default_per_org",
+            "organization_id",
+            unique=True,
+            postgresql_where=text("is_default = TRUE"),
+        ),
         UniqueConstraint(
             "organization_id",
             "slug",
@@ -844,17 +927,45 @@ class PriceListEntry(Base):
 
     # Relationships
     price_list: Mapped["PriceList"] = relationship(back_populates="entries")
-    product: Mapped["Product"] = relationship(back_populates="price_entries")
+    product: Mapped["Product"] = relationship(back_populates="price_entries", lazy="selectin")
     variant: Mapped[Optional["ProductVariant"]] = relationship(
         back_populates="price_entries",
         lazy="selectin",
     )
 
+    @property
+    def product_name(self) -> Optional[str]:
+        """Expose compact product identity for API responses."""
+        return self.product.name if self.product else None
+
+    @property
+    def product_sku(self) -> Optional[str]:
+        """Expose compact product SKU for API responses."""
+        return self.product.sku if self.product else None
+
+    @property
+    def variant_name(self) -> Optional[str]:
+        """Expose compact variant identity for API responses."""
+        return self.variant.name if self.variant else None
+
     __table_args__ = (
+        CheckConstraint("price >= 0", name="ck_price_list_entries_price_non_negative"),
+        CheckConstraint("compare_at_price IS NULL OR compare_at_price >= 0", name="ck_price_list_entries_compare_price_non_negative"),
+        CheckConstraint("cost_price IS NULL OR cost_price >= 0", name="ck_price_list_entries_cost_price_non_negative"),
+        CheckConstraint("min_quantity >= 1", name="ck_price_list_entries_min_quantity_positive"),
+        CheckConstraint("max_quantity IS NULL OR max_quantity >= min_quantity", name="ck_price_list_entries_quantity_range"),
         Index("ix_price_list_entries_price_list_id", "price_list_id"),
         Index("ix_price_list_entries_product_id", "product_id"),
         Index("ix_price_list_entries_variant_id", "variant_id"),
+        Index("ix_price_list_entries_list_product_active", "price_list_id", "product_id", "is_active"),
         Index("ix_price_list_entries_is_active", "is_active"),
+        Index(
+            "uix_price_list_entries_base_product",
+            "price_list_id",
+            "product_id",
+            unique=True,
+            postgresql_where=text("variant_id IS NULL AND is_active = TRUE"),
+        ),
         UniqueConstraint(
             "price_list_id",
             "product_id",

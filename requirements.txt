@@ -79,6 +79,7 @@ mypy==1.17.1
 mypy_extensions==1.1.0
 nodeenv==1.10.0
 orjson==3.11.2
+openpyxl==3.1.5
 packaging==26.3
 paginate==0.5.7
 parso==0.8.7
@@ -106,6 +107,7 @@ pydantic-settings==2.10.1
 pydantic_core==2.46.4
 Pygments==2.20.0
 PyJWT==2.10.1
+pypdf==5.9.0
 pymdown-extensions==10.21.3
 pyparsing==3.3.2
 pytest==8.4.1
@@ -117,6 +119,7 @@ pytest-timeout==2.3.1
 pytest-xdist==3.8.0
 python-dateutil==2.9.0.post0
 python-discovery==1.5.2
+python-docx==1.1.2
 python-dotenv==1.1.1
 python-jose==3.5.0
 python-multipart==0.0.20

@@ -41,8 +41,13 @@ from app.modules.billing.repository import (
     SubscriptionUsageRepository,
 )
 from app.modules.crm.repository import CustomerRepository
+from app.modules.payments.enums import PaymentMethod as ExternalPaymentMethod, PaymentProviderCode, PaymentPurpose
+from app.modules.payments.provider import ProviderCustomer
+from app.modules.payments.service import PaymentService
 
 logger = get_logger(__name__)
+
+MAX_BILLING_QUERY_LIMIT = 1000
 
 
 class BillingService:
@@ -57,6 +62,7 @@ class BillingService:
         self._invoice_repo = BillingInvoiceRepository(session)
         self._payment_repo = PaymentRepository(session)
         self._customer_repo = CustomerRepository(session)
+        self._external_payment_service = PaymentService(session)
 
     # ===== Number Generation =====
 
@@ -72,6 +78,10 @@ class BillingService:
         """Generate a URL-friendly slug from a name."""
         slug = re.sub(r"-+", "-", re.sub(r"[^a-zA-Z0-9-]", "", name.strip().lower().replace(" ", "-"))).strip("-")
         return slug or "plan"
+
+    @staticmethod
+    def _clamp_limit(limit: int) -> int:
+        return max(1, min(limit, MAX_BILLING_QUERY_LIMIT))
 
     # ===== Plan Operations =====
 
@@ -128,8 +138,8 @@ class BillingService:
         """Get plans with filters."""
         return await self._plan_repo.get_by_organization(
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
             include_inactive=include_inactive,
         )
 
@@ -213,13 +223,14 @@ class BillingService:
             raise ConflictError("Customer already has an active subscription")
 
         if plan.trial_days > 0:
-            trial_end_date = utc_now() + timedelta(days=plan.trial_days)
+            trial_end_date = (kwargs.get("start_date") or utc_now()) + timedelta(days=plan.trial_days)
             kwargs["trial_end_date"] = trial_end_date
             status = SubscriptionStatus.TRIALING
         else:
             status = SubscriptionStatus.ACTIVE
 
-        end_date = utc_now() + timedelta(days=plan.get_period_days())
+        start_date = kwargs.get("start_date") or utc_now()
+        end_date = start_date + timedelta(days=plan.get_period_days())
         kwargs["end_date"] = end_date
 
         subscription = await self._subscription_repo.create(
@@ -259,8 +270,8 @@ class BillingService:
         """Get subscriptions with filters."""
         return await self._subscription_repo.get_by_organization(
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
             **filters,
         )
 
@@ -401,8 +412,8 @@ class BillingService:
 
         return await self._usage_repo.get_by_subscription(
             subscription_id=subscription_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
         )
 
     async def get_usage_limits(
@@ -429,6 +440,8 @@ class BillingService:
                 "percentage_used": current.percentage_used() if current else 0,
                 "is_exceeded": current.is_exceeded() if current else False,
                 "unit": current.unit if current else "requests",
+                "period_start": current.period_start if current else subscription.start_date,
+                "period_end": current.period_end if current else (subscription.end_date or utc_now()),
             })
 
         return limits
@@ -445,7 +458,8 @@ class BillingService:
         amount = plan.price if plan else Decimal(0)
 
         if subscription.discount > 0:
-            amount = amount * (1 - subscription.discount / 100)
+            discount_factor = Decimal("1") - (Decimal(str(subscription.discount)) / Decimal("100"))
+            amount = amount * discount_factor
 
         invoice_number = self._generate_invoice_number()
 
@@ -549,8 +563,8 @@ class BillingService:
         """Get invoices with filters."""
         return await self._invoice_repo.get_by_organization(
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
             **filters,
         )
 
@@ -635,6 +649,109 @@ class BillingService:
 
         return payment
 
+    async def initialize_external_invoice_payment(
+        self,
+        *,
+        invoice_id: UUID,
+        organization_id: UUID,
+        payment_method: ExternalPaymentMethod,
+        provider: PaymentProviderCode | None = None,
+        callback_url: str | None = None,
+    ):
+        """Create and initialize an external provider payment for an invoice."""
+        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
+        if invoice.status == InvoiceStatus.PAID:
+            raise ConflictError("Invoice is already paid")
+        if invoice.status == InvoiceStatus.CANCELLED:
+            raise ValidationError("Cannot pay a cancelled invoice")
+        if invoice.balance_due <= Decimal("0"):
+            raise ConflictError("Invoice has no balance due")
+
+        config = await self._external_payment_service.resolve_active_config(
+            organization_id=organization_id,
+            currency=invoice.currency,
+            payment_method=payment_method,
+            provider=provider,
+        )
+        transaction = await self._external_payment_service.create_transaction(
+            organization_id=organization_id,
+            user_id=None,
+            subscription_id=invoice.subscription_id,
+            billing_invoice_id=invoice.id,
+            provider=PaymentProviderCode(config.provider),
+            payment_method=payment_method,
+            payment_purpose=PaymentPurpose.BIZFLOW_SUBSCRIPTION,
+            amount=invoice.balance_due,
+            currency=invoice.currency,
+            metadata_={
+                "source": "billing",
+                "invoice_number": invoice.invoice_number,
+                "customer_id": str(invoice.customer_id),
+            },
+        )
+        initialization = await self._external_payment_service.initialize_provider_payment(
+            transaction_id=transaction.id,
+            organization_id=organization_id,
+            customer=ProviderCustomer(
+                email=getattr(invoice.customer, "email", None),
+                name=getattr(invoice.customer, "display_name", None) or getattr(invoice.customer, "name", None),
+                phone=getattr(invoice.customer, "phone", None),
+            ),
+            callback_url=callback_url,
+        )
+        transaction = await self._external_payment_service.get_transaction(transaction.id, organization_id)
+        return invoice, transaction, initialization
+
+    async def verify_external_invoice_payment(
+        self,
+        *,
+        invoice_id: UUID,
+        transaction_id: UUID,
+        organization_id: UUID,
+    ):
+        """Verify an external invoice payment and apply billing records once."""
+        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
+        transaction = await self._external_payment_service.get_transaction(transaction_id, organization_id)
+        if transaction.billing_invoice_id != invoice.id:
+            raise ValidationError("Payment transaction does not belong to this invoice")
+        verification = await self._external_payment_service.verify_provider_payment(transaction_id, organization_id)
+        invoice = await self._invoice_repo.get_by_id_or_raise(invoice_id, organization_id)
+        transaction = await self._external_payment_service.get_transaction(transaction_id, organization_id)
+        return invoice, transaction, verification
+
+    async def apply_external_payment_transaction(self, transaction) -> None:
+        """Apply a successful external payment transaction to billing once."""
+        if transaction.payment_purpose != PaymentPurpose.BIZFLOW_SUBSCRIPTION.value:
+            return
+        if transaction.billing_invoice_id is None or transaction.organization_id is None:
+            return
+        existing = await self._payment_repo.get_by_transaction_id(str(transaction.id), transaction.organization_id)
+        if existing is not None:
+            return
+        invoice = await self._invoice_repo.get_by_id(transaction.billing_invoice_id, transaction.organization_id)
+        if invoice is None or invoice.balance_due <= Decimal("0"):
+            return
+        amount = min(transaction.amount, invoice.balance_due)
+        method = (
+            PaymentMethod.BANK_TRANSFER
+            if transaction.payment_method == ExternalPaymentMethod.BANK_TRANSFER.value
+            else PaymentMethod.CREDIT_CARD
+        )
+        await self.record_payment(
+            invoice_id=invoice.id,
+            organization_id=transaction.organization_id,
+            amount=amount,
+            method=method,
+            transaction_id=str(transaction.id),
+            notes="External provider payment",
+            metadata_={
+                "source": "external_payment",
+                "provider": transaction.provider,
+                "provider_reference": transaction.provider_reference,
+                "internal_reference": transaction.internal_reference,
+            },
+        )
+
     async def get_payments(
         self,
         organization_id: UUID,
@@ -645,8 +762,8 @@ class BillingService:
         """Get payments with filters."""
         return await self._payment_repo.get_by_organization(
             organization_id=organization_id,
-            limit=limit,
-            offset=offset,
+            limit=self._clamp_limit(limit),
+            offset=max(0, offset),
             **filters,
         )
 
@@ -743,6 +860,7 @@ class BillingService:
             plan_name = sub.plan.name if sub.plan else "Unknown"
             plan_data = by_plan.get(plan_name, {"count": 0, "revenue": Decimal(0)})
             plan_data["count"] += 1
+            by_plan[plan_name] = plan_data
 
             if sub.is_active():
                 plan = await self._plan_repo.get_by_id(sub.plan_id, organization_id)
@@ -750,6 +868,7 @@ class BillingService:
                 mrr += price
                 arr += price * 12
                 total_revenue += price
+                plan_data["revenue"] += price
 
         active = sum(1 for s in subscriptions if s.is_active())
         trial = sum(1 for s in subscriptions if s.is_trialing())
@@ -763,6 +882,6 @@ class BillingService:
             "total_revenue": float(total_revenue),
             "monthly_recurring_revenue": float(mrr),
             "annual_recurring_revenue": float(arr),
-            "by_plan": [{"name": k, **v} for k, v in by_plan.items()],
+            "by_plan": [{"name": k, "count": v["count"], "revenue": float(v["revenue"])} for k, v in by_plan.items()],
             "by_status": [{"status": k, "count": v} for k, v in by_status.items()],
         }

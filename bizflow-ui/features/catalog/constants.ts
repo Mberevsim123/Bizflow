@@ -1,3 +1,5 @@
+import type { Route } from "next"
+
 export const PRODUCT_STATUSES = [
     { value: "draft", label: "Draft" },
     { value: "active", label: "Active" },
@@ -5,12 +7,20 @@ export const PRODUCT_STATUSES = [
     { value: "discontinued", label: "Discontinued" },
   ] as const
   
-  export const PRODUCT_STATUS_COLORS: Record<string, string> = {
-    draft: "bg-gray-100 text-gray-700",
-    active: "bg-green-100 text-green-700",
-    inactive: "bg-yellow-100 text-yellow-700",
-    discontinued: "bg-red-100 text-red-700",
-  }
+export const PRODUCT_STATUS_COLORS: Record<string, string> = {
+  draft: "bg-slate-500/10 text-slate-700 border-slate-500/20 dark:text-slate-300",
+  active: "bg-emerald-500/10 text-emerald-700 border-emerald-500/20 dark:text-emerald-300",
+  inactive: "bg-amber-500/10 text-amber-700 border-amber-500/20 dark:text-amber-300",
+  discontinued: "bg-rose-500/10 text-rose-700 border-rose-500/20 dark:text-rose-300",
+}
+
+export const PRODUCT_TYPES = [
+  { value: "physical", label: "Physical" },
+  { value: "service", label: "Service" },
+  { value: "digital", label: "Digital" },
+  { value: "bundle", label: "Bundle" },
+  { value: "component", label: "Component" },
+] as const
   
   export const WEIGHT_UNITS = [
     { value: "kg", label: "Kilogram (kg)" },
@@ -29,18 +39,25 @@ export const PRODUCT_STATUSES = [
     { value: "GHS", label: "Ghanaian Cedi (GH₵)" },
   ] as const
   
-  export const CATALOG_ROUTES = {
-    LIST: "/catalog",
-    CATEGORIES: "/catalog/categories",
-    CATEGORY_DETAIL: (id: string) => `/catalog/categories/${id}`,
-    CATEGORY_CREATE: "/catalog/categories/create",
-    PRODUCTS: "/catalog/products",
-    PRODUCT_DETAIL: (id: string) => `/catalog/products/${id}`,
-    PRODUCT_CREATE: "/catalog/products/create",
-    PRICE_LISTS: "/catalog/price-lists",
-    PRICE_LIST_DETAIL: (id: string) => `/catalog/price-lists/${id}`,
-    PRICE_LIST_CREATE: "/catalog/price-lists/create",
-  }
+export const CATALOG_ROUTES = {
+  LIST: "/catalog" as Route,
+  CATEGORIES: "/catalog/categories" as Route,
+  CATEGORY_DETAIL: (id: string) => `/catalog/categories/${id}` as Route,
+  CATEGORY_EDIT: (id: string) => `/catalog/categories/${id}/edit` as Route,
+  CATEGORY_CREATE: "/catalog/categories/create" as Route,
+  CATEGORY_CREATE_CHILD: (parentId: string) => `/catalog/categories/create?parent=${parentId}` as Route,
+  PRODUCTS: "/catalog/products" as Route,
+  PRODUCT_DETAIL: (id: string) => `/catalog/products/${id}` as Route,
+  PRODUCT_EDIT: (id: string) => `/catalog/products/${id}/edit` as Route,
+  PRODUCT_CREATE: "/catalog/products/create" as Route,
+  VARIANT_CREATE: (productId: string) => `/catalog/products/${productId}/variants/create` as Route,
+  VARIANT_EDIT: (variantId: string, productId: string) =>
+    `/catalog/variants/${variantId}/edit?product=${productId}` as Route,
+  PRICE_LISTS: "/catalog/price-lists" as Route,
+  PRICE_LIST_DETAIL: (id: string) => `/catalog/price-lists/${id}` as Route,
+  PRICE_LIST_EDIT: (id: string) => `/catalog/price-lists/${id}/edit` as Route,
+  PRICE_LIST_CREATE: "/catalog/price-lists/create" as Route,
+}
   
   export const DEFAULT_PAGE_SIZE = 20
   export const MAX_PAGE_SIZE = 100

@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
+import { EnterpriseSection } from "@/components/shared/enterprise-ui"
 import {
   Select,
   SelectContent,
@@ -26,20 +27,20 @@ import {
 } from "@/components/ui/select"
 import {
   createCategorySchema,
-  updateCategorySchema,
   type CreateCategoryFormValues,
-  type UpdateCategoryFormValues,
+  type CreateCategorySubmitValues,
 } from "@/features/catalog/schemas"
 import { useCreateCategory, useUpdateCategory } from "@/features/catalog/hooks"
+import { CATALOG_ROUTES } from "@/features/catalog/constants"
 import type { Category } from "@/features/catalog/types"
 import { cn } from "@/lib/utils"
-import { useOrganizationStore } from "@/stores"
 
 interface CategoryFormProps {
   className?: string
   initialData?: Category
   categories?: Category[]
   isEditing?: boolean
+  defaultParentId?: string | null
 }
 
 export function CategoryForm({
@@ -47,21 +48,20 @@ export function CategoryForm({
   initialData,
   categories = [],
   isEditing = false,
+  defaultParentId = null,
 }: CategoryFormProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreateCategory()
   const updateMutation = useUpdateCategory()
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreateCategoryFormValues | UpdateCategoryFormValues>({
-    resolver: zodResolver(isEditing ? updateCategorySchema : createCategorySchema),
+  const form = useForm<CreateCategoryFormValues, unknown, CreateCategorySubmitValues>({
+    resolver: zodResolver(createCategorySchema),
     defaultValues: {
-      organization_id: currentOrganization?.id || "",
       name: initialData?.name || "",
       slug: initialData?.slug || "",
       description: initialData?.description || "",
-      parent_id: initialData?.parent_id || null,
+      parent_id: initialData?.parent_id || defaultParentId,
       display_order: initialData?.display_order || 0,
       icon: initialData?.icon || "",
       image_url: initialData?.image_url || "",
@@ -86,23 +86,18 @@ export function CategoryForm({
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreateCategoryFormValues | UpdateCategoryFormValues) => {
-    const submitData = {
-      ...data,
-      organization_id: currentOrganization?.id,
-    }
-
+  const onSubmit = (data: CreateCategorySubmitValues) => {
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: submitData as UpdateCategoryFormValues },
+        { id: initialData.id, data },
         {
           onSuccess: () => {
-            router.push(`/catalog/categories/${initialData.id}`)
+            router.push(CATALOG_ROUTES.CATEGORY_DETAIL(initialData.id))
           },
         }
       )
     } else {
-      createMutation.mutate(submitData as CreateCategoryFormValues)
+      createMutation.mutate(data)
     }
   }
 
@@ -114,7 +109,11 @@ export function CategoryForm({
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className={cn("space-y-6", className)}>
-        <FormField
+        <EnterpriseSection
+          title="Category Identity"
+          description="Define the category name, URL identifier, and description used across the catalog."
+        >
+          <FormField
           control={form.control}
           name="name"
           render={({ field }) => (
@@ -126,9 +125,9 @@ export function CategoryForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        <FormField
+          <FormField
           control={form.control}
           name="slug"
           render={({ field }) => (
@@ -147,9 +146,9 @@ export function CategoryForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        <FormField
+          <FormField
           control={form.control}
           name="description"
           render={({ field }) => (
@@ -166,9 +165,14 @@ export function CategoryForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <EnterpriseSection
+          title="Structure & Presentation"
+          description="Control hierarchy, display order, icon metadata, imagery, and visibility."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="parent_id"
@@ -176,8 +180,8 @@ export function CategoryForm({
               <FormItem>
                 <FormLabel>Parent Category</FormLabel>
                 <Select
-                  onValueChange={field.onChange}
-                  value={field.value || undefined}
+                  onValueChange={(value) => field.onChange(value === "none" ? null : value)}
+                  value={field.value || "none"}
                   disabled={isPending}
                 >
                   <FormControl>
@@ -186,7 +190,7 @@ export function CategoryForm({
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
-                    <SelectItem value="">None (Root Category)</SelectItem>
+                    <SelectItem value="none">None (Root Category)</SelectItem>
                     {parentOptions.map((category) => (
                       <SelectItem key={category.id} value={category.id}>
                         {category.name}
@@ -221,9 +225,9 @@ export function CategoryForm({
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="icon"
@@ -255,16 +259,16 @@ export function CategoryForm({
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <FormField
+          <FormField
           control={form.control}
           name="is_active"
           render={({ field }) => (
             <FormItem className="flex flex-row items-start gap-3 space-y-0 rounded-md border p-4">
               <FormControl>
                 <Checkbox
-                  checked={field.value}
+                  checked={field.value ?? false}
                   onCheckedChange={field.onChange}
                   disabled={isPending}
                 />
@@ -277,9 +281,10 @@ export function CategoryForm({
               </div>
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-end">
           <Button
             type="button"
             variant="outline"
@@ -294,7 +299,7 @@ export function CategoryForm({
         </div>
 
         {(createMutation.isError || updateMutation.isError) && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {createMutation.error?.message ||
               updateMutation.error?.message ||
               "Failed to save category. Please try again."}

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
+import { EnterpriseSection } from "@/components/shared/enterprise-ui"
 import {
   Select,
   SelectContent,
@@ -24,13 +25,18 @@ import {
 } from "@/components/ui/select"
 import {
   createPriceListEntrySchema,
-  updatePriceListEntrySchema,
   type CreatePriceListEntryFormValues,
-  type UpdatePriceListEntryFormValues,
+  type CreatePriceListEntrySubmitValues,
 } from "@/features/catalog/schemas"
 import { useCreatePriceListEntry, useUpdatePriceListEntry } from "@/features/catalog/hooks"
 import type { PriceListEntry, Product, ProductVariant } from "@/features/catalog/types"
 import { cn } from "@/lib/utils"
+
+function decimalToNumber(value: PriceListEntry["price"] | null | undefined): number | undefined {
+  if (value === null || value === undefined) return undefined
+  const numberValue = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(numberValue) ? numberValue : undefined
+}
 
 interface PriceListEntryFormProps {
   className?: string
@@ -54,17 +60,17 @@ export function PriceListEntryForm({
   onSuccess,
 }: PriceListEntryFormProps) {
   const createMutation = useCreatePriceListEntry(priceListId)
-  const updateMutation = useUpdatePriceListEntry()
+  const updateMutation = useUpdatePriceListEntry(priceListId)
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreatePriceListEntryFormValues | UpdatePriceListEntryFormValues>({
-    resolver: zodResolver(isEditing ? updatePriceListEntrySchema : createPriceListEntrySchema),
+  const form = useForm<CreatePriceListEntryFormValues, unknown, CreatePriceListEntrySubmitValues>({
+    resolver: zodResolver(createPriceListEntrySchema),
     defaultValues: {
       product_id: initialData?.product_id || selectedProductId || "",
       variant_id: initialData?.variant_id || null,
-      price: initialData?.price || 0,
-      compare_at_price: initialData?.compare_at_price || undefined,
-      cost_price: initialData?.cost_price || undefined,
+      price: decimalToNumber(initialData?.price) || 0,
+      compare_at_price: decimalToNumber(initialData?.compare_at_price),
+      cost_price: decimalToNumber(initialData?.cost_price),
       min_quantity: initialData?.min_quantity || 1,
       max_quantity: initialData?.max_quantity || null,
       is_active: initialData?.is_active !== undefined ? initialData.is_active : true,
@@ -72,17 +78,20 @@ export function PriceListEntryForm({
     },
   })
 
-  const selectedProduct = products.find((p) => p.id === form.watch("product_id"))
-  const availableVariants = variants.filter((v) => v.product_id === form.watch("product_id"))
+  const selectedProductIdValue = useWatch({
+    control: form.control,
+    name: "product_id",
+  })
+  const availableVariants = variants.filter((variant) => variant.product_id === selectedProductIdValue)
 
   useEffect(() => {
     if (initialData) {
       form.reset({
         product_id: initialData.product_id,
         variant_id: initialData.variant_id || null,
-        price: initialData.price,
-        compare_at_price: initialData.compare_at_price || undefined,
-        cost_price: initialData.cost_price || undefined,
+        price: decimalToNumber(initialData.price) || 0,
+        compare_at_price: decimalToNumber(initialData.compare_at_price),
+        cost_price: decimalToNumber(initialData.cost_price),
         min_quantity: initialData.min_quantity || 1,
         max_quantity: initialData.max_quantity || null,
         is_active: initialData.is_active !== undefined ? initialData.is_active : true,
@@ -91,21 +100,34 @@ export function PriceListEntryForm({
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreatePriceListEntryFormValues | UpdatePriceListEntryFormValues) => {
+  const onSubmit = (data: CreatePriceListEntrySubmitValues) => {
     if (isEditing && initialData) {
+      const updateData = {
+        price: data.price,
+        compare_at_price: data.compare_at_price,
+        cost_price: data.cost_price,
+        min_quantity: data.min_quantity,
+        max_quantity: data.max_quantity,
+        is_active: data.is_active,
+        metadata: data.metadata,
+      }
       updateMutation.mutate(
-        { id: initialData.id, data: data as UpdatePriceListEntryFormValues },
+        { id: initialData.id, data: updateData },
         { onSuccess }
       )
     } else {
-      createMutation.mutate(data as CreatePriceListEntryFormValues, { onSuccess })
+      createMutation.mutate(data, { onSuccess })
     }
   }
 
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className={cn("space-y-4", className)}>
-        <FormField
+        <EnterpriseSection
+          title="Product Scope"
+          description="Select the product and optional variant this price entry applies to."
+        >
+          <FormField
           control={form.control}
           name="product_id"
           render={({ field }) => (
@@ -132,18 +154,18 @@ export function PriceListEntryForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        {availableVariants.length > 0 && (
-          <FormField
+          {availableVariants.length > 0 && (
+            <FormField
             control={form.control}
             name="variant_id"
             render={({ field }) => (
               <FormItem>
                 <FormLabel>Variant (Optional)</FormLabel>
                 <Select
-                  onValueChange={field.onChange}
-                  value={field.value || undefined}
+                  onValueChange={(value) => field.onChange(value === "all" ? null : value)}
+                  value={field.value || "all"}
                   disabled={isPending}
                 >
                   <FormControl>
@@ -152,7 +174,7 @@ export function PriceListEntryForm({
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
-                    <SelectItem value="">All variants</SelectItem>
+                    <SelectItem value="all">All variants</SelectItem>
                     {availableVariants.map((variant) => (
                       <SelectItem key={variant.id} value={variant.id}>
                         {variant.name} ({variant.sku})
@@ -163,10 +185,15 @@ export function PriceListEntryForm({
                 <FormMessage />
               </FormItem>
             )}
-          />
-        )}
+            />
+          )}
+        </EnterpriseSection>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <EnterpriseSection
+          title="Pricing Rules"
+          description="Set selling price, comparison price, cost, quantity range, and activation."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="price"
@@ -208,9 +235,9 @@ export function PriceListEntryForm({
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="cost_price"
@@ -251,9 +278,9 @@ export function PriceListEntryForm({
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <FormField
+          <FormField
           control={form.control}
           name="max_quantity"
           render={({ field }) => (
@@ -265,6 +292,7 @@ export function PriceListEntryForm({
                   placeholder="Unlimited"
                   disabled={isPending}
                   {...field}
+                  value={field.value ?? ""}
                   onChange={(e) => field.onChange(parseInt(e.target.value, 10) || null)}
                 />
               </FormControl>
@@ -274,16 +302,16 @@ export function PriceListEntryForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        <FormField
+          <FormField
           control={form.control}
           name="is_active"
           render={({ field }) => (
             <FormItem className="flex flex-row items-start gap-3 space-y-0 rounded-md border p-4">
               <FormControl>
                 <Checkbox
-                  checked={field.value}
+                  checked={field.value ?? false}
                   onCheckedChange={field.onChange}
                   disabled={isPending}
                 />
@@ -296,9 +324,10 @@ export function PriceListEntryForm({
               </div>
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" onClick={onSuccess} disabled={isPending}>
             Cancel
           </Button>
@@ -308,7 +337,7 @@ export function PriceListEntryForm({
         </div>
 
         {(createMutation.isError || updateMutation.isError) && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {createMutation.error?.message ||
               updateMutation.error?.message ||
               "Failed to save price list entry. Please try again."}

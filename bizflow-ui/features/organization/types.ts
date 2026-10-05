@@ -10,6 +10,7 @@ export interface Organization {
   settings: Record<string, unknown> | null
   subscription_plan: string | null
   subscription_expires_at: string | null
+  business_scope_id: string
   created_by: string | null
   created_at: string
   updated_at: string

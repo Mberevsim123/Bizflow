@@ -51,6 +51,11 @@ function getOrganizationId(): string | null {
   return useOrganizationStore.getState().currentOrganization?.id || null;
 }
 
+function isAuthEndpoint(url?: string): boolean {
+  if (!url) return false;
+  return /\/auth\/(login|register|refresh|password-reset|verify\/phone|verify\/email)/.test(url);
+}
+
 function extractErrorMessage(data: unknown, fallback: string): string {
   if (!data) return fallback;
   if (typeof data === "string") return data;
@@ -116,7 +121,11 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      error.response?.status === 401 &&
+      !originalRequest._retry &&
+      !isAuthEndpoint(originalRequest.url)
+    ) {
       originalRequest._retry = true;
 
       try {
@@ -144,8 +153,13 @@ apiClient.interceptors.response.use(
             return apiClient(originalRequest);
           }
         }
+
+        clearAuth();
+        notifyAuthExpired();
+        redirectToLogin();
       } catch {
         clearAuth();
+        notifyAuthExpired();
         redirectToLogin();
       }
     }
@@ -240,6 +254,11 @@ function redirectToLogin(): void {
 
     window.location.replace(`/login?redirect=${currentPath}`);
   }
+}
+
+function notifyAuthExpired(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("bizflow:auth-expired"));
 }
 
 export function updateOrganizationContext(

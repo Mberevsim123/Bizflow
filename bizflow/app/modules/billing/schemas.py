@@ -16,6 +16,8 @@ from app.modules.billing.enums import (
     PaymentMethod,
     UsageUnit,
 )
+from app.modules.payments.enums import PaymentMethod as ExternalPaymentMethod, PaymentProviderCode
+from app.modules.payments.schemas import PaymentInitializationResponse, PaymentTransactionResponse, PaymentVerificationResponse
 
 _MONEY_KWARGS = {"max_digits": 19, "decimal_places": 4}
 _METADATA_FIELD = Field(
@@ -351,6 +353,30 @@ class PaymentRequest(BaseModel):
     _normalize_transaction_id = field_validator("transaction_id", mode="before")(_strip_optional)
     _normalize_notes = field_validator("notes", mode="before")(_strip_optional)
     _validate_payment_date = field_validator("payment_date")(_optional_tz_aware)
+
+
+class ExternalInvoicePaymentInitializeRequest(BaseModel):
+    """Initialize an external provider payment for a billing invoice."""
+
+    payment_method: ExternalPaymentMethod = ExternalPaymentMethod.CARD
+    provider: Optional[PaymentProviderCode] = None
+    callback_url: Optional[str] = Field(None, max_length=1000)
+
+
+class ExternalInvoicePaymentInitializeResponse(BaseModel):
+    """External billing invoice payment initialization response."""
+
+    invoice: "BillingInvoiceResponse"
+    payment: PaymentTransactionResponse
+    initialization: PaymentInitializationResponse
+
+
+class ExternalInvoicePaymentVerificationResponse(BaseModel):
+    """External billing invoice payment verification response."""
+
+    invoice: "BillingInvoiceResponse"
+    payment: PaymentTransactionResponse
+    verification: PaymentVerificationResponse
 
 
 class PaymentResponse(BaseModel):

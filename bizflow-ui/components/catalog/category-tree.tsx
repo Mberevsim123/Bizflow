@@ -5,9 +5,12 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ChevronRight, ChevronDown, Folder, FolderOpen, Plus, Edit, Trash2, MoreHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  EnterpriseEmptyState,
+  EnterpriseErrorState,
+  EnterpriseStatusBadge,
+} from "@/components/shared/enterprise-ui"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,7 +42,7 @@ export function CategoryTree({ organizationId, className }: CategoryTreeProps) {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
-  const { data: categories, isLoading, isError } = useCategoryTree(organizationId)
+  const { data: categories, isLoading, isError, refetch } = useCategoryTree(organizationId)
   const deleteMutation = useDeleteCategory()
 
   const toggleExpand = (id: string) => {
@@ -73,23 +76,21 @@ export function CategoryTree({ organizationId, className }: CategoryTreeProps) {
   }
 
   if (isError) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Failed to load categories. Please try again.
-      </div>
-    )
+    return <EnterpriseErrorState title="Failed to load categories" onRetry={() => refetch()} />
   }
 
   if (!categories || categories.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">
-        <Folder className="h-8 w-8 text-muted-foreground/50" />
-        <h4 className="mt-2 text-sm font-medium">No categories</h4>
-        <p className="text-xs text-muted-foreground">Create your first category</p>
-        <Button className="mt-4" asChild>
-          <Link href={CATALOG_ROUTES.CATEGORY_CREATE}>Create Category</Link>
-        </Button>
-      </div>
+      <EnterpriseEmptyState
+        icon={Folder}
+        title="No categories"
+        description="Create the first category for this catalog."
+        action={
+          <Button asChild>
+            <Link href={CATALOG_ROUTES.CATEGORY_CREATE}>Create Category</Link>
+          </Button>
+        }
+      />
     )
   }
 
@@ -101,7 +102,7 @@ export function CategoryTree({ organizationId, className }: CategoryTreeProps) {
       <div key={category.id} className="relative">
         <div
           className={cn(
-            "flex items-center gap-2 rounded-lg p-2 transition-colors hover:bg-muted/50",
+            "flex items-center gap-2 rounded-md p-2 transition-colors hover:bg-muted/50",
             depth > 0 && "ml-6"
           )}
         >
@@ -133,14 +134,10 @@ export function CategoryTree({ organizationId, className }: CategoryTreeProps) {
             )}
             <span className="text-sm font-medium">{category.name}</span>
             {!category.is_active && (
-              <Badge variant="secondary" className="text-xs">
-                Inactive
-              </Badge>
+              <EnterpriseStatusBadge status="inactive" label="Inactive" />
             )}
             {category.product_count !== undefined && category.product_count > 0 && (
-              <Badge variant="outline" className="text-xs">
-                {category.product_count} products
-              </Badge>
+              <EnterpriseStatusBadge status="confirmed" label={`${category.product_count} products`} />
             )}
           </div>
 
@@ -158,13 +155,13 @@ export function CategoryTree({ organizationId, className }: CategoryTreeProps) {
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
-                <Link href={`${CATALOG_ROUTES.CATEGORY_DETAIL(category.id)}/edit`}>
+                <Link href={CATALOG_ROUTES.CATEGORY_EDIT(category.id)}>
                   <Edit className="mr-2 h-4 w-4" />
                   Edit
                 </Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
-                <Link href={`${CATALOG_ROUTES.CATEGORY_CREATE}?parent=${category.id}`}>
+                <Link href={CATALOG_ROUTES.CATEGORY_CREATE_CHILD(category.id)}>
                   <Plus className="mr-2 h-4 w-4" />
                   Add Subcategory
                 </Link>

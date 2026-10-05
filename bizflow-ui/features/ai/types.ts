@@ -11,11 +11,18 @@ export type FileProcessingStatus = 'uploaded' | 'processing' | 'completed' | 'fa
 export type ToolExecutionStatus =
   | 'pending'
   | 'confirmation_required'
+  | 'confirmation_pending'
   | 'executing'
+  | 'success'
+  | 'error'
+  | 'timeout'
+  | 'unauthorized'
   | 'completed'
   | 'failed'
   | 'cancelled';
 export type ToolRiskLevel = 'low' | 'medium' | 'high' | 'critical';
+export type ActionRisk = 'R0' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5';
+export type AIApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'executed';
 export type ToolCategory =
   | 'crm'
   | 'sales'
@@ -25,8 +32,36 @@ export type ToolCategory =
   | 'analytics'
   | 'audit'
   | 'finance'
+  | 'payments'
+  | 'billing'
+  | 'integrations'
+  | 'marketplace'
+  | 'admin'
   | 'document'
   | 'read';
+
+export interface AIUIContext {
+  [key: string]: unknown;
+  route?: string;
+  route_id?: string;
+  module?: string;
+  domain?: string;
+  resource?: string;
+  action?: string;
+  resource_id?: string;
+  selected_resource_id?: string;
+  selected_resource_ids?: string[];
+  form_context?: Record<string, unknown>;
+}
+
+export interface AIAgentRouteMetadata {
+  agent_id?: string;
+  domain?: string;
+  intent?: string;
+  confidence?: string;
+  reason?: string;
+  allowed_tools?: string[];
+}
 
 export interface IMessage {
   id: string;
@@ -39,18 +74,21 @@ export interface IMessage {
     input_tokens?: number;
     output_tokens?: number;
     total_tokens?: number;
-    [key: string]: any;
+    [key: string]: unknown;
   } | null;
   tool_calls?: Array<{
     id?: string;
     tool_name?: string;
     name?: string;
-    arguments?: Record<string, any>;
-    args?: Record<string, any>;
-    [key: string]: any;
+    arguments?: Record<string, unknown>;
+    args?: Record<string, unknown>;
+    [key: string]: unknown;
   }> | null;
   is_summary?: boolean;
-  metadata?: Record<string, any> | null;
+  metadata?: (Record<string, unknown> & {
+    agent?: AIAgentRouteMetadata;
+    collaborating_agents?: AIAgentRouteMetadata[];
+  }) | null;
   created_at: string;
 }
 
@@ -63,8 +101,8 @@ export interface IConversation {
   provider: AIProvider;
   model: string;
   status: ConversationStatus;
-  context?: Record<string, any> | null;
-  metadata?: Record<string, any> | null;
+  context?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
   message_count?: number;
   token_usage_total?: number;
   last_message_at?: string | null;
@@ -77,8 +115,8 @@ export interface IConversationCreateRequest {
   title?: string;
   provider?: AIProvider | null;
   model?: string | null;
-  context?: Record<string, any> | null;
-  metadata?: Record<string, any> | null;
+  context?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface IConversationUpdateRequest {
@@ -92,7 +130,7 @@ export interface IChatRequest {
   title?: string | null;
   provider?: AIProvider | null;
   model?: string | null;
-  context?: Record<string, any> | null;
+  context?: Record<string, unknown> | null;
   file_ids?: string[] | null;
   use_rag?: boolean;
   stream?: boolean;
@@ -100,18 +138,19 @@ export interface IChatRequest {
 
 export interface IAIToolCallResponse {
   id: string;
-  organization_id: string;
-  user_id: string;
-  conversation_id: string;
+  organization_id?: string;
+  user_id?: string;
+  conversation_id?: string;
   message_id?: string | null;
   tool_name: string;
-  arguments: Record<string, any>;
+  arguments?: Record<string, unknown>;
   status: ToolExecutionStatus;
-  result?: Record<string, any> | null;
+  result?: Record<string, unknown> | null;
   error?: string | null;
   duration_ms?: number | null;
-  metadata?: Record<string, any> | null;
-  created_at: string;
+  requires_user_confirmation?: boolean;
+  metadata?: Record<string, unknown> | null;
+  created_at?: string;
 }
 
 export interface IChatResponse {
@@ -124,7 +163,7 @@ export interface IChatResponse {
     chunk_id: string;
     file_id: string;
     score: number;
-    [key: string]: any;
+    [key: string]: unknown;
   }> | null;
   conversation?: IConversation | null;
 }
@@ -144,7 +183,7 @@ export interface IAIFileResponse {
   checksum: string;
   processing_status: FileProcessingStatus;
   processing_error?: string | null;
-  metadata?: Record<string, any> | null;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
@@ -190,10 +229,41 @@ export interface IAIConfigResponse {
   max_tokens: number;
   temperature: number;
   is_active: boolean;
-  metadata?: Record<string, any> | null;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
+
+export interface IAIControlPolicyResponse {
+  id: string;
+  organization_id: string;
+  ai_enabled: boolean;
+  analytics_enabled: boolean;
+  recommendations_enabled: boolean;
+  catalog_actions_enabled: boolean;
+  inventory_actions_enabled: boolean;
+  purchasing_actions_enabled: boolean;
+  finance_actions_enabled: boolean;
+  autonomous_actions_enabled: boolean;
+  metadata?: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type IAIControlPolicyUpdateRequest = Partial<
+  Pick<
+    IAIControlPolicyResponse,
+    | 'ai_enabled'
+    | 'analytics_enabled'
+    | 'recommendations_enabled'
+    | 'catalog_actions_enabled'
+    | 'inventory_actions_enabled'
+    | 'purchasing_actions_enabled'
+    | 'finance_actions_enabled'
+    | 'autonomous_actions_enabled'
+    | 'metadata'
+  >
+>;
 
 export interface IAIUsageResponse {
   id: string;
@@ -209,7 +279,7 @@ export interface IAIUsageResponse {
   duration_ms?: number | null;
   success: boolean;
   error?: string | null;
-  metadata?: Record<string, any> | null;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -232,12 +302,12 @@ export interface IToolSpecResponse {
   category: ToolCategory;
   risk_level: ToolRiskLevel;
   requires_confirmation: boolean;
-  parameters: Record<string, any>;
+  parameters: Record<string, unknown>;
 }
 
 export interface IToolCallRequest {
   tool_name: string;
-  arguments: Record<string, any>;
+  arguments: Record<string, unknown>;
   conversation_id?: string | null;
 }
 
@@ -246,16 +316,48 @@ export interface IToolConfirmationRequest {
   confirm?: boolean;
 }
 
+export interface IAIApprovalDecisionRequest {
+  approve: boolean;
+  reason?: string | null;
+}
+
+export interface IAIApprovalResponse {
+  id: string;
+  organization_id: string;
+  business_scope_id: string;
+  tool_call_id: string;
+  conversation_id: string;
+  requested_by_user_id: string;
+  approved_by_user_id?: string | null;
+  agent_id?: string | null;
+  agent_version: string;
+  request_id?: string | null;
+  proposed_action: string;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  arguments: Record<string, unknown>;
+  risk_level: ActionRisk;
+  status: AIApprovalStatus;
+  result?: Record<string, unknown> | null;
+  rejection_reason?: string | null;
+  expires_at: string;
+  approved_at?: string | null;
+  executed_at?: string | null;
+  metadata?: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface IQueryRequest {
   query: string;
-  context?: Record<string, any> | null;
+  context?: Record<string, unknown> | null;
   conversation_id?: string | null;
   use_rag?: boolean;
 }
 
 export interface IQueryResponse {
   answer: string;
-  sources?: Array<Record<string, any>> | null;
+  sources?: Array<Record<string, unknown>> | null;
   confidence?: number | null;
   conversation_id?: string | null;
 }

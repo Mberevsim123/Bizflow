@@ -1,6 +1,5 @@
 "use client"
 
-import { useState } from "react"
 import { useForm, useFieldArray } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Button } from "@/components/ui/button"
@@ -17,7 +16,6 @@ import { Textarea } from "@/components/ui/textarea"
 import { recordCountSchema, type RecordCountFormValues } from "@/features/inventory/schemas"
 import { useRecordCountItems } from "@/features/inventory/hooks"
 import { cn } from "@/lib/utils"
-import { Card, CardContent } from "@/components/ui/card"
 
 interface CountRecordFormProps {
   className?: string
@@ -71,11 +69,10 @@ export function CountRecordForm({
         {fields.map((field, index) => {
           const item = initialItems[index]
           return (
-            <Card key={field.id}>
-              <CardContent className="p-4 space-y-4">
+            <div key={field.id} className="space-y-4 rounded-md border bg-background p-4">
                 <div>
                   <p className="font-medium">{item.product_name || item.product_id}</p>
-                  <p className="text-sm text-muted-foreground">SKU: {item.product_sku || "N/A"}</p>
+                  <p className="text-sm text-muted-foreground">SKU: {item.product_sku || "—"}</p>
                   <p className="text-sm text-muted-foreground">
                     System Quantity: {item.system_quantity}
                   </p>
@@ -121,8 +118,7 @@ export function CountRecordForm({
                     </FormItem>
                   )}
                 />
-              </CardContent>
-            </Card>
+            </div>
           )
         })}
 
@@ -136,7 +132,7 @@ export function CountRecordForm({
         </div>
 
         {recordMutation.isError && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {recordMutation.error?.message || "Failed to record counts. Please try again."}
           </div>
         )}

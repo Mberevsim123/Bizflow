@@ -32,9 +32,8 @@ export function RoleList({ className }: RoleListProps) {
   const { data, isLoading, error } = useRoles({ include_system_roles: true, active_only: true })
   const deleteRole = useDeleteRole()
 
-  const roles = data?.items || []
-
   const filteredRoles = useMemo(() => {
+    const roles = data?.items || []
     let result = roles
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase().trim()
@@ -46,7 +45,7 @@ export function RoleList({ className }: RoleListProps) {
       )
     }
     return result
-  }, [roles, searchQuery])
+  }, [data?.items, searchQuery])
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -186,7 +185,7 @@ export function RoleList({ className }: RoleListProps) {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Role</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete the role "{deleteTarget?.name}"? This action cannot be undone.
+              Are you sure you want to delete the role &quot;{deleteTarget?.name}&quot;? This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

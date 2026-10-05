@@ -363,6 +363,27 @@ async def deliver_event(
 # ===== Health Endpoints =====
 
 @router.get(
+    "/health/all",
+    response_model=APIResponse[list[IntegrationHealthResponse]],
+    summary="Check all integrations health",
+    dependencies=[Depends(require_permission("integrations.health.read", scope_type=ScopeType.ORGANIZATION))],
+)
+async def check_all_integrations_health(
+    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
+    session: AsyncSession = Depends(get_db),
+) -> APIResponse[list[IntegrationHealthResponse]]:
+    """Check the health of all integrations."""
+    service = IntegrationService(session)
+
+    results = await service.check_all_integrations(organization_id)
+
+    return APIResponse(
+        data=[IntegrationHealthResponse(**r) for r in results],
+        message="All integration health checks completed",
+    )
+
+
+@router.get(
     "/{integration_id}/health",
     response_model=APIResponse[IntegrationHealthResponse],
     summary="Check integration health",
@@ -381,27 +402,6 @@ async def check_integration_health(
     return APIResponse(
         data=IntegrationHealthResponse(**health),
         message="Integration health check completed",
-    )
-
-
-@router.get(
-    "/health/all",
-    response_model=APIResponse[list[IntegrationHealthResponse]],
-    summary="Check all integrations health",
-    dependencies=[Depends(require_permission("integrations.health.read", scope_type=ScopeType.ORGANIZATION))],
-)
-async def check_all_integrations_health(
-    organization_id: Annotated[UUID, Depends(get_current_organization_id)],
-    session: AsyncSession = Depends(get_db),
-) -> APIResponse[list[IntegrationHealthResponse]]:
-    """Check the health of all integrations."""
-    service = IntegrationService(session)
-
-    results = await service.check_all_integrations(organization_id)
-
-    return APIResponse(
-        data=[IntegrationHealthResponse(**r) for r in results],
-        message="All integration health checks completed",
     )
 
 

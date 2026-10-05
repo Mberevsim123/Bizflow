@@ -1,18 +1,20 @@
 "use client"
 
 import { PriceListForm } from "@/components/catalog/price-list-form"
+import { EnterprisePage, EnterprisePageHeader } from "@/components/shared/enterprise-ui"
+import { BadgeDollarSign } from "lucide-react"
 
 export default function CreatePriceListPage() {
   return (
-    <div className="space-y-6 max-w-2xl">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Create Price List</h1>
-        <p className="text-muted-foreground">
-          Create a new price list for your products.
-        </p>
-      </div>
+    <EnterprisePage className="max-w-5xl">
+      <EnterprisePageHeader
+        eyebrow="Catalog"
+        title="Create Price List"
+        description="Define a commercial price list with currency, tax behavior, validity, and activation policy."
+        icon={BadgeDollarSign}
+      />
 
       <PriceListForm />
-    </div>
+    </EnterprisePage>
   )
 }

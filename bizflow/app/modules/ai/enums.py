@@ -49,6 +49,37 @@ class ToolRiskLevel(str, Enum):
     CRITICAL = "critical"
 
 
+class ActionRisk(str, Enum):
+    """Centralized BizFlow AI action risk classification."""
+
+    READ = "R0"
+    ANALYTICAL = "R1"
+    LOW = "R2"
+    MEDIUM = "R3"
+    HIGH = "R4"
+    CRITICAL = "R5"
+
+
+class AIExecutionStatus(str, Enum):
+    """Lifecycle status for a routed AI execution turn."""
+
+    RUNNING = "running"
+    SUCCESS = "success"
+    ERROR = "error"
+    UNAUTHORIZED = "unauthorized"
+    CANCELLED = "cancelled"
+
+
+class AIApprovalStatus(str, Enum):
+    """Lifecycle state for human approval records."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    EXECUTED = "executed"
+
+
 class ConversationStatus(str, Enum):
     """Conversation lifecycle states."""
 

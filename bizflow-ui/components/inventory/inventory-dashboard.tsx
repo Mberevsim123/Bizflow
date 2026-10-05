@@ -1,44 +1,117 @@
 "use client"
 
+import { useState } from "react"
 import { useRouter } from "next/navigation"
-import type { Route } from "next"
-import { Package, Warehouse, AlertCircle, Box, Truck, ClipboardList } from "lucide-react"
-import { useOrganizationStore } from "@/stores"
-import { useStockBalances, useAlerts, useMovements, useCounts } from "@/features/inventory/hooks"
+import { AlertCircle, Boxes, ClipboardList, Package, Plus, RotateCw, Sparkles, Truck, Warehouse } from "lucide-react"
+import { useAgentAction, type AgentAnalysisResult } from "@/features/ai"
+import { useAlerts, useCounts, useMovements, useStockBalances, useTransfers } from "@/features/inventory/hooks"
 import { INVENTORY_ROUTES } from "@/features/inventory/constants"
-import { PermissionGuard } from "@/components/access/permission-guard"
+import { useOrganizationStore } from "@/stores"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Skeleton } from "@/components/ui/skeleton"
+import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { InventoryAIAnalysis } from "./inventory-ai-analysis"
+import {
+  InventoryListSkeleton,
+  InventoryMetricCard,
+  InventoryPageHeader,
+  InventorySectionCard,
+  formatInventoryNumber,
+} from "./inventory-ui"
 
 interface InventoryDashboardProps {
   className?: string
 }
 
+const createActions = [
+  {
+    label: "Adjust Stock",
+    icon: Package,
+    route: INVENTORY_ROUTES.BALANCES_ADJUST,
+  },
+  {
+    label: "New Movement",
+    icon: RotateCw,
+    route: INVENTORY_ROUTES.MOVEMENTS_CREATE,
+  },
+  {
+    label: "New Transfer",
+    icon: Truck,
+    route: INVENTORY_ROUTES.TRANSFERS_CREATE,
+  },
+  {
+    label: "New Reservation",
+    icon: Package,
+    route: INVENTORY_ROUTES.RESERVATIONS_CREATE,
+  },
+  {
+    label: "New Count",
+    icon: ClipboardList,
+    route: INVENTORY_ROUTES.COUNTS_CREATE,
+  },
+] as const
+
+const moduleLinks = [
+  {
+    label: "Stock Balances",
+    icon: Boxes,
+    route: INVENTORY_ROUTES.BALANCES,
+  },
+  {
+    label: "Movements",
+    icon: RotateCw,
+    route: INVENTORY_ROUTES.MOVEMENTS,
+  },
+  {
+    label: "Transfers",
+    icon: Truck,
+    route: INVENTORY_ROUTES.TRANSFERS,
+  },
+  {
+    label: "Reservations",
+    icon: Package,
+    route: INVENTORY_ROUTES.RESERVATIONS,
+  },
+  {
+    label: "Counts",
+    icon: ClipboardList,
+    route: INVENTORY_ROUTES.COUNTS,
+  },
+  {
+    label: "Alerts",
+    icon: AlertCircle,
+    route: INVENTORY_ROUTES.ALERTS,
+  },
+] as const
+
 export function InventoryDashboard({ className }: InventoryDashboardProps) {
   const router = useRouter()
   const { currentOrganization } = useOrganizationStore()
+  const { toast } = useToast()
+  const agentAction = useAgentAction()
+  const [inventoryAnalysis, setInventoryAnalysis] = useState<AgentAnalysisResult | null>(null)
 
   const { data: balancesData, isLoading: balancesLoading } = useStockBalances({
     organization_id: currentOrganization?.id || "",
     page: 1,
-    page_size: 1,
+    page_size: 50,
   })
-
   const { data: alertsData, isLoading: alertsLoading } = useAlerts({
     organization_id: currentOrganization?.id || "",
     page: 1,
     page_size: 1,
     unresolved_only: true,
   })
-
   const { data: movementsData, isLoading: movementsLoading } = useMovements({
     organization_id: currentOrganization?.id || "",
     page: 1,
     page_size: 1,
   })
-
+  const { data: transfersData, isLoading: transfersLoading } = useTransfers({
+    organization_id: currentOrganization?.id || "",
+    page: 1,
+    page_size: 1,
+  })
   const { data: countsData, isLoading: countsLoading } = useCounts({
     organization_id: currentOrganization?.id || "",
     page: 1,
@@ -46,202 +119,149 @@ export function InventoryDashboard({ className }: InventoryDashboardProps) {
     status: "in_progress",
   })
 
-  const isLoading = balancesLoading || alertsLoading || movementsLoading || countsLoading
+  const isLoading = balancesLoading || alertsLoading || movementsLoading || transfersLoading || countsLoading
+  const balances = balancesData?.items || []
+  const available = balances.reduce((sum, balance) => sum + balance.quantity_available, 0)
+  const reserved = balances.reduce((sum, balance) => sum + balance.quantity_reserved, 0)
 
-  const totalItems = balancesData?.total || 0
-  const unresolvedAlerts = alertsData?.total || 0
-  const totalMovements = movementsData?.total || 0
-  const activeCounts = countsData?.total || 0
+  const handleAnalyzeInventory = async () => {
+    const response = await agentAction.mutateAsync({
+      context: {
+        domain: "inventory",
+        resource: "inventory",
+        action: "analyze_dashboard",
+        route: "/inventory",
+        routeId: "inventory.dashboard",
+      },
+      input: {
+        metrics: {
+          products_in_stock: balancesData?.total || 0,
+          available_units: available,
+          reserved_units: reserved,
+          active_alerts: alertsData?.total || 0,
+          movements: movementsData?.total || 0,
+          transfers: transfersData?.total || 0,
+          counts_in_progress: countsData?.total || 0,
+        },
+        visible_balances: balances.slice(0, 20).map((balance) => ({
+          id: balance.id,
+          product_id: balance.product_id,
+          product_name: balance.product_name,
+          product_sku: balance.product_sku,
+          warehouse_id: balance.warehouse_id,
+          warehouse_name: balance.warehouse_name,
+          quantity_on_hand: balance.quantity_on_hand,
+          quantity_reserved: balance.quantity_reserved,
+          quantity_available: balance.quantity_available,
+          reorder_point: balance.reorder_point,
+          safety_stock: balance.safety_stock,
+        })),
+      },
+      prompt:
+        'Analyze the inventory dashboard context. Return only JSON: {"status":"success","type":"analysis","resource":"inventory","summary":"...","data":{"signals":[],"risks":[],"next_actions":[]}}.',
+    })
 
-  if (isLoading) {
-    return (
-      <div className={cn("space-y-6", className)}>
-        <Skeleton className="h-10 w-48" />
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <Skeleton key={index} className="h-32 w-full" />
-          ))}
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          <Skeleton className="h-64 w-full" />
-          <Skeleton className="h-64 w-full" />
-        </div>
-      </div>
-    )
+    if (response.result.type === "analysis") {
+      setInventoryAnalysis(response.result)
+      toast.success("Inventory analysis ready")
+      return
+    }
+
+    toast.error("Inventory analysis unavailable", response.result.message || "The agent did not return a dashboard analysis.")
   }
+
+  if (isLoading) return <InventoryListSkeleton />
 
   return (
     <div className={cn("space-y-6", className)}>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Inventory Dashboard</h1>
-          <p className="text-muted-foreground">Overview of your inventory across all warehouses</p>
-        </div>
-        <div className="flex gap-2">
-          <PermissionGuard permission="inventory.stock.adjust">
-            <Button onClick={() => router.push("/inventory/balances/adjust" as Route)}>
+      <InventoryPageHeader
+        title="Inventory"
+        icon={Warehouse}
+        actions={
+          <>
+            <Button variant="outline" onClick={handleAnalyzeInventory} disabled={agentAction.isPending}>
+              <Sparkles className="mr-2 h-4 w-4" />
+              {agentAction.isPending ? "Analyzing..." : "Analyze Inventory"}
+            </Button>
+            <Button onClick={() => router.push(INVENTORY_ROUTES.BALANCES_ADJUST)}>
               <Package className="mr-2 h-4 w-4" />
               Adjust Stock
             </Button>
-          </PermissionGuard>
+            <Button variant="outline" onClick={() => router.push(INVENTORY_ROUTES.MOVEMENTS_CREATE)}>
+              <Plus className="mr-2 h-4 w-4" />
+              New Movement
+            </Button>
+          </>
+        }
+      />
+
+      {inventoryAnalysis && <InventoryAIAnalysis title="Inventory Intelligence" analysis={inventoryAnalysis} />}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <InventoryMetricCard label="Products In Stock" value={formatInventoryNumber(balancesData?.total || 0)} icon={Boxes} />
+        <InventoryMetricCard label="Available Units" value={formatInventoryNumber(available)} icon={Package} tone="success" />
+        <InventoryMetricCard label="Reserved Units" value={formatInventoryNumber(reserved)} icon={ClipboardList} tone="warning" />
+        <InventoryMetricCard label="Active Alerts" value={formatInventoryNumber(alertsData?.total || 0)} icon={AlertCircle} tone={(alertsData?.total || 0) > 0 ? "danger" : "default"} />
+        <InventoryMetricCard label="Counts In Progress" value={formatInventoryNumber(countsData?.total || 0)} icon={ClipboardList} tone="info" />
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-12">
+        <InventorySectionCard title="Operations" icon={Plus} className="xl:col-span-7">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {createActions.map((action) => {
+              const Icon = action.icon
+
+              return (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => router.push(action.route)}
+                  className="group flex h-16 items-center gap-3 rounded-md border bg-background px-4 text-left transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border bg-card">
+                    <Icon className="h-4 w-4 text-muted-foreground" />
+                  </span>
+                  <span className="min-w-0 text-sm font-semibold">
+                    {action.label}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </InventorySectionCard>
+
+        <InventorySectionCard title="Module Activity" icon={ClipboardList} className="xl:col-span-5">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <InventoryMetricCard label="Movements" value={formatInventoryNumber(movementsData?.total || 0)} icon={Truck} />
+            <InventoryMetricCard label="Transfers" value={formatInventoryNumber(transfersData?.total || 0)} icon={Warehouse} />
+            <InventoryMetricCard label="Alerts" value={formatInventoryNumber(alertsData?.total || 0)} icon={AlertCircle} tone={(alertsData?.total || 0) > 0 ? "danger" : "success"} />
+          </div>
+        </InventorySectionCard>
+      </div>
+
+      <InventorySectionCard title="Pages" icon={Warehouse}>
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {moduleLinks.map((link) => {
+            const Icon = link.icon
+
+            return (
+              <button
+                key={link.label}
+                type="button"
+                onClick={() => router.push(link.route)}
+                className="group flex h-16 items-center gap-3 rounded-md border bg-background px-4 text-left transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border bg-card">
+                  <Icon className="h-4 w-4 text-muted-foreground" />
+                </span>
+                <span className="min-w-0 text-sm font-semibold">
+                  {link.label}
+                </span>
+              </button>
+            )
+          })}
         </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Products</CardTitle>
-            <Box className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{totalItems}</div>
-            <p className="text-xs text-muted-foreground">Products in inventory</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Alerts</CardTitle>
-            <AlertCircle className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold text-red-600">{unresolvedAlerts}</div>
-            <p className="text-xs text-muted-foreground">Unresolved low stock alerts</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Movements</CardTitle>
-            <Truck className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{totalMovements}</div>
-            <p className="text-xs text-muted-foreground">Total inventory movements</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Active Counts</CardTitle>
-            <ClipboardList className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{activeCounts}</div>
-            <p className="text-xs text-muted-foreground">Counts in progress</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Quick Actions</CardTitle>
-            <CardDescription>Common inventory tasks</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <PermissionGuard permission="inventory.stock.adjust">
-              <Button
-                variant="outline"
-                className="w-full justify-start gap-2"
-                onClick={() => router.push("/inventory/balances/adjust" as Route)}
-              >
-                <Package className="h-4 w-4" />
-                Adjust Stock
-              </Button>
-            </PermissionGuard>
-
-            <PermissionGuard permission="inventory.movement.create">
-              <Button
-                variant="outline"
-                className="w-full justify-start gap-2"
-                onClick={() => router.push(INVENTORY_ROUTES.MOVEMENTS_CREATE)}
-              >
-                <Truck className="h-4 w-4" />
-                Create Movement
-              </Button>
-            </PermissionGuard>
-
-            <PermissionGuard permission="inventory.transfer.create">
-              <Button
-                variant="outline"
-                className="w-full justify-start gap-2"
-                onClick={() => router.push(INVENTORY_ROUTES.TRANSFERS_CREATE)}
-              >
-                <Warehouse className="h-4 w-4" />
-                Create Transfer
-              </Button>
-            </PermissionGuard>
-
-            <PermissionGuard permission="inventory.count.create">
-              <Button
-                variant="outline"
-                className="w-full justify-start gap-2"
-                onClick={() => router.push(INVENTORY_ROUTES.COUNTS_CREATE)}
-              >
-                <ClipboardList className="h-4 w-4" />
-                Create Count
-              </Button>
-            </PermissionGuard>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Quick Links</CardTitle>
-            <CardDescription>Navigate to inventory sections</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <Button
-              variant="ghost"
-              className="w-full justify-start gap-2"
-              onClick={() => router.push(INVENTORY_ROUTES.BALANCES)}
-            >
-              <Box className="h-4 w-4" />
-              Stock Balances
-            </Button>
-
-            <Button
-              variant="ghost"
-              className="w-full justify-start gap-2"
-              onClick={() => router.push(INVENTORY_ROUTES.MOVEMENTS)}
-            >
-              <Truck className="h-4 w-4" />
-              Movements
-            </Button>
-
-            <Button
-              variant="ghost"
-              className="w-full justify-start gap-2"
-              onClick={() => router.push(INVENTORY_ROUTES.TRANSFERS)}
-            >
-              <Warehouse className="h-4 w-4" />
-              Transfers
-            </Button>
-
-            <Button
-              variant="ghost"
-              className="w-full justify-start gap-2"
-              onClick={() => router.push(INVENTORY_ROUTES.COUNTS)}
-            >
-              <ClipboardList className="h-4 w-4" />
-              Counts
-            </Button>
-
-            <Button
-              variant="ghost"
-              className="w-full justify-start gap-2"
-              onClick={() => router.push(INVENTORY_ROUTES.ALERTS)}
-            >
-              <AlertCircle className="h-4 w-4" />
-              Alerts
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      </InventorySectionCard>
     </div>
   )
 }

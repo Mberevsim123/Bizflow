@@ -4,6 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
 import { Send, X } from "lucide-react"
 import { useInviteMember } from "@/features/organization/hooks"
+import { useRoles } from "@/features/access/hooks"
+import { usePermissions } from "@/hooks/use-permissions"
 import { inviteSchema, type InviteFormValues } from "@/features/organization/schemas"
 import { MEMBERSHIP_ROLES } from "@/features/organization/constants"
 import { Button } from "@/components/ui/button"
@@ -28,6 +30,14 @@ export function MembershipInvite({
   className,
 }: MembershipInviteProps) {
   const inviteMember = useInviteMember()
+  const { can } = usePermissions()
+  const { data: rolesData } = useRoles(
+    { include_system_roles: true, active_only: true, limit: 100 },
+    { enabled: can("access.role.read") }
+  )
+  const roleOptions = rolesData?.items?.length
+    ? rolesData.items.map((role) => ({ value: role.code, label: role.name }))
+    : MEMBERSHIP_ROLES
 
   const form = useForm<InviteFormValues>({
     resolver: zodResolver(inviteSchema as never) as never,
@@ -56,7 +66,7 @@ export function MembershipInvite({
   return (
     <Card className={cn("max-w-2xl", className)}>
       <CardHeader>
-        <CardTitle>Add Member</CardTitle>
+        <CardTitle>Invite Member</CardTitle>
       </CardHeader>
 
       <Form {...form}>
@@ -107,7 +117,7 @@ export function MembershipInvite({
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {MEMBERSHIP_ROLES.map((role) => (
+                      {roleOptions.map((role) => (
                         <SelectItem key={role.value} value={role.value}>
                           {role.label}
                         </SelectItem>

@@ -261,6 +261,30 @@ class ProductRepository:
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def get_by_gtin(self, organization_id: UUID, gtin: str) -> Optional[Product]:
+        """Get a product by GTIN within an organization."""
+        stmt = select(Product).where(
+            Product.organization_id == organization_id,
+            Product.gtin == gtin,
+            Product.deleted_at.is_(None),
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def get_by_external_reference(
+        self,
+        organization_id: UUID,
+        external_reference: str,
+    ) -> Optional[Product]:
+        """Get a product by external ERP/PIM reference within an organization."""
+        stmt = select(Product).where(
+            Product.organization_id == organization_id,
+            Product.external_reference == external_reference,
+            Product.deleted_at.is_(None),
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_organization(
         self,
         organization_id: UUID,
@@ -286,6 +310,10 @@ class ProductRepository:
                     Product.name.ilike(search_term),
                     Product.sku.ilike(search_term),
                     Product.barcode.ilike(search_term),
+                    Product.gtin.ilike(search_term),
+                    Product.brand.ilike(search_term),
+                    Product.manufacturer_part_number.ilike(search_term),
+                    Product.external_reference.ilike(search_term),
                 )
             )
 
@@ -474,7 +502,14 @@ class PriceListRepository:
         organization_id: Optional[UUID] = None,
     ) -> Optional[PriceList]:
         """Get a price list by ID."""
-        stmt = select(PriceList).where(PriceList.id == price_list_id)
+        stmt = (
+            select(PriceList)
+            .where(PriceList.id == price_list_id)
+            .options(
+                selectinload(PriceList.entries).selectinload(PriceListEntry.product),
+                selectinload(PriceList.entries).selectinload(PriceListEntry.variant),
+            )
+        )
         if organization_id:
             stmt = stmt.where(PriceList.organization_id == organization_id)
         result = await self._session.execute(stmt)
@@ -572,7 +607,14 @@ class PriceListEntryRepository:
         organization_id: Optional[UUID] = None,
     ) -> Optional[PriceListEntry]:
         """Get an entry by ID."""
-        stmt = select(PriceListEntry).where(PriceListEntry.id == entry_id)
+        stmt = (
+            select(PriceListEntry)
+            .where(PriceListEntry.id == entry_id)
+            .options(
+                selectinload(PriceListEntry.product),
+                selectinload(PriceListEntry.variant),
+            )
+        )
         if organization_id:
             stmt = stmt.join(PriceList).where(PriceList.organization_id == organization_id)
         result = await self._session.execute(stmt)
@@ -678,6 +720,7 @@ class PriceListEntryRepository:
                 "price_list_name": price_list.name,
                 "price": entry.price,
                 "compare_at_price": entry.compare_at_price,
+                "cost_price": entry.cost_price,
                 "min_quantity": entry.min_quantity,
                 "max_quantity": entry.max_quantity,
                 "currency": price_list.currency,

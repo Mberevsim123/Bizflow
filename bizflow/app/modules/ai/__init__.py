@@ -4,7 +4,10 @@ Provides LLM provider abstractions, RAG document intelligence, business context 
 and conversational agent endpoints.
 """
 from app.modules.ai.models import (
+    AIApproval,
     AIConfig,
+    AIControlPolicy,
+    AIExecution,
     AIFile,
     AIFileChunk,
     AIKnowledgeBase,
@@ -22,6 +25,9 @@ __all__ = [
     "Conversation",
     "Message",
     "AIConfig",
+    "AIControlPolicy",
+    "AIApproval",
+    "AIExecution",
     "AIUsage",
     "AIToolCall",
     "AIFile",

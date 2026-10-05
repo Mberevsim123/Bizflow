@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
+import type { RoleAssignment, RoleDetail } from "@/features/access/types"
 
 interface RoleAssignmentListProps {
   roleId: string
@@ -24,7 +25,9 @@ export function RoleAssignmentList({ roleId, className }: RoleAssignmentListProp
   const { data: role, isLoading, refetch } = useRole(roleId)
   const revokeAssignment = useRevokeAssignment()
 
-  const assignments = (role as any)?.assignments || []
+  const assignments =
+    (role as (RoleDetail & { assignments?: RoleAssignment[] }) | undefined)
+      ?.assignments || []
 
   const handleRevoke = async () => {
     if (!revokeTarget) return
@@ -66,7 +69,7 @@ export function RoleAssignmentList({ roleId, className }: RoleAssignmentListProp
             </TableRow>
           </TableHeader>
           <TableBody>
-            {assignments.map((assignment: any) => (
+            {assignments.map((assignment) => (
               <TableRow key={assignment.id}>
                 <TableCell>
                   <div className="flex items-center gap-2">

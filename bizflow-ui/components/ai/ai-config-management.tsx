@@ -1,20 +1,38 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useAIConfigs, useCreateAIConfig, useDeleteAIConfig } from '@/features/ai/hooks';
+import { useAIConfigs, useAIControlPolicy, useCreateAIConfig, useDeleteAIConfig, useUpdateAIControlPolicy } from '@/features/ai/hooks';
 import { AI_PROVIDERS, DEFAULT_AI_MODEL, DEFAULT_AI_PROVIDER } from '@/features/ai/constants';
 import { AIProvider, IAIConfigResponse } from '@/features/ai/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { Trash2, Key, Settings, Loader2, Sparkles } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
+const CONTROL_SWITCHES = [
+  ['ai_enabled', 'AI enabled'],
+  ['analytics_enabled', 'Analytics enabled'],
+  ['recommendations_enabled', 'Recommendations enabled'],
+  ['catalog_actions_enabled', 'Catalog actions enabled'],
+  ['inventory_actions_enabled', 'Inventory actions enabled'],
+  ['purchasing_actions_enabled', 'Purchasing actions enabled'],
+  ['finance_actions_enabled', 'Finance actions enabled'],
+  ['autonomous_actions_enabled', 'Autonomous actions enabled'],
+] as const;
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
 export const AIConfigManagement: React.FC = () => {
   const { data: configsData, isLoading } = useAIConfigs();
+  const { data: controlPolicyData, isLoading: isControlPolicyLoading } = useAIControlPolicy();
   const createConfig = useCreateAIConfig();
   const deleteConfig = useDeleteAIConfig();
+  const updateControlPolicy = useUpdateAIControlPolicy();
   const { toast } = useToast();
 
   const [provider, setProvider] = useState<AIProvider>(DEFAULT_AI_PROVIDER);
@@ -22,12 +40,13 @@ export const AIConfigManagement: React.FC = () => {
   const [model, setModel] = useState(DEFAULT_AI_MODEL);
 
   // Safely extract configs array from APIResponse wrapper or pagination structure
-  const rawData: any = configsData?.data;
+  const rawData = configsData?.data as IAIConfigResponse[] | { items?: IAIConfigResponse[] } | undefined;
   const configs: IAIConfigResponse[] = Array.isArray(rawData)
     ? rawData
     : Array.isArray(rawData?.items)
     ? rawData.items
     : [];
+  const controlPolicy = controlPolicyData?.data;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,8 +64,8 @@ export const AIConfigManagement: React.FC = () => {
 
       toast.success('Configuration Saved', `${provider.toUpperCase()} API key configured successfully.`);
       setApiKey('');
-    } catch (err: any) {
-      toast.error('Save Failed', err?.message || 'Could not save AI provider configuration');
+    } catch (err: unknown) {
+      toast.error('Save Failed', getErrorMessage(err, 'Could not save AI provider configuration'));
     }
   };
 
@@ -54,8 +73,20 @@ export const AIConfigManagement: React.FC = () => {
     try {
       await deleteConfig.mutateAsync(id);
       toast.success('Configuration Removed', `${providerName.toUpperCase()} configuration deleted.`);
-    } catch (err: any) {
-      toast.error('Delete Failed', err?.message || 'Could not delete configuration');
+    } catch (err: unknown) {
+      toast.error('Delete Failed', getErrorMessage(err, 'Could not delete configuration'));
+    }
+  };
+
+  const handleControlChange = async (
+    key: (typeof CONTROL_SWITCHES)[number][0],
+    checked: boolean
+  ) => {
+    try {
+      await updateControlPolicy.mutateAsync({ [key]: checked });
+      toast.success('AI Control Center Updated');
+    } catch (err: unknown) {
+      toast.error('Update Failed', getErrorMessage(err, 'Could not update AI control policy'));
     }
   };
 
@@ -69,6 +100,38 @@ export const AIConfigManagement: React.FC = () => {
           </p>
         </div>
       </div>
+
+      <Card className="border border-border/70 shadow-xs">
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Settings className="h-4 w-4 text-primary" /> AI Control Center
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isControlPolicyLoading || !controlPolicy ? (
+            <div className="py-6 text-sm text-muted-foreground animate-pulse">
+              Loading AI controls...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {CONTROL_SWITCHES.map(([key, label]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2"
+                >
+                  <span className="text-sm font-medium text-foreground">{label}</span>
+                  <Switch
+                    checked={Boolean(controlPolicy[key])}
+                    disabled={updateControlPolicy.isPending}
+                    onCheckedChange={(checked) => handleControlChange(key, checked)}
+                    aria-label={label}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="border border-border/70 shadow-xs">
         <CardHeader>

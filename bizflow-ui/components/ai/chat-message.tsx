@@ -35,6 +35,22 @@ interface ChatMessageProps {
   onShare?: () => void;
 }
 
+type MessageAttachment = {
+  name: string;
+  type?: string;
+};
+
+type RagSource = {
+  chunk_id?: string;
+  filename?: string;
+  score?: number;
+};
+
+type MessageWithExtendedData = IMessage & {
+  attachments?: MessageAttachment[];
+  rag_sources?: RagSource[];
+};
+
 // ─── Layout constants ───────────────────────────────────────────────────────
 // Every message row — user or assistant — is wrapped in this exact
 // container. Same max-width, same horizontal padding, on both sides.
@@ -110,6 +126,18 @@ function TypingIndicator() {
   );
 }
 
+function formatAgentLabel(value?: string) {
+  if (!value) {
+    return 'Assistant';
+  }
+
+  return value
+    .replace(/_agent$/i, '')
+    .replace(/^bizflow_/, 'BizFlow ')
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
 export const ChatMessage: React.FC<ChatMessageProps> = ({
   message,
   isStreaming = false,
@@ -127,12 +155,18 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
 
-  const rawMsg = message as any;
+  const rawMsg = message as MessageWithExtendedData;
   const attachments = (rawMsg.attachments || rawMsg.metadata?.attachments) as
-    | Array<{ name: string; type?: string }>
+    | MessageAttachment[]
     | undefined;
   const ragSources = (rawMsg.rag_sources || rawMsg.metadata?.rag_sources) as
-    | Array<{ chunk_id?: string; filename?: string; score?: number }>
+    | RagSource[]
+    | undefined;
+  const agent = rawMsg.metadata?.agent as
+    | { agent_id?: string; domain?: string; confidence?: string }
+    | undefined;
+  const collaboratingAgents = rawMsg.metadata?.collaborating_agents as
+    | Array<{ agent_id?: string; domain?: string }>
     | undefined;
 
   const handleCopyMessage = async () => {
@@ -264,6 +298,25 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               <span className="text-[13px] font-medium text-foreground/80">
                 BizFlow AI
               </span>
+              {agent?.agent_id && (
+                <Badge
+                  variant="outline"
+                  className="h-5 border-primary/20 bg-primary/5 px-2 py-0 text-[10px] font-medium text-primary"
+                >
+                  {formatAgentLabel(agent.agent_id)}
+                </Badge>
+              )}
+              {collaboratingAgents && collaboratingAgents.length > 0 && (
+                <Badge
+                  variant="outline"
+                  className="h-5 border-border/60 bg-transparent px-2 py-0 text-[10px] font-normal text-muted-foreground"
+                  title={collaboratingAgents
+                    .map((item) => formatAgentLabel(item.agent_id || item.domain))
+                    .join(', ')}
+                >
+                  {collaboratingAgents.length} agents
+                </Badge>
+              )}
             </div>
           )}
 

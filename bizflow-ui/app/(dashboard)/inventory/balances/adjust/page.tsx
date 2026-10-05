@@ -1,9 +1,11 @@
 "use client"
 
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowLeft } from "lucide-react"
+import { ArrowLeft, Package } from "lucide-react"
 import { StockAdjustmentForm } from "@/components/inventory/stock-adjustment-form"
 import { Button } from "@/components/ui/button"
+import { EnterprisePage } from "@/components/shared/enterprise-ui"
+import { InventoryPageHeader } from "@/components/inventory/inventory-ui"
 
 export default function AdjustStockPage() {
   const router = useRouter()
@@ -15,22 +17,24 @@ export default function AdjustStockPage() {
   }
 
   return (
-    <div className="container mx-auto py-6 space-y-6">
-      <div className="flex items-center gap-4">
-        <Button variant="outline" size="icon" onClick={() => router.push("/inventory/balances")}>
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <div>
-          <h1 className="text-2xl font-bold">Adjust Stock</h1>
-          <p className="text-muted-foreground">Increase or decrease inventory for a product</p>
-        </div>
-      </div>
+    <EnterprisePage>
+      <InventoryPageHeader
+        title="Adjust Stock"
+        description="Increase or decrease on-hand stock for a product and warehouse."
+        icon={Package}
+        actions={
+          <Button variant="outline" onClick={() => router.push("/inventory/balances")}>
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Balances
+          </Button>
+        }
+      />
 
       <StockAdjustmentForm
         defaultValues={defaultValues}
         onSuccess={() => router.push("/inventory/balances")}
         onCancel={() => router.push("/inventory/balances")}
       />
-    </div>
+    </EnterprisePage>
   )
 }

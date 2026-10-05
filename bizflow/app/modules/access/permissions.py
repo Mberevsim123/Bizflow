@@ -48,12 +48,14 @@ class BizFlowModule(str, Enum):
     AI = "ai"
     PURCHASING = "purchasing"
     BILLING = "billing"
+    PAYMENTS = "payments"
     ACCESS = "access"
     CATALOG = "catalog"
     AUDIT = "audit"
     ANALYTICS = "analytics"
     ANALYSIS = "analysis"
     INTEGRATION = "integration"
+    RELIABILITY = "reliability"
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +211,7 @@ def register_all_permissions() -> None:
     # Explicit Canonical org.* permission codes for Organization domain
     PermissionRegistry.register(BizFlowModule.ORG, "organization", "read", "View organization details")
     PermissionRegistry.register(BizFlowModule.ORG, "organization", "update", "Update organization details")
+    PermissionRegistry.register(BizFlowModule.ORG, "organization", "switch", "Switch between organizations in the same business scope")
     PermissionRegistry.register(BizFlowModule.ORG, "organization", "delete", "Delete organization")
 
     PermissionRegistry.register(BizFlowModule.ORGANIZATION, "member", "add", "Add organization members")
@@ -329,6 +332,7 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.INVENTORY, "movement", "approve", "Approve inventory movements")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "movement", "reject", "Reject inventory movements")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "create", "Create stock reservations")
+    PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "read", "View stock reservations")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "fulfill", "Fulfill stock reservations")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "reservation", "cancel", "Cancel stock reservations")
     PermissionRegistry.register(BizFlowModule.INVENTORY, "transfer", "create", "Create stock transfers")
@@ -441,6 +445,15 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.BILLING, "payment_method", "manage", "Manage payment methods")
     PermissionRegistry.register(BizFlowModule.BILLING, "summary", "read", "View billing summaries")
 
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "transaction", "create", "Create external payment transactions")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "transaction", "read", "View external payment transactions")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "transaction", "update", "Update external payment transaction state")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "config", "read", "View organization payment provider configuration")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "config", "manage", "Manage organization payment provider configuration")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "event", "read", "View payment provider events")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "reconciliation", "read", "View payment reconciliation runs")
+    PermissionRegistry.register(BizFlowModule.PAYMENTS, "reconciliation", "run", "Run payment reconciliation")
+
     # 10. Access Module
     PermissionRegistry.register(BizFlowModule.ACCESS, "role", "create", "Create organization roles")
     PermissionRegistry.register(BizFlowModule.ACCESS, "role", "read", "View organization roles")
@@ -532,6 +545,8 @@ def register_all_permissions() -> None:
 
     PermissionRegistry.register(BizFlowModule.AI, "tools", "read", "List available AI tools")
     PermissionRegistry.register(BizFlowModule.AI, "tools", "execute", "Execute tools via AI assistant")
+    PermissionRegistry.register(BizFlowModule.AI, "approval", "read", "View AI approval requests")
+    PermissionRegistry.register(BizFlowModule.AI, "approval", "manage", "Approve or reject AI tool requests")
 
     PermissionRegistry.register(BizFlowModule.AI, "config", "create", "Create organization AI configurations")
     PermissionRegistry.register(BizFlowModule.AI, "config", "read", "View organization AI configurations")
@@ -541,6 +556,18 @@ def register_all_permissions() -> None:
     PermissionRegistry.register(BizFlowModule.AI, "usage", "read", "View organization AI usage metrics")
     PermissionRegistry.register(BizFlowModule.AI, "health", "read", "View AI provider health status")
     PermissionRegistry.register(BizFlowModule.AI, "insights", "read", "View AI-generated business insights")
+
+    # 14. Reliability Module
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "signal", "ingest", "Ingest observability reliability signals")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "signal", "read", "View reliability observability signals")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "incident", "read", "View correlated reliability incidents")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "incident", "manage", "Acknowledge and resolve reliability incidents")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "agent", "run", "Run Reliability Agent diagnosis workflows")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "agent", "read", "View Reliability Agent diagnosis outputs")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "pr", "create", "Prepare Reliability Agent pull requests")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "pr", "read", "View Reliability Agent pull request automation output")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "runbook", "read", "View controlled self-healing runbooks and executions")
+    PermissionRegistry.register(BizFlowModule.RELIABILITY, "runbook", "execute", "Execute registered controlled self-healing runbooks")
 
 
 # ===== Standard Operating Profile Role Templates =====
@@ -557,6 +584,7 @@ class RoleTemplate:
                 "organization.tenant.manage",
                 "org.organization.read",
                 "org.organization.update",
+                "org.organization.switch",
                 "org.organization.delete",
                 "organization.member.manage",
                 "org.member.manage",
@@ -566,6 +594,9 @@ class RoleTemplate:
                 "audit.log.export",
                 "analysis.report.read",
                 "billing.subscription.update",
+                "payments.transaction.read",
+                "payments.config.manage",
+                "payments.event.read",
             ],
         }
 
@@ -577,6 +608,7 @@ class RoleTemplate:
                 "organization.tenant.manage",
                 "org.organization.read",
                 "org.organization.update",
+                "org.organization.switch",
                 "org.organization.delete",
                 "organization.member.manage",
                 "org.member.read",
@@ -672,6 +704,7 @@ class RoleTemplate:
                 "inventory.movement.approve",
                 "inventory.movement.reject",
                 "inventory.reservation.create",
+                "inventory.reservation.read",
                 "inventory.reservation.fulfill",
                 "inventory.reservation.cancel",
                 "inventory.transfer.create",
@@ -761,6 +794,14 @@ class RoleTemplate:
                 "billing.payment.read",
                 "billing.payment.refund",
                 "billing.summary.read",
+                "payments.transaction.create",
+                "payments.transaction.read",
+                "payments.transaction.update",
+                "payments.config.read",
+                "payments.config.manage",
+                "payments.event.read",
+                "payments.reconciliation.read",
+                "payments.reconciliation.run",
                 "finance.invoice.create",
                 "finance.invoice.read",
                 "finance.invoice.approve",
@@ -805,6 +846,7 @@ class RoleTemplate:
                 "analysis.report.read",
                 "analysis.report.export",
                 "audit.log.read",
+                "audit.log.export",
                 "billing.subscription.read",
                 "billing.subscription.update",
                 "ai.assistant.use",
@@ -825,6 +867,8 @@ class RoleTemplate:
                 "ai.web_search.execute",
                 "ai.tools.read",
                 "ai.tools.execute",
+                "ai.approval.read",
+                "ai.approval.manage",
                 "ai.config.create",
                 "ai.config.read",
                 "ai.config.update",
@@ -906,6 +950,7 @@ class RoleTemplate:
                 "inventory.movement.approve",
                 "inventory.movement.reject",
                 "inventory.reservation.create",
+                "inventory.reservation.read",
                 "inventory.reservation.fulfill",
                 "inventory.reservation.cancel",
                 "inventory.transfer.create",
@@ -988,6 +1033,14 @@ class RoleTemplate:
                 "billing.payment.read",
                 "billing.payment.refund",
                 "billing.summary.read",
+                "payments.transaction.create",
+                "payments.transaction.read",
+                "payments.transaction.update",
+                "payments.config.read",
+                "payments.config.manage",
+                "payments.event.read",
+                "payments.reconciliation.read",
+                "payments.reconciliation.run",
                 "finance.invoice.create",
                 "finance.invoice.read",
                 "access.role.read",
@@ -1031,6 +1084,8 @@ class RoleTemplate:
                 "ai.web_search.execute",
                 "ai.tools.read",
                 "ai.tools.execute",
+                "ai.approval.read",
+                "ai.approval.manage",
                 "ai.config.read",
                 "ai.usage.read",
             ],
@@ -1078,6 +1133,7 @@ class RoleTemplate:
                 "inventory.movement.create",
                 "inventory.movement.read",
                 "inventory.reservation.create",
+                "inventory.reservation.read",
                 "inventory.reservation.fulfill",
                 "inventory.reservation.cancel",
                 "inventory.transfer.create",
@@ -1141,6 +1197,9 @@ class RoleTemplate:
                 "billing.payment.create",
                 "billing.payment.read",
                 "billing.summary.read",
+                "payments.transaction.create",
+                "payments.transaction.read",
+                "payments.config.read",
                 "analytics.data.read",
                 "analytics.dashboard.read",
                 "analytics.dashboard.update",
@@ -1172,6 +1231,7 @@ class RoleTemplate:
                 "ai.rag.read",
                 "ai.web_search.execute",
                 "ai.tools.read",
+                "ai.approval.read",
             ],
             "member": [
                 "organization.tenant.read",
@@ -1193,6 +1253,7 @@ class RoleTemplate:
                 "catalog.price.read",
                 "inventory.stock.read",
                 "inventory.movement.read",
+                "inventory.reservation.read",
                 "inventory.transfer.read",
                 "inventory.count.read",
                 "inventory.alert.read",
@@ -1219,6 +1280,8 @@ class RoleTemplate:
                 "billing.invoice.read",
                 "billing.payment.read",
                 "billing.summary.read",
+                "payments.transaction.read",
+                "payments.config.read",
                 "analytics.data.read",
                 "analytics.dashboard.read",
                 "analytics.report.read",
@@ -1251,6 +1314,7 @@ class RoleTemplate:
                 "catalog.product.read",
                 "inventory.stock.read",
                 "inventory.movement.read",
+                "inventory.reservation.read",
                 "inventory.transfer.read",
                 "inventory.count.read",
                 "inventory.alert.read",
@@ -1275,6 +1339,8 @@ class RoleTemplate:
                 "billing.invoice.read",
                 "billing.payment.read",
                 "billing.summary.read",
+                "payments.transaction.read",
+                "payments.config.read",
                 "analytics.data.read",
                 "analytics.dashboard.read",
                 "analytics.report.read",

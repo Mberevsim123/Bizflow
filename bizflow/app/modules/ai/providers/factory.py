@@ -7,6 +7,7 @@ from app.modules.ai.enums import AIProvider as AIProviderEnum
 from app.modules.ai.exceptions import ProviderExecutionException
 from app.modules.ai.providers.base import AIProvider
 from app.modules.ai.providers.gemini import GeminiProvider
+from app.modules.ai.providers.gateway import AIProviderGateway
 from app.modules.ai.providers.openai import OpenAIProvider
 
 logger = get_logger(__name__)
@@ -34,19 +35,20 @@ class AIProviderFactory:
             logger.warning(f"No API key provided for {provider_type.value}. Provider execution may fail.")
 
         if provider_type == AIProviderEnum.GEMINI:
-            return GeminiProvider(
+            provider = GeminiProvider(
                 api_key=effective_key,
                 model=model or settings.ai_model,
                 **kwargs,
             )
         elif provider_type == AIProviderEnum.OPENAI:
-            return OpenAIProvider(
+            provider = OpenAIProvider(
                 api_key=effective_key,
                 model=model or "gpt-4o",
                 **kwargs,
             )
         else:
             raise ProviderExecutionException(f"Unsupported AI provider type: {provider_type}")
+        return AIProviderGateway(provider)
 
     @staticmethod
     def get_default_provider() -> AIProviderEnum:

@@ -1,21 +1,28 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { Save, X } from "lucide-react"
 import { useCreateReservation } from "@/features/inventory/hooks"
 import { createReservationSchema, type CreateReservationFormValues } from "@/features/inventory/schemas"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { ProductSelector, ReferenceSelector, VariantSelector, WarehouseSelector } from "./entity-selectors"
 
 interface ReservationFormProps {
   className?: string
   onSuccess?: () => void
   onCancel?: () => void
 }
+
+const reservationReferenceTypes = [
+  { value: "sales_order", label: "Sales Order" },
+  { value: "purchase_order", label: "Purchase Order" },
+  { value: "shipment", label: "Shipment" },
+] as const
 
 export function ReservationForm({ className, onSuccess, onCancel }: ReservationFormProps) {
   const createReservation = useCreateReservation()
@@ -36,6 +43,8 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
   })
 
   const isLoading = createReservation.isPending
+  const productId = useWatch({ control: form.control, name: "product_id" })
+  const referenceType = useWatch({ control: form.control, name: "reference_type" })
 
   const onSubmit = (values: CreateReservationFormValues) => {
     createReservation.mutate(values, {
@@ -46,24 +55,19 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
   }
 
   return (
-    <Card className={cn("max-w-2xl", className)}>
-      <CardHeader>
-        <CardTitle>Create Stock Reservation</CardTitle>
-        <CardDescription>Reserve stock for an order or transfer</CardDescription>
-      </CardHeader>
-
+    <div className={cn("max-w-3xl", className)}>
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <CardContent className="space-y-4">
+          <div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
                 name="warehouse_id"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Warehouse ID *</FormLabel>
+                    <FormLabel>Warehouse *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Enter warehouse UUID" {...field} value={field.value || ""} />
+                      <WarehouseSelector value={field.value} onChange={(value) => field.onChange(value || "")} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -75,15 +79,39 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
                 name="product_id"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Product ID *</FormLabel>
+                    <FormLabel>Product *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Enter product UUID" {...field} value={field.value || ""} />
+                      <ProductSelector
+                        value={field.value}
+                        onChange={(value) => {
+                          field.onChange(value || "")
+                          form.setValue("variant_id", null)
+                        }}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
+
+            <FormField
+              control={form.control}
+              name="variant_id"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Variant</FormLabel>
+                  <FormControl>
+                    <VariantSelector
+                      productId={productId}
+                      value={field.value}
+                      onChange={field.onChange}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
@@ -92,9 +120,26 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Reference Type *</FormLabel>
-                    <FormControl>
-                      <Input placeholder="e.g., sales_order, purchase_order" {...field} value={field.value || ""} />
-                    </FormControl>
+                    <Select
+                      onValueChange={(value) => {
+                        field.onChange(value)
+                        form.setValue("reference_id", "")
+                      }}
+                      value={field.value || undefined}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select reference type" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {reservationReferenceTypes.map((type) => (
+                          <SelectItem key={type.value} value={type.value}>
+                            {type.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -105,9 +150,14 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
                 name="reference_id"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Reference ID *</FormLabel>
+                    <FormLabel>Reference *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Reference document UUID" {...field} value={field.value || ""} />
+                      <ReferenceSelector
+                        referenceType={referenceType}
+                        value={field.value}
+                        onChange={(value) => field.onChange(value || "")}
+                        required
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -149,9 +199,9 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
                 )}
               />
             </div>
-          </CardContent>
+          </div>
 
-          <CardFooter className="flex justify-between border-t px-6 py-4">
+          <div className="mt-6 flex justify-between border-t pt-4">
             <Button type="button" variant="outline" onClick={onCancel} disabled={isLoading}>
               <X className="mr-2 h-4 w-4" />
               Cancel
@@ -160,9 +210,9 @@ export function ReservationForm({ className, onSuccess, onCancel }: ReservationF
               <Save className="mr-2 h-4 w-4" />
               {isLoading ? "Creating..." : "Create Reservation"}
             </Button>
-          </CardFooter>
+          </div>
         </form>
       </Form>
-    </Card>
+    </div>
   )
 }

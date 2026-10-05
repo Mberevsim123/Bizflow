@@ -2,10 +2,10 @@
  * Access Module - Permission Helpers
  */
 
-import type { Permission, Role } from "@/features/access/types"
+import type { Permission, Role, RoleDetail } from "@/features/access/types"
 
 export function getRolePermissionCodes(role: Role): string[] {
-  return (role as any).permissions?.map((p: Permission) => p.code) || []
+  return (role as Partial<RoleDetail>).permissions?.map((p: Permission) => p.code) || []
 }
 
 export function isSystemRole(role: Role): boolean {

@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Wrench, CheckCircle, XCircle, AlertTriangle, Check, ShieldAlert } from 'lucide-react';
+import { Wrench, CheckCircle, XCircle, AlertTriangle, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ToolExecutionStatus } from '@/features/ai/types';
@@ -12,10 +12,10 @@ interface ToolCallCardProps {
     tool_call_id?: string;
     tool_name?: string;
     name?: string;
-    arguments?: Record<string, any>;
-    args?: Record<string, any>;
+    arguments?: Record<string, unknown>;
+    args?: Record<string, unknown>;
     status?: ToolExecutionStatus | string;
-    result?: Record<string, any>;
+    result?: Record<string, unknown>;
     error?: string;
   };
   onConfirm?: (toolCallId: string, confirm: boolean) => void;

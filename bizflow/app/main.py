@@ -29,6 +29,7 @@ from app.modules.access.service import AccessService
 from app.modules.ai.chat_routes import chat_router
 from app.modules.ai.routes import router as ai_system_router
 from app.modules.ai.tools import register_read_tools
+from app.modules.payments.providers import register_configured_payment_providers
 
 logger = get_logger(__name__)
 
@@ -53,13 +54,24 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Failed to register permissions in-memory", error=str(e))
 
+    try:
+        register_configured_payment_providers(settings)
+    except Exception as e:
+        logger.warning("Failed to register payment providers", error=str(e))
+
     # Bootstrap and synchronize database permission catalog
     try:
         async with AsyncSessionLocal() as session:
             access_service = AccessService(session)
             created, updated = await access_service.bootstrap_permissions()
+            synced_roles = await access_service.sync_managed_organization_role_templates()
             await session.commit()
-            logger.info("permissions_db_bootstrapped", created=created, updated=updated)
+            logger.info(
+                "permissions_db_bootstrapped",
+                created=created,
+                updated=updated,
+                synced_roles=synced_roles,
+            )
     except Exception as e:
         logger.warning("Failed to bootstrap database permissions", error=str(e))
 
@@ -128,7 +140,7 @@ def create_application() -> FastAPI:
     )
 
     # Determine allowed origins explicitly
-    allowed_origins = getattr(settings, "cors_origins", [
+    allowed_origins = getattr(settings, "effective_cors_origins", [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://192.168.1.222:3000",
@@ -213,7 +225,10 @@ def create_application() -> FastAPI:
     include_router_safe("app.modules.audit.routes", "router")
     include_router_safe("app.modules.analytics.routes", "router")
     include_router_safe("app.modules.billing.routes", "router")
+    include_router_safe("app.modules.payments.routes", "router")
     include_router_safe("app.modules.integrations.routes", "router")
+    include_router_safe("app.modules.marketplace.routes", "router")
+    include_router_safe("app.modules.reliability.routes", "router")
 
     # Explicit AI Module Routers Inclusion
     app.include_router(chat_router, prefix=settings.app_api_v1_prefix)

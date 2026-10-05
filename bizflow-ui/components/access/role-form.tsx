@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { z } from "zod"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { Save, X, Search, Shield } from "lucide-react"
 import { useCreateRole, useUpdateRole, usePermissions } from "@/features/access/hooks"
 import { RoleFormSchema, RoleCreateRequestSchema, RoleUpdateRequestSchema } from "@/features/access/schemas"
@@ -62,9 +62,11 @@ export function RoleForm({ initialData, mode, className }: RoleFormProps) {
   })
 
   const [searchQuery, setSearchQuery] = useState("")
-  const [selectedPermissions, setSelectedPermissions] = useState<string[]>(
-    isEdit ? initialData?.permissions?.map((p) => p.code) || [] : []
-  )
+  const selectedPermissions =
+    useWatch({
+      control: form.control,
+      name: "permission_codes",
+    }) || []
 
   useEffect(() => {
     if (isEdit && initialData) {
@@ -74,7 +76,6 @@ export function RoleForm({ initialData, mode, className }: RoleFormProps) {
         is_active: initialData.is_active,
         permission_codes: initialData.permissions?.map((p) => p.code) || [],
       })
-      setSelectedPermissions(initialData.permissions?.map((p) => p.code) || [])
     }
   }, [initialData, isEdit, form])
 
@@ -91,11 +92,12 @@ export function RoleForm({ initialData, mode, className }: RoleFormProps) {
   }, {} as Record<string, typeof allPermissions>)
 
   const togglePermission = (code: string) => {
-    setSelectedPermissions((prev) => {
-      const set = new Set(prev)
-      if (set.has(code)) set.delete(code)
-      else set.add(code)
-      return Array.from(set)
+    const next = new Set(selectedPermissions)
+    if (next.has(code)) next.delete(code)
+    else next.add(code)
+    form.setValue("permission_codes", Array.from(next), {
+      shouldDirty: true,
+      shouldValidate: true,
     })
   }
 
@@ -145,7 +147,7 @@ export function RoleForm({ initialData, mode, className }: RoleFormProps) {
         await createRole.mutateAsync(parsed.data)
       }
       router.push("/access/roles")
-    } catch (_) {
+    } catch {
       // Error handled by mutation
     }
   }
@@ -282,7 +284,17 @@ export function RoleForm({ initialData, mode, className }: RoleFormProps) {
                   {selectedPermissions.length} of {allPermissions.length} selected
                 </span>
                 {selectedPermissions.length > 0 && (
-                  <Button variant="ghost" size="sm" onClick={() => setSelectedPermissions([])} disabled={isSystem}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      form.setValue("permission_codes", [], {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      })
+                    }
+                    disabled={isSystem}
+                  >
                     Clear All
                   </Button>
                 )}

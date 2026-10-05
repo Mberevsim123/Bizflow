@@ -42,6 +42,27 @@ if TYPE_CHECKING:
     from app.modules.identity.models import User
 
 
+def _related_name(entity: Any | None) -> str | None:
+    """Return a display name from a loaded relationship."""
+    if entity is None:
+        return None
+    return getattr(entity, "name", None) or getattr(entity, "full_name", None)
+
+
+def _related_sku(entity: Any | None) -> str | None:
+    """Return SKU from a loaded product relationship."""
+    if entity is None:
+        return None
+    return getattr(entity, "sku", None)
+
+
+def _user_name(entity: Any | None) -> str | None:
+    """Return a display name from a loaded user relationship."""
+    if entity is None:
+        return None
+    return getattr(entity, "full_name", None) or getattr(entity, "email", None)
+
+
 class StockBalance(Base):
     """Current stock balance for a product/variant at a warehouse.
 
@@ -161,6 +182,26 @@ class StockBalance(Base):
         lazy="selectin",
         viewonly=True,
     )
+
+    @property
+    def warehouse_name(self) -> str | None:
+        return _related_name(self.warehouse)
+
+    @property
+    def product_name(self) -> str | None:
+        return _related_name(self.product)
+
+    @property
+    def product_sku(self) -> str | None:
+        return _related_sku(self.product)
+
+    @property
+    def variant_name(self) -> str | None:
+        return _related_name(self.variant)
+
+    @property
+    def variant_attributes(self) -> dict[str, Any] | None:
+        return getattr(self.variant, "attributes", None) if self.variant else None
 
     __table_args__ = (
         CheckConstraint("quantity_on_hand >= 0", name="ck_stock_balances_on_hand_non_negative"),
@@ -410,6 +451,18 @@ class InventoryMovement(Base):
         lazy="selectin",
     )
 
+    @property
+    def warehouse_name(self) -> str | None:
+        return _related_name(self.warehouse)
+
+    @property
+    def created_by_name(self) -> str | None:
+        return _user_name(self.created_by_user)
+
+    @property
+    def approved_by_name(self) -> str | None:
+        return _user_name(self.approved_by_user)
+
     __table_args__ = (
         Index("ix_inventory_movements_organization_id", "organization_id"),
         Index("ix_inventory_movements_warehouse_id", "warehouse_id"),
@@ -546,6 +599,18 @@ class InventoryMovementItem(Base):
         lazy="selectin",
         viewonly=True,
     )
+
+    @property
+    def product_name(self) -> str | None:
+        return _related_name(self.product)
+
+    @property
+    def product_sku(self) -> str | None:
+        return _related_sku(self.product)
+
+    @property
+    def variant_name(self) -> str | None:
+        return _related_name(self.variant)
 
     __table_args__ = (
         Index("ix_inventory_movement_items_movement_id", "movement_id"),
@@ -696,6 +761,26 @@ class StockReservation(Base):
         viewonly=True,
     )
 
+    @property
+    def warehouse_name(self) -> str | None:
+        return _related_name(self.warehouse)
+
+    @property
+    def product_name(self) -> str | None:
+        return _related_name(self.product)
+
+    @property
+    def product_sku(self) -> str | None:
+        return _related_sku(self.product)
+
+    @property
+    def variant_name(self) -> str | None:
+        return _related_name(self.variant)
+
+    @property
+    def remaining_quantity(self) -> int:
+        return self.quantity - self.quantity_fulfilled
+
     __table_args__ = (
         Index("ix_stock_reservations_organization_id", "organization_id"),
         Index("ix_stock_reservations_warehouse_id", "warehouse_id"),
@@ -766,10 +851,6 @@ class StockReservation(Base):
         if self.expires_at is None:
             return False
         return utc_now() > self.expires_at
-
-    def remaining_quantity(self) -> int:
-        """Get the remaining quantity to fulfill."""
-        return self.quantity - self.quantity_fulfilled
 
     def __repr__(self) -> str:
         return (
@@ -899,6 +980,22 @@ class StockTransfer(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+
+    @property
+    def source_warehouse_name(self) -> str | None:
+        return _related_name(self.source_warehouse)
+
+    @property
+    def destination_warehouse_name(self) -> str | None:
+        return _related_name(self.destination_warehouse)
+
+    @property
+    def requested_by_name(self) -> str | None:
+        return _user_name(self.requested_by_user)
+
+    @property
+    def approved_by_name(self) -> str | None:
+        return _user_name(self.approved_by_user)
 
     __table_args__ = (
         Index("ix_stock_transfers_organization_id", "organization_id"),
@@ -1045,6 +1142,26 @@ class StockTransferItem(Base):
         lazy="selectin",
         viewonly=True,
     )
+
+    @property
+    def product_name(self) -> str | None:
+        return _related_name(self.product)
+
+    @property
+    def product_sku(self) -> str | None:
+        return _related_sku(self.product)
+
+    @property
+    def variant_name(self) -> str | None:
+        return _related_name(self.variant)
+
+    @property
+    def remaining_to_ship(self) -> int:
+        return self.quantity_requested - self.quantity_shipped
+
+    @property
+    def remaining_to_receive(self) -> int:
+        return self.quantity_shipped - self.quantity_received
 
     __table_args__ = (
         Index("ix_stock_transfer_items_transfer_id", "transfer_id"),
@@ -1221,6 +1338,18 @@ class InventoryCount(Base):
         lazy="selectin",
     )
 
+    @property
+    def warehouse_name(self) -> str | None:
+        return _related_name(self.warehouse)
+
+    @property
+    def created_by_name(self) -> str | None:
+        return _user_name(self.created_by_user)
+
+    @property
+    def completed_by_name(self) -> str | None:
+        return _user_name(self.completed_by_user)
+
     __table_args__ = (
         Index("ix_inventory_counts_organization_id", "organization_id"),
         Index("ix_inventory_counts_warehouse_id", "warehouse_id"),
@@ -1385,6 +1514,26 @@ class InventoryCountItem(Base):
         viewonly=True,
     )
 
+    @property
+    def product_name(self) -> str | None:
+        return _related_name(self.product)
+
+    @property
+    def product_sku(self) -> str | None:
+        return _related_sku(self.product)
+
+    @property
+    def variant_name(self) -> str | None:
+        return _related_name(self.variant)
+
+    @property
+    def counted_by_name(self) -> str | None:
+        return _user_name(self.counted_by_user)
+
+    @property
+    def verified_by_name(self) -> str | None:
+        return _user_name(self.verified_by_user)
+
     __table_args__ = (
         Index("ix_inventory_count_items_count_id", "count_id"),
         Index("ix_inventory_count_items_product_id", "product_id"),
@@ -1544,6 +1693,26 @@ class LowStockAlert(Base):
         lazy="selectin",
         viewonly=True,
     )
+
+    @property
+    def warehouse_name(self) -> str | None:
+        return _related_name(self.warehouse)
+
+    @property
+    def product_name(self) -> str | None:
+        return _related_name(self.product)
+
+    @property
+    def product_sku(self) -> str | None:
+        return _related_sku(self.product)
+
+    @property
+    def variant_name(self) -> str | None:
+        return _related_name(self.variant)
+
+    @property
+    def resolved_by_name(self) -> str | None:
+        return _user_name(self.resolved_by_user)
 
     __table_args__ = (
         Index("ix_low_stock_alerts_organization_id", "organization_id"),

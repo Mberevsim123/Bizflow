@@ -28,6 +28,7 @@ from app.modules.catalog.schemas import (
     CategoryTreeResponse,
     CategoryUpdateRequest,
     PriceListCreateRequest,
+    PriceListDetailResponse,
     PriceListEntryCreateRequest,
     PriceListEntryResponse,
     PriceListEntryUpdateRequest,
@@ -233,6 +234,14 @@ async def create_product(
         description=request_data.description,
         short_description=request_data.short_description,
         barcode=request_data.barcode,
+        product_type=request_data.product_type,
+        brand=request_data.brand,
+        manufacturer=request_data.manufacturer,
+        manufacturer_part_number=request_data.manufacturer_part_number,
+        gtin=request_data.gtin,
+        hs_code=request_data.hs_code,
+        country_of_origin=request_data.country_of_origin,
+        external_reference=request_data.external_reference,
         status=request_data.status,
         unit=request_data.unit,
         weight=request_data.weight,
@@ -410,9 +419,6 @@ async def create_variant(
         attributes=request_data.attributes,
         price_adjustment=request_data.price_adjustment,
         cost_price=request_data.cost_price,
-        stock_quantity=request_data.stock_quantity,
-        reserved_quantity=request_data.reserved_quantity,
-        low_stock_threshold=request_data.low_stock_threshold,
         weight=request_data.weight,
         image_url=request_data.image_url,
         is_active=request_data.is_active,
@@ -564,7 +570,7 @@ async def list_price_lists(
 
 @router.get(
     "/price-lists/{price_list_id}",
-    response_model=APIResponse[PriceListResponse],
+    response_model=APIResponse[PriceListDetailResponse],
     summary="Get price list details",
     dependencies=[Depends(require_permission("catalog.price_list.read"))],
 )
@@ -572,13 +578,13 @@ async def get_price_list(
     price_list_id: UUID,
     organization_id: Annotated[UUID, Depends(get_current_organization_id)],
     session: AsyncSession = Depends(get_db),
-) -> APIResponse[PriceListResponse]:
+) -> APIResponse[PriceListDetailResponse]:
     """Get a price list by ID."""
     service = CatalogService(session)
     price_list = await service.get_price_list(price_list_id, organization_id)
 
     return APIResponse(
-        data=PriceListResponse.model_validate(price_list),
+        data=PriceListDetailResponse.model_validate(price_list),
         message="Price list retrieved",
     )
 

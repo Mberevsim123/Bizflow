@@ -2,8 +2,11 @@
 
 import { useParams, useSearchParams, useRouter } from "next/navigation"
 import { VariantForm } from "@/components/catalog/variant-form"
-import { useProduct, useUpdateVariant } from "@/features/catalog/hooks"
+import { EnterpriseErrorState, EnterprisePage, EnterprisePageHeader } from "@/components/shared/enterprise-ui"
+import { useProduct } from "@/features/catalog/hooks"
 import { Skeleton } from "@/components/ui/skeleton"
+import { CATALOG_ROUTES } from "@/features/catalog/constants"
+import { Boxes } from "lucide-react"
 
 export default function EditVariantPage() {
   const params = useParams()
@@ -12,18 +15,19 @@ export default function EditVariantPage() {
   const id = params.id as string
   const productId = searchParams.get("product")
 
-  const { data: product, isLoading } = useProduct(productId || "")
-  const updateVariant = useUpdateVariant()
+  const { data: product, isLoading, refetch } = useProduct(productId || "")
 
   const variant = product?.variants?.find((v) => v.id === id)
 
   const handleSuccess = () => {
-    router.push(`/catalog/products/${productId}`)
+    if (productId) {
+      router.push(CATALOG_ROUTES.PRODUCT_DETAIL(productId))
+    }
   }
 
   if (isLoading) {
     return (
-      <div className="space-y-6 max-w-2xl">
+      <EnterprisePage className="max-w-5xl">
         <div>
           <Skeleton className="h-8 w-48" />
           <Skeleton className="mt-2 h-4 w-64" />
@@ -33,26 +37,22 @@ export default function EditVariantPage() {
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-32 w-full" />
         </div>
-      </div>
+      </EnterprisePage>
     )
   }
 
   if (!variant) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Variant not found.
-      </div>
-    )
+    return <EnterpriseErrorState title="Variant not found" onRetry={() => refetch()} />
   }
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Edit Variant</h1>
-        <p className="text-muted-foreground">
-          Update variant details for {variant.name}.
-        </p>
-      </div>
+    <EnterprisePage className="max-w-5xl">
+      <EnterprisePageHeader
+        eyebrow="Catalog"
+        title="Edit Variant"
+        description={`Update identity, attributes, commercial profile, and availability for ${variant.name}.`}
+        icon={Boxes}
+      />
 
       <VariantForm
         productId={productId || ""}
@@ -60,6 +60,6 @@ export default function EditVariantPage() {
         isEditing
         onSuccess={handleSuccess}
       />
-    </div>
+    </EnterprisePage>
   )
 }

@@ -111,6 +111,7 @@ export const ALERT_STATUS_COLORS: Record<string, string> = {
 export const INVENTORY_ROUTES = {
   LIST: "/inventory" as Route,
   BALANCES: "/inventory/balances" as Route,
+  BALANCES_ADJUST: "/inventory/balances/adjust" as Route,
   MOVEMENTS: "/inventory/movements" as Route,
   MOVEMENTS_CREATE: "/inventory/movements/create" as Route,
   RESERVATIONS: "/inventory/reservations" as Route,

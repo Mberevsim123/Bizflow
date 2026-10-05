@@ -1,5 +1,7 @@
 """Google Gemini Provider Implementation (via google-genai SDK)."""
 
+import inspect
+from copy import deepcopy
 from typing import Any, AsyncGenerator, Dict, List, Optional
 from uuid import uuid4
 
@@ -36,6 +38,145 @@ class GeminiProvider(AIProvider):
 
         super().__init__(api_key=api_key, model=effective_model, **kwargs)
         self._client = None
+
+    @classmethod
+    def _sanitize_tool_schema(cls, schema: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Flatten JSON Schema into the subset accepted by Gemini function declarations.
+
+        Pydantic emits standard JSON Schema with ``$defs`` and ``$ref`` for nested
+        models/enums. The google-genai ``FunctionDeclaration`` model rejects those
+        JSON Schema dialect keys, so references are resolved before binding tools.
+        Server-side Pydantic validation still enforces the authoritative schema
+        when a tool is actually executed.
+        """
+        if not schema:
+            return {"type": "object", "properties": {}}
+
+        root = deepcopy(schema)
+        definitions = (
+            root.get("$defs")
+            or root.get("definitions")
+            or root.get("defs")
+            or {}
+        )
+
+        return cls._sanitize_schema_node(root, definitions, seen_refs=set())
+
+    @classmethod
+    def _sanitize_schema_node(
+        cls,
+        node: Any,
+        definitions: Dict[str, Any],
+        seen_refs: set[str],
+    ) -> Any:
+        if isinstance(node, list):
+            return [
+                cls._sanitize_schema_node(item, definitions, seen_refs)
+                for item in node
+            ]
+
+        if not isinstance(node, dict):
+            return node
+
+        ref = node.get("$ref") or node.get("ref")
+        if isinstance(ref, str):
+            resolved = cls._resolve_local_schema_ref(ref, definitions, seen_refs)
+            sibling_fields = {
+                key: value
+                for key, value in node.items()
+                if key not in {"$ref", "ref"}
+            }
+            if sibling_fields:
+                resolved = {**resolved, **sibling_fields}
+            return cls._sanitize_schema_node(resolved, definitions, seen_refs)
+
+        sanitized: Dict[str, Any] = {}
+        nullable = bool(node.get("nullable", False))
+
+        union_variants = node.get("anyOf") or node.get("any_of") or node.get("oneOf")
+        if isinstance(union_variants, list):
+            non_null_variants = [
+                variant
+                for variant in union_variants
+                if not (isinstance(variant, dict) and variant.get("type") == "null")
+            ]
+            nullable = nullable or len(non_null_variants) != len(union_variants)
+            if non_null_variants:
+                sanitized.update(
+                    cls._sanitize_schema_node(
+                        non_null_variants[0],
+                        definitions,
+                        seen_refs,
+                    )
+                )
+
+        for key, value in node.items():
+            if key in {
+                "$defs",
+                "defs",
+                "definitions",
+                "$schema",
+                "$id",
+                "$ref",
+                "ref",
+                "anyOf",
+                "any_of",
+                "oneOf",
+                "exclusiveMinimum",
+                "exclusiveMaximum",
+                "additionalProperties",
+                "additional_properties",
+            }:
+                continue
+
+            sanitized[key] = cls._sanitize_schema_node(
+                value,
+                definitions,
+                seen_refs,
+            )
+
+        if nullable:
+            sanitized["nullable"] = True
+
+        return sanitized
+
+    @classmethod
+    def _resolve_local_schema_ref(
+        cls,
+        ref: str,
+        definitions: Dict[str, Any],
+        seen_refs: set[str],
+    ) -> Dict[str, Any]:
+        if ref in seen_refs:
+            raise ProviderExecutionException(
+                f"Gemini tool schema contains a recursive reference: {ref}"
+            )
+
+        prefixes = ("#/$defs/", "#/definitions/", "#/defs/")
+        definition_name = next(
+            (ref.removeprefix(prefix) for prefix in prefixes if ref.startswith(prefix)),
+            None,
+        )
+        if not definition_name or definition_name not in definitions:
+            raise ProviderExecutionException(
+                f"Gemini tool schema contains an unsupported reference: {ref}"
+            )
+
+        seen_refs.add(ref)
+        try:
+            resolved = cls._sanitize_schema_node(
+                definitions[definition_name],
+                definitions,
+                seen_refs,
+            )
+        finally:
+            seen_refs.remove(ref)
+
+        if not isinstance(resolved, dict):
+            raise ProviderExecutionException(
+                f"Gemini tool schema reference did not resolve to an object: {ref}"
+            )
+        return resolved
 
     def _require_api_key(self) -> None:
         if not self.api_key:
@@ -78,7 +219,7 @@ class GeminiProvider(AIProvider):
             fn_decl = types.FunctionDeclaration(
                 name=name,
                 description=tool.get("description", ""),
-                parameters=tool.get("parameters"),
+                parameters=self._sanitize_tool_schema(tool.get("parameters")),
             )
             function_declarations.append(fn_decl)
 
@@ -117,6 +258,48 @@ class GeminiProvider(AIProvider):
                 contents.append(types.Content(role=gemini_role, parts=parts))
 
         return contents
+
+    @staticmethod
+    def _extract_text_from_content(content: Any) -> str:
+        parts = getattr(content, "parts", None) or []
+        return "\n".join(
+            str(text)
+            for part in parts
+            if (text := getattr(part, "text", None))
+        ).strip()
+
+    def _split_chat_history_and_message(
+        self,
+        contents: List[Any],
+    ) -> tuple[List[Any], str]:
+        """Prepare Content history plus final prompt for AsyncChat streaming.
+
+        The service may append RAG/file context after the latest user message.
+        Chat streaming accepts a single current message, so context after the
+        latest user turn is folded into that final prompt instead of becoming a
+        separate final user turn.
+        """
+        if not contents:
+            return [], ""
+
+        latest_user_index = None
+        for index in range(len(contents) - 1, -1, -1):
+            if getattr(contents[index], "role", None) == "user":
+                latest_user_index = index
+                break
+
+        if latest_user_index is None:
+            latest_user_index = len(contents) - 1
+
+        history = contents[:latest_user_index]
+        prompt_parts: List[str] = []
+
+        for content in contents[latest_user_index:]:
+            text = self._extract_text_from_content(content)
+            if text:
+                prompt_parts.append(text)
+
+        return history, "\n\n".join(prompt_parts).strip()
 
     async def generate_response(
         self,
@@ -276,11 +459,21 @@ class GeminiProvider(AIProvider):
                 # tools intentionally omitted — see docstring
             )
 
-            response_stream = await client.aio.models.generate_content_stream(
+            history, message = self._split_chat_history_and_message(contents)
+            if not message:
+                raise ProviderExecutionException("Gemini streaming requires a non-empty message.")
+
+            chat = client.aio.chats.create(
                 model=self.model,
-                contents=contents,
+                history=history,
+            )
+
+            response_stream = chat.send_message_stream(
+                message=message,
                 config=config,
             )
+            if inspect.isawaitable(response_stream):
+                response_stream = await response_stream
 
             async for chunk in response_stream:
                 candidates = getattr(chunk, "candidates", None) or []

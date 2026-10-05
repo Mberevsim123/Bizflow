@@ -27,7 +27,6 @@ import { useCreateFulfillment, useOrder } from "@/features/sales/hooks"
 import { useWarehouses } from "@/features/organization/hooks"
 import { useOrganizationStore } from "@/stores"
 import { cn } from "@/lib"
-import { Card, CardContent } from "@/components/ui/card"
 
 interface FulfillmentFormProps {
   className?: string
@@ -166,8 +165,8 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
           </div>
 
           {fields.map((field, index) => (
-            <Card key={field.id}>
-              <CardContent className="p-4 space-y-4">
+            <div key={field.id} className="border bg-background p-4">
+              <div className="space-y-4">
                 <div className="flex justify-end">
                   <Button
                     type="button"
@@ -203,12 +202,12 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
                     </FormItem>
                   )}
                 />
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           ))}
         </div>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" onClick={onSuccess} disabled={isPending}>
             Cancel
           </Button>
@@ -218,7 +217,7 @@ export function FulfillmentForm({ className, orderId, onSuccess }: FulfillmentFo
         </div>
 
         {createMutation.isError && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {createMutation.error?.message || "Failed to create fulfillment. Please try again."}
           </div>
         )}

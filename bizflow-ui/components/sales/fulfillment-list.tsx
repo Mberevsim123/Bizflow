@@ -3,8 +3,13 @@
 import { useRouter } from "next/navigation"
 import { Package, Eye, Truck, CheckCircle, MoreHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  EnterpriseEmptyState,
+  EnterpriseErrorState,
+  EnterpriseStatusBadge,
+  EnterpriseTableSurface,
+} from "@/components/shared/enterprise-ui"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,7 +25,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useOrder, useFulfillments, useShipFulfillment, useDeliverFulfillment } from "@/features/sales/hooks"
-import { FULFILLMENT_STATUS_COLORS, SALES_ROUTES } from "@/features/sales/constants"
+import { SALES_ROUTES } from "@/features/sales/constants"
 import { cn, formatDate } from "@/lib"
 
 interface FulfillmentListProps {
@@ -67,26 +72,22 @@ export function FulfillmentList({ className, orderId }: FulfillmentListProps) {
   }
 
   if (isError) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Failed to load fulfillments.
-      </div>
-    )
+    return <EnterpriseErrorState title="Failed to load fulfillments" onRetry={() => window.location.reload()} />
   }
 
   if (fulfillments.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">
-        <Package className="h-8 w-8 text-muted-foreground/50" />
-        <h4 className="mt-2 text-sm font-medium">No fulfillments</h4>
-        <p className="text-xs text-muted-foreground">No fulfillments for this order</p>
-      </div>
+      <EnterpriseEmptyState
+        icon={Package}
+        title="No fulfillments"
+        description={orderId ? "No fulfillments for this order." : "No fulfillments found."}
+      />
     )
   }
 
   return (
     <div className={cn("space-y-4", className)}>
-      <div className="rounded-md border">
+      <EnterpriseTableSurface>
         <Table>
           <TableHeader>
             <TableRow>
@@ -99,18 +100,13 @@ export function FulfillmentList({ className, orderId }: FulfillmentListProps) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {fulfillments.map((fulfillment) => {
-              const statusColor = FULFILLMENT_STATUS_COLORS[fulfillment.status] || "bg-gray-100 text-gray-700"
-
-              return (
+            {fulfillments.map((fulfillment) => (
                 <TableRow key={fulfillment.id}>
                   <TableCell className="font-medium">{fulfillment.fulfillment_number}</TableCell>
                   <TableCell>{fulfillment.warehouse_name || fulfillment.warehouse_id.slice(0, 8)}</TableCell>
                   <TableCell>{fulfillment.items?.length || 0}</TableCell>
                   <TableCell>
-                    <Badge className={cn("text-xs", statusColor)}>
-                      {fulfillment.status.replace("_", " ")}
-                    </Badge>
+                    <EnterpriseStatusBadge status={fulfillment.status} />
                   </TableCell>
                   <TableCell>{formatDate(fulfillment.created_at)}</TableCell>
                   <TableCell className="text-right">
@@ -153,11 +149,10 @@ export function FulfillmentList({ className, orderId }: FulfillmentListProps) {
                     </div>
                   </TableCell>
                 </TableRow>
-              )
-            })}
+            ))}
           </TableBody>
         </Table>
-      </div>
+      </EnterpriseTableSurface>
     </div>
   )
 }

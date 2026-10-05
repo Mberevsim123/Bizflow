@@ -539,6 +539,42 @@ class StockReservationRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def get_all(
+        self,
+        organization_id: UUID,
+        limit: int = 50,
+        offset: int = 0,
+        status: Optional[str] = None,
+        warehouse_id: Optional[UUID] = None,
+        product_id: Optional[UUID] = None,
+    ) -> Tuple[list[StockReservation], int]:
+        """Get reservations with filters and pagination."""
+        filters = [StockReservation.organization_id == organization_id]
+        if status:
+            filters.append(StockReservation.status == status)
+        if warehouse_id:
+            filters.append(StockReservation.warehouse_id == warehouse_id)
+        if product_id:
+            filters.append(StockReservation.product_id == product_id)
+
+        stmt = (
+            select(StockReservation)
+            .options(
+                selectinload(StockReservation.warehouse),
+                selectinload(StockReservation.product),
+                selectinload(StockReservation.variant),
+            )
+            .where(and_(*filters))
+            .order_by(StockReservation.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        count_stmt = select(func.count()).select_from(StockReservation).where(and_(*filters))
+
+        result = await self._session.execute(stmt)
+        total_result = await self._session.execute(count_stmt)
+        return list(result.scalars().all()), total_result.scalar_one()
+
     async def get_active_by_warehouse_product(
         self,
         warehouse_id: UUID,

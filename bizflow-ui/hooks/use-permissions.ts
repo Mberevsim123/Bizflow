@@ -1,57 +1,90 @@
 import { useEffect, useMemo } from "react"
 import { useAuthStore } from "@/stores"
+import { useOrganizationStore } from "@/stores"
 import { usePermissionStore } from "@/stores/permission.store"
 import { useUserPermissions } from "@/features/access/hooks"
 
+const OWNER_MARKER_PERMISSIONS = ["organization.tenant.manage", "org.organization.delete"]
+
 export function useLoadUserPermissions() {
   const { user, isAuthenticated } = useAuthStore()
+  const organizationId = useOrganizationStore((state) => state.currentOrganization?.id ?? null)
   const { setUserPermissions, setLoading, isLoading } = usePermissionStore()
 
   // Called with a single string | null parameter matching useUserPermissions signature
-  const { data: permissions, isLoading: permissionsLoading } = useUserPermissions(
+  const { data: permissions, error, isLoading: permissionsLoading } = useUserPermissions(
     user?.id || null
   )
 
   useEffect(() => {
+    if (!isAuthenticated || !organizationId) {
+      setUserPermissions([])
+      setLoading(false)
+      return
+    }
+
     if (permissionsLoading) {
+      setUserPermissions([])
       setLoading(true)
     } else if (permissions) {
       // permissions is already string[], pass directly to store
       setUserPermissions(permissions)
       setLoading(false)
-    } else if (!isAuthenticated) {
+    } else if (error) {
       setUserPermissions([])
       setLoading(false)
     }
-  }, [permissions, permissionsLoading, setUserPermissions, setLoading, isAuthenticated])
+  }, [
+    error,
+    isAuthenticated,
+    organizationId,
+    permissions,
+    permissionsLoading,
+    setLoading,
+    setUserPermissions,
+  ])
 
   return { isLoading: isLoading || permissionsLoading }
 }
 
 export function usePermissions() {
-  const { hasPermission, hasAnyPermission, hasAllPermissions } = usePermissionStore()
-  const { user } = useAuthStore()
+  const {
+    hasPermission: hasStoredPermission,
+    hasAnyPermission: hasAnyStoredPermission,
+    hasAllPermissions: hasAllStoredPermissions,
+  } = usePermissionStore()
+  const {
+    user,
+    hasPermission: hasAuthPermission,
+    hasAnyPermission: hasAnyAuthPermission,
+    hasAllPermissions: hasAllAuthPermissions,
+  } = useAuthStore()
 
   return useMemo(() => {
+    const hasOwnerAuthority = () =>
+      OWNER_MARKER_PERMISSIONS.some(
+        (permission) => hasAuthPermission(permission) || hasStoredPermission(permission)
+      )
+
     const canFn = (permission: string) => {
       if (process.env.NODE_ENV === "development" && user?.is_superuser) {
         return true
       }
-      return hasPermission(permission)
+      return hasAuthPermission(permission) || hasStoredPermission(permission) || hasOwnerAuthority()
     }
 
     const canAnyFn = (permissions: string[]) => {
       if (process.env.NODE_ENV === "development" && user?.is_superuser) {
         return true
       }
-      return hasAnyPermission(permissions)
+      return permissions.some(canFn) || hasAnyAuthPermission(permissions) || hasAnyStoredPermission(permissions)
     }
 
     const canAllFn = (permissions: string[]) => {
       if (process.env.NODE_ENV === "development" && user?.is_superuser) {
         return true
       }
-      return hasAllPermissions(permissions)
+      return permissions.every(canFn) || hasAllAuthPermissions(permissions) || hasAllStoredPermissions(permissions)
     }
 
     return {
@@ -62,7 +95,15 @@ export function usePermissions() {
       canAll: canAllFn,
       hasAllPermissions: canAllFn,
     }
-  }, [hasPermission, hasAnyPermission, hasAllPermissions, user?.is_superuser])
+  }, [
+    hasAuthPermission,
+    hasAnyAuthPermission,
+    hasAllAuthPermissions,
+    hasStoredPermission,
+    hasAnyStoredPermission,
+    hasAllStoredPermissions,
+    user?.is_superuser,
+  ])
 }
 
 export function useModulePermissions(module: string) {

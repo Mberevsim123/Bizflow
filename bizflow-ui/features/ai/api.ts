@@ -5,10 +5,22 @@ import { apiClient, getAuthToken } from "@/lib/api-client";
 import type { APIResponse, PaginatedResponse } from "@/lib/api-types";
 import { useOrganizationStore } from "@/stores";
 
+import {
+  buildAgentActionChatContext,
+  buildAgentActionMessage,
+  extractAgentActionResult,
+  type AgentActionRequest,
+  type AgentActionResponse,
+} from "./agent-actions";
 import type {
   IAIConfigCreateRequest,
   IAIConfigResponse,
   IAIConfigUpdateRequest,
+  IAIControlPolicyResponse,
+  IAIControlPolicyUpdateRequest,
+  IAIApprovalDecisionRequest,
+  IAIApprovalResponse,
+  AIApprovalStatus,
   IAIFileResponse,
   IAIUsageResponse,
   IAIUsageSummaryResponse,
@@ -60,6 +72,10 @@ export interface UsageQueryParams {
 export interface PaginationParams {
   page?: number;
   page_size?: number;
+}
+
+export interface ApprovalQueryParams extends PaginationParams {
+  status?: AIApprovalStatus;
 }
 
 // =============================================================================
@@ -368,6 +384,27 @@ export const aiApi = {
         }
       )
     );
+  },
+
+  executeAgentAction: async (
+    payload: AgentActionRequest
+  ): Promise<AgentActionResponse> => {
+    const response = await aiApi.sendChat({
+      message: buildAgentActionMessage(payload),
+      conversation_id: payload.conversationId ?? null,
+      context: buildAgentActionChatContext(payload),
+      use_rag: payload.useRag ?? true,
+      stream: false,
+    });
+
+    if (!response.data) {
+      throw new Error("The AI action did not return a response.");
+    }
+
+    return {
+      result: extractAgentActionResult(response.data),
+      chatResponse: response.data,
+    };
   },
 
   // ===========================================================================
@@ -847,6 +884,34 @@ export const aiApi = {
     );
   },
 
+  getControlPolicy:
+    async (): Promise<
+      APIResponse<IAIControlPolicyResponse>
+    > => {
+      return unwrapAPIResponse(
+        apiClient.get<
+          APIResponse<IAIControlPolicyResponse>
+        >(
+          "/ai/control-policy"
+        )
+      );
+    },
+
+  updateControlPolicy: async (
+    payload: IAIControlPolicyUpdateRequest
+  ): Promise<
+    APIResponse<IAIControlPolicyResponse>
+  > => {
+    return unwrapAPIResponse(
+      apiClient.patch<
+        APIResponse<IAIControlPolicyResponse>
+      >(
+        "/ai/control-policy",
+        payload
+      )
+    );
+  },
+
   // ===========================================================================
   // Usage & metrics
   // ===========================================================================
@@ -934,6 +999,60 @@ export const aiApi = {
     );
   },
 
+  getApprovals: async (
+    params?: ApprovalQueryParams
+  ): Promise<
+    APIResponse<
+      PaginatedResponse<IAIApprovalResponse>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<
+          PaginatedResponse<IAIApprovalResponse>
+        >
+      >(
+        "/ai/approvals",
+        { params }
+      )
+    );
+  },
+
+  getApproval: async (
+    id: string
+  ): Promise<APIResponse<IAIApprovalResponse>> => {
+    return unwrapAPIResponse(
+      apiClient.get<
+        APIResponse<IAIApprovalResponse>
+      >(
+        `/ai/approvals/${id}`
+      )
+    );
+  },
+
+  decideApproval: async (
+    id: string,
+    payload: IAIApprovalDecisionRequest
+  ): Promise<
+    APIResponse<
+      Record<string, unknown>
+    >
+  > => {
+    return unwrapAPIResponse(
+      apiClient.post<
+        APIResponse<
+          Record<
+            string,
+            unknown
+          >
+        >
+      >(
+        `/ai/approvals/${id}/decision`,
+        payload
+      )
+    );
+  },
+
   // ===========================================================================
   // System health
   // ===========================================================================
@@ -959,4 +1078,3 @@ export const aiApi = {
       );
     },
 };
-

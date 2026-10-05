@@ -2,24 +2,9 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
-import {
-  DollarSign,
-  ArrowLeft,
-  CreditCard,
-  MoreHorizontal,
-  Printer,
-  Send,
-} from "lucide-react"
+import { ArrowLeft, CreditCard, DollarSign, MoreHorizontal, Printer, ReceiptText, Send } from "lucide-react"
+
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
-import { Skeleton } from "@/components/ui/skeleton"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import {
   Dialog,
   DialogContent,
@@ -28,6 +13,15 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
   Table,
   TableBody,
   TableCell,
@@ -35,11 +29,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import {
+  EnterpriseErrorState,
+  EnterpriseMetric,
+  EnterprisePage,
+  EnterprisePageHeader,
+  EnterpriseSection,
+  EnterpriseStatusBadge,
+  EnterpriseTableSurface,
+} from "@/components/shared/enterprise-ui"
+import { SALES_ROUTES } from "@/features/sales/constants"
 import { useInvoice, useRecordInvoicePayment } from "@/features/sales/hooks"
-import { INVOICE_STATUS_COLORS, SALES_ROUTES } from "@/features/sales/constants"
-import { cn, formatDate, formatCurrency } from "@/lib"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+import { cn, formatCurrency, formatDate } from "@/lib"
 
 interface InvoiceDetailProps {
   id: string
@@ -50,7 +51,7 @@ export function InvoiceDetail({ id }: InvoiceDetailProps) {
   const [showPaymentDialog, setShowPaymentDialog] = useState(false)
   const [paymentAmount, setPaymentAmount] = useState<number>(0)
 
-  const { data: invoice, isLoading, isError } = useInvoice(id)
+  const { data: invoice, isLoading, isError, refetch } = useInvoice(id)
   const paymentMutation = useRecordInvoicePayment()
 
   const handleRecordPayment = () => {
@@ -69,231 +70,170 @@ export function InvoiceDetail({ id }: InvoiceDetailProps) {
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <Skeleton className="h-10 w-10 rounded-lg" />
-          <Skeleton className="h-8 w-48" />
-        </div>
-        <div className="grid gap-6 md:grid-cols-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 w-full" />
+      <EnterprisePage>
+        <Skeleton className="h-10 w-72" />
+        <div className="grid gap-4 sm:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <Skeleton key={index} className="h-24 w-full" />
           ))}
         </div>
-      </div>
+        <Skeleton className="h-72 w-full" />
+      </EnterprisePage>
     )
   }
 
   if (isError || !invoice) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Failed to load invoice details. Please try again.
-      </div>
-    )
+    return <EnterpriseErrorState title="Failed to load invoice details" onRetry={() => refetch()} />
   }
 
-  const statusColor = INVOICE_STATUS_COLORS[invoice.status] || "bg-gray-100 text-gray-700"
   const canPay = invoice.status !== "paid" && invoice.status !== "cancelled" && invoice.balance_due > 0
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => router.push(SALES_ROUTES.INVOICES)}
-          >
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-3xl font-bold tracking-tight">{invoice.invoice_number}</h1>
-              <Badge className={cn("text-xs", statusColor)}>
-                {invoice.status.replace("_", " ")}
-              </Badge>
-            </div>
-            <p className="text-muted-foreground">
-              Created {formatDate(invoice.created_at)} • Customer: {invoice.customer_name || invoice.customer_id.slice(0, 8)}
-            </p>
-          </div>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline">
-            <Printer className="mr-2 h-4 w-4" />
-            Print
-          </Button>
-          <Button variant="outline">
-            <Send className="mr-2 h-4 w-4" />
-            Send
-          </Button>
-          {canPay && (
-            <Dialog open={showPaymentDialog} onOpenChange={setShowPaymentDialog}>
-              <DialogTrigger asChild>
-                <Button className="bg-green-600 hover:bg-green-700">
-                  <CreditCard className="mr-2 h-4 w-4" />
-                  Record Payment
-                </Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Record Payment</DialogTitle>
-                </DialogHeader>
-                <div className="space-y-4 py-4">
-                  <div className="space-y-2">
-                    <Label>Balance Due</Label>
-                    <p className="text-2xl font-bold">{formatCurrency(invoice.balance_due)}</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Payment Amount</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      placeholder="0.00"
-                      value={paymentAmount || ""}
-                      onChange={(e) => setPaymentAmount(parseFloat(e.target.value) || 0)}
-                      max={invoice.balance_due}
-                    />
-                  </div>
-                  <Button
-                    className="w-full"
-                    onClick={handleRecordPayment}
-                    disabled={paymentAmount <= 0 || paymentAmount > invoice.balance_due || paymentMutation.isPending}
-                  >
-                    {paymentMutation.isPending ? "Processing..." : "Record Payment"}
+    <EnterprisePage>
+      <EnterprisePageHeader
+        eyebrow="Sales Invoice"
+        title={invoice.invoice_number}
+        description={`Created ${formatDate(invoice.created_at)} · ${invoice.customer_name || invoice.customer_id.slice(0, 8)}`}
+        icon={ReceiptText}
+        actions={
+          <>
+            <Button variant="outline">
+              <Printer className="mr-2 h-4 w-4" />
+              Print
+            </Button>
+            <Button variant="outline">
+              <Send className="mr-2 h-4 w-4" />
+              Send
+            </Button>
+            {canPay && (
+              <Dialog open={showPaymentDialog} onOpenChange={setShowPaymentDialog}>
+                <DialogTrigger asChild>
+                  <Button>
+                    <CreditCard className="mr-2 h-4 w-4" />
+                    Record Payment
                   </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline">
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem>Edit</DropdownMenuItem>
-              <DropdownMenuItem className="text-destructive">Cancel</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Record Payment</DialogTitle>
+                  </DialogHeader>
+                  <div className="space-y-4 py-4">
+                    <div className="space-y-2">
+                      <Label>Balance Due</Label>
+                      <p className="text-2xl font-bold">{formatCurrency(invoice.balance_due)}</p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Payment Amount</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={paymentAmount || ""}
+                        onChange={(event) => setPaymentAmount(parseFloat(event.target.value) || 0)}
+                        max={invoice.balance_due}
+                      />
+                    </div>
+                    <Button
+                      className="w-full"
+                      onClick={handleRecordPayment}
+                      disabled={paymentAmount <= 0 || paymentAmount > invoice.balance_due || paymentMutation.isPending}
+                    >
+                      {paymentMutation.isPending ? "Processing..." : "Record Payment"}
+                    </Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" aria-label="More invoice actions">
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem>Edit</DropdownMenuItem>
+                <DropdownMenuItem className="text-destructive">Cancel</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <EnterpriseStatusBadge status={invoice.status} />
+        <Button variant="ghost" className="w-fit px-0" onClick={() => router.push(SALES_ROUTES.INVOICES)}>
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Invoices
+        </Button>
       </div>
 
-      {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total
-            </CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(invoice.total)}</div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Paid
-            </CardTitle>
-            <CreditCard className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(invoice.paid_amount)}</div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Balance Due
-            </CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className={cn("text-2xl font-bold", invoice.balance_due > 0 ? "text-destructive" : "text-green-600")}>
-              {formatCurrency(invoice.balance_due)}
-            </div>
-          </CardContent>
-        </Card>
+        <EnterpriseMetric label="Total" value={formatCurrency(invoice.total)} icon={DollarSign} />
+        <EnterpriseMetric label="Paid" value={formatCurrency(invoice.paid_amount)} icon={CreditCard} />
+        <EnterpriseMetric
+          label="Balance Due"
+          value={formatCurrency(invoice.balance_due)}
+          icon={DollarSign}
+          tone={invoice.balance_due > 0 ? "danger" : "success"}
+        />
       </div>
 
-      {/* Items */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Items</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Quantity</TableHead>
-                  <TableHead>Unit Price</TableHead>
-                  <TableHead>Total</TableHead>
+      <EnterpriseSection title="Items" icon={ReceiptText} className="border bg-background p-4">
+        <EnterpriseTableSurface>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Product</TableHead>
+                <TableHead>Quantity</TableHead>
+                <TableHead>Unit Price</TableHead>
+                <TableHead>Total</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {invoice.items?.map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell>
+                    <div>
+                      <p className="font-medium">{item.product_name || item.product_id.slice(0, 8)}</p>
+                      {item.variant_name && <p className="text-xs text-muted-foreground">{item.variant_name}</p>}
+                    </div>
+                  </TableCell>
+                  <TableCell>{item.quantity}</TableCell>
+                  <TableCell>{formatCurrency(item.unit_price)}</TableCell>
+                  <TableCell className="font-medium">{formatCurrency(item.total)}</TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {invoice.items?.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <div>
-                        <p className="font-medium">{item.product_name || item.product_id.slice(0, 8)}</p>
-                        {item.variant_name && (
-                          <p className="text-xs text-muted-foreground">{item.variant_name}</p>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>{item.quantity}</TableCell>
-                    <TableCell>{formatCurrency(item.unit_price)}</TableCell>
-                    <TableCell className="font-medium">{formatCurrency(item.total)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+              ))}
+            </TableBody>
+          </Table>
+        </EnterpriseTableSurface>
+      </EnterpriseSection>
 
-      {/* Details */}
       <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Invoice Details</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
+        <EnterpriseSection title="Invoice Details" icon={ReceiptText} className="border bg-background p-4">
+          <dl className="space-y-3">
             <div>
-              <p className="text-sm font-medium">Invoice Date</p>
-              <p className="text-sm text-muted-foreground">{formatDate(invoice.invoice_date)}</p>
+              <dt className="text-xs font-medium uppercase tracking-normal text-muted-foreground">Invoice Date</dt>
+              <dd className="mt-1 text-sm">{formatDate(invoice.invoice_date)}</dd>
             </div>
             {invoice.due_date && (
               <div>
-                <p className="text-sm font-medium">Due Date</p>
-                <p className="text-sm text-muted-foreground">{formatDate(invoice.due_date)}</p>
+                <dt className="text-xs font-medium uppercase tracking-normal text-muted-foreground">Due Date</dt>
+                <dd className="mt-1 text-sm">{formatDate(invoice.due_date)}</dd>
               </div>
             )}
             {invoice.order_id && (
               <div>
-                <p className="text-sm font-medium">Order</p>
-                <p className="text-sm text-muted-foreground">{invoice.order_number || invoice.order_id}</p>
+                <dt className="text-xs font-medium uppercase tracking-normal text-muted-foreground">Order</dt>
+                <dd className="mt-1 text-sm">{invoice.order_number || invoice.order_id}</dd>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </dl>
+        </EnterpriseSection>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Notes</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted-foreground">{invoice.notes || "No notes"}</p>
-          </CardContent>
-        </Card>
+        <EnterpriseSection title="Notes" icon={ReceiptText} className="border bg-background p-4">
+          <p className={cn("text-sm", !invoice.notes && "text-muted-foreground")}>{invoice.notes || "No notes"}</p>
+        </EnterpriseSection>
       </div>
-    </div>
+    </EnterprisePage>
   )
 }

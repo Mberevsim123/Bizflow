@@ -612,7 +612,7 @@ class InventoryService:
             )
 
         # Release reserved stock
-        remaining = reservation.remaining_quantity()
+        remaining = reservation.remaining_quantity
         if remaining > 0:
             balance = await self._balance_repo.get_by_warehouse_product(
                 warehouse_id=reservation.warehouse_id,
@@ -634,6 +634,25 @@ class InventoryService:
         )
 
         return reservation
+
+    async def get_reservations(
+        self,
+        organization_id: UUID,
+        limit: int = 50,
+        offset: int = 0,
+        status: Optional[str] = None,
+        warehouse_id: Optional[UUID] = None,
+        product_id: Optional[UUID] = None,
+    ) -> Tuple[list[StockReservation], int]:
+        """Get stock reservations for an organization."""
+        return await self._reservation_repo.get_all(
+            organization_id=organization_id,
+            limit=limit,
+            offset=offset,
+            status=status,
+            warehouse_id=warehouse_id,
+            product_id=product_id,
+        )
 
     # ===== Stock Transfer Operations =====
 

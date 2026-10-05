@@ -1,8 +1,10 @@
 "use client"
 
 import { ProductForm } from "@/components/catalog/product-form"
+import { EnterprisePage, EnterprisePageHeader } from "@/components/shared/enterprise-ui"
 import { useCategories } from "@/features/catalog/hooks"
 import { useOrganizationStore } from "@/stores"
+import { PackagePlus } from "lucide-react"
 
 export default function CreateProductPage() {
   const { currentOrganization } = useOrganizationStore()
@@ -15,15 +17,15 @@ export default function CreateProductPage() {
   const categories = categoriesData?.items || []
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Create Product</h1>
-        <p className="text-muted-foreground">
-          Create a new product for your catalog.
-        </p>
-      </div>
+    <EnterprisePage className="max-w-5xl">
+      <EnterprisePageHeader
+        eyebrow="Catalog"
+        title="Create Product"
+        description="Create a catalog record with identity, classification, compliance, and inventory policy ready for review."
+        icon={PackagePlus}
+      />
 
       <ProductForm categories={categories} />
-    </div>
+    </EnterprisePage>
   )
 }

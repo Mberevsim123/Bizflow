@@ -1,19 +1,22 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm, useFieldArray } from "react-hook-form"
-import { Save, X, Plus, Trash2 } from "lucide-react"
+import { useForm, useFieldArray, useWatch } from "react-hook-form"
+import { Save, X, Plus, Trash2, Sparkles } from "lucide-react"
+import { mergeFormDraft, useAgentAction } from "@/features/ai"
+import { validateInventoryMovementDraft } from "@/features/inventory/ai"
 import { useCreateMovement } from "@/features/inventory/hooks"
 import { createMovementSchema, type CreateMovementFormValues } from "@/features/inventory/schemas"
 import { MOVEMENT_TYPES } from "@/features/inventory/constants"
 import type { InventoryMovementType } from "@/features/inventory/types"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { ProductSelector, ReferenceSelector, VariantSelector, WarehouseSelector } from "./entity-selectors"
 
 interface MovementFormProps {
   className?: string
@@ -21,15 +24,31 @@ interface MovementFormProps {
   onCancel?: () => void
 }
 
+const referenceTypes = [
+  { value: "purchase_order", label: "Purchase Order" },
+  { value: "sales_order", label: "Sales Order" },
+  { value: "receipt", label: "Receipt" },
+  { value: "shipment", label: "Shipment" },
+  { value: "return", label: "Return" },
+  { value: "invoice", label: "Invoice" },
+] as const
+
 export function MovementForm({ className, onSuccess, onCancel }: MovementFormProps) {
   const createMovement = useCreateMovement()
+  const agentAction = useAgentAction()
+  const { toast } = useToast()
 
   const form = useForm<CreateMovementFormValues>({
     resolver: zodResolver(createMovementSchema),
     defaultValues: {
       warehouse_id: "",
       movement_type: "inbound",
+      reference_type: null,
+      reference_id: null,
+      description: null,
+      movement_date: null,
       items: [{ product_id: "", quantity: 1 }],
+      metadata: null,
     },
   })
 
@@ -37,8 +56,11 @@ export function MovementForm({ className, onSuccess, onCancel }: MovementFormPro
     control: form.control,
     name: "items",
   })
+  const watchedItems = useWatch({ control: form.control, name: "items" }) || []
+  const referenceType = useWatch({ control: form.control, name: "reference_type" })
 
   const isLoading = createMovement.isPending
+  const isPreparingDraft = agentAction.isPending
 
   const onSubmit = (values: CreateMovementFormValues) => {
     // Cast movement_type to the expected type
@@ -56,25 +78,64 @@ export function MovementForm({ className, onSuccess, onCancel }: MovementFormPro
     append({ product_id: "", quantity: 1 })
   }
 
+  const handlePrepareWithAI = async () => {
+    const currentForm = form.getValues()
+    const response = await agentAction.mutateAsync({
+      context: {
+        domain: "inventory",
+        resource: "inventory_movement",
+        action: "prepare_movement_draft",
+        route: "/inventory/movements/create",
+        routeId: "inventory.movements.create",
+        formContext: currentForm as unknown as Record<string, unknown>,
+      },
+      input: {
+        current_form: currentForm,
+      },
+      prompt:
+        'Prepare a safe inventory movement form draft from the current form values. Do not invent warehouse, product, variant, or reference IDs. Preserve existing user-entered values unless a blank field can be confidently completed. Return only JSON: {"status":"success","type":"form_draft","resource":"inventory_movement","data":{}} with snake_case keys matching the movement form schema.',
+    })
+
+    if (response.result.type !== "form_draft") {
+      toast.error("Movement draft unavailable", response.result.message || "The agent did not return a movement draft.")
+      return
+    }
+
+    const draft = validateInventoryMovementDraft(response.result.data)
+    if (Object.keys(draft).length === 0) {
+      toast.error("No valid draft changes", "The agent response did not contain fields that match the movement form.")
+      return
+    }
+
+    const merged = mergeFormDraft(
+      currentForm as unknown as Record<string, unknown>,
+      draft as Record<string, unknown>
+    )
+    form.reset(merged as unknown as CreateMovementFormValues)
+    toast.success("Movement draft applied")
+  }
+
   return (
-    <Card className={cn("max-w-3xl", className)}>
-      <CardHeader>
-        <CardTitle>Create Inventory Movement</CardTitle>
-        <CardDescription>Record an inventory movement for a warehouse</CardDescription>
-      </CardHeader>
+    <div className={cn("max-w-3xl space-y-4", className)}>
+      <div className="flex justify-end">
+        <Button type="button" variant="outline" size="sm" onClick={handlePrepareWithAI} disabled={isLoading || isPreparingDraft}>
+          <Sparkles className="mr-2 h-4 w-4" />
+          {isPreparingDraft ? "Preparing..." : "Prepare with AI"}
+        </Button>
+      </div>
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <CardContent className="space-y-6">
+          <div className="space-y-6">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
                 name="warehouse_id"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Warehouse ID *</FormLabel>
+                    <FormLabel>Warehouse *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Enter warehouse UUID" {...field} value={field.value || ""} />
+                      <WarehouseSelector value={field.value} onChange={(value) => field.onChange(value || "")} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -126,6 +187,58 @@ export function MovementForm({ className, onSuccess, onCancel }: MovementFormPro
               )}
             />
 
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="reference_type"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Reference Type</FormLabel>
+                    <Select
+                      onValueChange={(value) => {
+                        field.onChange(value)
+                        form.setValue("reference_id", null)
+                      }}
+                      value={field.value || undefined}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select reference type" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {referenceTypes.map((type) => (
+                          <SelectItem key={type.value} value={type.value}>
+                            {type.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="reference_id"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Reference</FormLabel>
+                    <FormControl>
+                      <ReferenceSelector
+                        referenceType={referenceType}
+                        value={field.value}
+                        onChange={field.onChange}
+                      />
+                    </FormControl>
+                    <FormDescription>Optional business document context. Raw IDs are not accepted here.</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
             <FormField
               control={form.control}
               name="movement_date"
@@ -151,16 +264,40 @@ export function MovementForm({ className, onSuccess, onCancel }: MovementFormPro
 
               <div className="space-y-4">
                 {fields.map((field, index) => (
-                  <div key={field.id} className="relative rounded-md border p-4">
+                  <div key={field.id} className="relative rounded-lg border bg-muted/10 p-4">
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         control={form.control}
                         name={`items.${index}.product_id`}
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Product ID *</FormLabel>
+                            <FormLabel>Product *</FormLabel>
                             <FormControl>
-                              <Input placeholder="Product UUID" {...field} value={field.value || ""} />
+                              <ProductSelector
+                                value={field.value}
+                                onChange={(value) => {
+                                  field.onChange(value || "")
+                                  form.setValue(`items.${index}.variant_id`, null)
+                                }}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`items.${index}.variant_id`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Variant</FormLabel>
+                            <FormControl>
+                              <VariantSelector
+                                productId={watchedItems[index]?.product_id}
+                                value={field.value}
+                                onChange={field.onChange}
+                              />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -186,6 +323,27 @@ export function MovementForm({ className, onSuccess, onCancel }: MovementFormPro
                           </FormItem>
                         )}
                       />
+
+                      <FormField
+                        control={form.control}
+                        name={`items.${index}.unit_cost`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Unit Cost</FormLabel>
+                            <FormControl>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                placeholder="Optional cost"
+                                {...field}
+                                value={field.value ?? ""}
+                                onChange={(e) => field.onChange(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                     </div>
 
                     <Button
@@ -202,20 +360,20 @@ export function MovementForm({ className, onSuccess, onCancel }: MovementFormPro
                 ))}
               </div>
             </div>
-          </CardContent>
+          </div>
 
-          <CardFooter className="flex justify-between border-t px-6 py-4">
-            <Button type="button" variant="outline" onClick={onCancel} disabled={isLoading}>
+          <div className="mt-6 flex justify-between border-t pt-4">
+            <Button type="button" variant="outline" onClick={onCancel} disabled={isLoading || isPreparingDraft}>
               <X className="mr-2 h-4 w-4" />
               Cancel
             </Button>
-            <Button type="submit" disabled={isLoading}>
+            <Button type="submit" disabled={isLoading || isPreparingDraft}>
               <Save className="mr-2 h-4 w-4" />
               {isLoading ? "Creating..." : "Create Movement"}
             </Button>
-          </CardFooter>
+          </div>
         </form>
       </Form>
-    </Card>
+    </div>
   )
 }

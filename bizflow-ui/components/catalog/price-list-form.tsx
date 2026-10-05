@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
+import { EnterpriseSection } from "@/components/shared/enterprise-ui"
 import {
   Select,
   SelectContent,
@@ -26,15 +27,13 @@ import {
 } from "@/components/ui/select"
 import {
   createPriceListSchema,
-  updatePriceListSchema,
   type CreatePriceListFormValues,
-  type UpdatePriceListFormValues,
+  type CreatePriceListSubmitValues,
 } from "@/features/catalog/schemas"
 import { useCreatePriceList, useUpdatePriceList } from "@/features/catalog/hooks"
-import { CURRENCIES } from "@/features/catalog/constants"
+import { CATALOG_ROUTES, CURRENCIES } from "@/features/catalog/constants"
 import type { PriceList } from "@/features/catalog/types"
 import { cn } from "@/lib/utils"
-import { useOrganizationStore } from "@/stores"
 
 interface PriceListFormProps {
   className?: string
@@ -48,15 +47,13 @@ export function PriceListForm({
   isEditing = false,
 }: PriceListFormProps) {
   const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
   const createMutation = useCreatePriceList()
   const updateMutation = useUpdatePriceList()
   const isPending = createMutation.isPending || updateMutation.isPending
 
-  const form = useForm<CreatePriceListFormValues | UpdatePriceListFormValues>({
-    resolver: zodResolver(isEditing ? updatePriceListSchema : createPriceListSchema),
+  const form = useForm<CreatePriceListFormValues, unknown, CreatePriceListSubmitValues>({
+    resolver: zodResolver(createPriceListSchema),
     defaultValues: {
-      organization_id: currentOrganization?.id || "",
       name: initialData?.name || "",
       slug: initialData?.slug || "",
       description: initialData?.description || "",
@@ -87,30 +84,29 @@ export function PriceListForm({
     }
   }, [initialData, form])
 
-  const onSubmit = (data: CreatePriceListFormValues | UpdatePriceListFormValues) => {
-    const submitData = {
-      ...data,
-      organization_id: currentOrganization?.id,
-    }
-
+  const onSubmit = (data: CreatePriceListSubmitValues) => {
     if (isEditing && initialData) {
       updateMutation.mutate(
-        { id: initialData.id, data: submitData as UpdatePriceListFormValues },
+        { id: initialData.id, data },
         {
           onSuccess: () => {
-            router.push(`/catalog/price-lists/${initialData.id}`)
+            router.push(CATALOG_ROUTES.PRICE_LIST_DETAIL(initialData.id))
           },
         }
       )
     } else {
-      createMutation.mutate(submitData as CreatePriceListFormValues)
+      createMutation.mutate(data)
     }
   }
 
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className={cn("space-y-6", className)}>
-        <FormField
+        <EnterpriseSection
+          title="Price List Identity"
+          description="Define the price list name, URL identifier, and operating description."
+        >
+          <FormField
           control={form.control}
           name="name"
           render={({ field }) => (
@@ -122,9 +118,9 @@ export function PriceListForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        <FormField
+          <FormField
           control={form.control}
           name="slug"
           render={({ field }) => (
@@ -143,9 +139,9 @@ export function PriceListForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
 
-        <FormField
+          <FormField
           control={form.control}
           name="description"
           render={({ field }) => (
@@ -162,9 +158,14 @@ export function PriceListForm({
               <FormMessage />
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <EnterpriseSection
+          title="Commercial Policy"
+          description="Set currency, default behavior, tax treatment, validity window, and activation."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="currency"
@@ -201,7 +202,7 @@ export function PriceListForm({
               <FormItem className="flex flex-row items-start gap-3 space-y-0 rounded-md border p-4">
                 <FormControl>
                   <Checkbox
-                    checked={field.value}
+                    checked={field.value ?? false}
                     onCheckedChange={field.onChange}
                     disabled={isPending}
                   />
@@ -215,16 +216,16 @@ export function PriceListForm({
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <FormField
+          <FormField
           control={form.control}
           name="tax_inclusive"
           render={({ field }) => (
             <FormItem className="flex flex-row items-start gap-3 space-y-0 rounded-md border p-4">
               <FormControl>
                 <Checkbox
-                  checked={field.value}
+                  checked={field.value ?? false}
                   onCheckedChange={field.onChange}
                   disabled={isPending}
                 />
@@ -237,9 +238,9 @@ export function PriceListForm({
               </div>
             </FormItem>
           )}
-        />
+          />
 
-        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
           <FormField
             control={form.control}
             name="valid_from"
@@ -251,6 +252,7 @@ export function PriceListForm({
                     type="datetime-local"
                     disabled={isPending}
                     {...field}
+                    value={field.value ?? ""}
                   />
                 </FormControl>
                 <FormMessage />
@@ -269,22 +271,23 @@ export function PriceListForm({
                     type="datetime-local"
                     disabled={isPending}
                     {...field}
+                    value={field.value ?? ""}
                   />
                 </FormControl>
                 <FormMessage />
               </FormItem>
             )}
           />
-        </div>
+          </div>
 
-        <FormField
+          <FormField
           control={form.control}
           name="is_active"
           render={({ field }) => (
             <FormItem className="flex flex-row items-start gap-3 space-y-0 rounded-md border p-4">
               <FormControl>
                 <Checkbox
-                  checked={field.value}
+                  checked={field.value ?? false}
                   onCheckedChange={field.onChange}
                   disabled={isPending}
                 />
@@ -297,9 +300,10 @@ export function PriceListForm({
               </div>
             </FormItem>
           )}
-        />
+          />
+        </EnterpriseSection>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-end">
           <Button
             type="button"
             variant="outline"
@@ -314,7 +318,7 @@ export function PriceListForm({
         </div>
 
         {(createMutation.isError || updateMutation.isError) && (
-          <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-sm text-destructive">
             {createMutation.error?.message ||
               updateMutation.error?.message ||
               "Failed to save price list. Please try again."}

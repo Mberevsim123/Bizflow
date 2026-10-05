@@ -2,16 +2,18 @@
 
 import { useParams } from "next/navigation"
 import { ProductForm } from "@/components/catalog/product-form"
+import { EnterpriseErrorState, EnterprisePage, EnterprisePageHeader } from "@/components/shared/enterprise-ui"
 import { useProduct, useCategories } from "@/features/catalog/hooks"
 import { useOrganizationStore } from "@/stores"
 import { Skeleton } from "@/components/ui/skeleton"
+import { PackageCheck } from "lucide-react"
 
 export default function EditProductPage() {
   const params = useParams()
   const id = params.id as string
   const { currentOrganization } = useOrganizationStore()
 
-  const { data: product, isLoading } = useProduct(id)
+  const { data: product, isLoading, refetch } = useProduct(id)
   const { data: categoriesData } = useCategories(
     currentOrganization?.id || "",
     1,
@@ -21,7 +23,7 @@ export default function EditProductPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-6 max-w-2xl">
+      <EnterprisePage className="max-w-5xl">
         <div>
           <Skeleton className="h-8 w-48" />
           <Skeleton className="mt-2 h-4 w-64" />
@@ -31,32 +33,28 @@ export default function EditProductPage() {
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-32 w-full" />
         </div>
-      </div>
+      </EnterprisePage>
     )
   }
 
   if (!product) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Product not found.
-      </div>
-    )
+    return <EnterpriseErrorState title="Product not found" onRetry={() => refetch()} />
   }
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Edit Product</h1>
-        <p className="text-muted-foreground">
-          Update product details for {product.name}.
-        </p>
-      </div>
+    <EnterprisePage className="max-w-5xl">
+      <EnterprisePageHeader
+        eyebrow="Catalog"
+        title="Edit Product"
+        description={`Update identity, classification, compliance, and inventory policy for ${product.name}.`}
+        icon={PackageCheck}
+      />
 
       <ProductForm
         initialData={product}
         categories={categories}
         isEditing
       />
-    </div>
+    </EnterprisePage>
   )
 }

@@ -33,6 +33,7 @@ export const ORGANIZATION_ROUTES = {
   BRANCHES: (id: string) => `/organization/${id}/branches` as Route,
   WAREHOUSES: (id: string) => `/organization/${id}/warehouses` as Route,
   MEMBERS: (id: string) => `/organization/${id}/members` as Route,
+  ROLES: (id: string) => `/organization/${id}/roles` as Route,
 }
 
 export const ORGANIZATION_LIMITS = {
@@ -47,16 +48,17 @@ export const ORGANIZATION_LIMITS = {
 export const orgKeys = {
   all: ["organizations"] as const,
   lists: () => [...orgKeys.all, "list"] as const,
-  list: (page: number, pageSize: number) => [...orgKeys.lists(), page, pageSize] as const,
+  list: (activeOrgId: string | null, page: number, pageSize: number) =>
+    [...orgKeys.lists(), activeOrgId ?? "no-active-organization", page, pageSize] as const,
   details: () => [...orgKeys.all, "detail"] as const,
   detail: (id: string) => [...orgKeys.details(), id] as const,
   branchesPrefix: (orgId: string) => [...orgKeys.detail(orgId), "branches"] as const,
-  branches: (orgId: string, page: number = 1, pageSize: number = 20) =>
-    [...orgKeys.branchesPrefix(orgId), page, pageSize] as const,
+  branches: (orgId: string, page: number = 1, pageSize: number = 20, includeInactive: boolean = false) =>
+    [...orgKeys.branchesPrefix(orgId), page, pageSize, includeInactive] as const,
   warehousesPrefix: (orgId: string) => [...orgKeys.detail(orgId), "warehouses"] as const,
-  warehouses: (orgId: string, page: number = 1, pageSize: number = 20) =>
-    [...orgKeys.warehousesPrefix(orgId), page, pageSize] as const,
+  warehouses: (orgId: string, page: number = 1, pageSize: number = 20, includeInactive: boolean = false) =>
+    [...orgKeys.warehousesPrefix(orgId), page, pageSize, includeInactive] as const,
   membersPrefix: (orgId: string) => [...orgKeys.detail(orgId), "members"] as const,
-  members: (orgId: string, page: number = 1, pageSize: number = 20) =>
-    [...orgKeys.membersPrefix(orgId), page, pageSize] as const,
+  members: (orgId: string, page: number = 1, pageSize: number = 20, includeInactive: boolean = false) =>
+    [...orgKeys.membersPrefix(orgId), page, pageSize, includeInactive] as const,
 }

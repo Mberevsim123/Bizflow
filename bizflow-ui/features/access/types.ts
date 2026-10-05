@@ -76,12 +76,17 @@ export interface RoleAssignment {
   scope_id: string | null
   is_active: boolean
   is_effective: boolean
+  is_system_bootstrap?: boolean
   granted_by: string | null
   expires_at: string | null
   revoked_at: string | null
   revoked_by: string | null
   created_at: string
   updated_at: string
+}
+
+export interface RoleAssignmentDetail extends RoleAssignment {
+  role?: RoleDetail | null
 }
 
 export interface RoleAssignmentCreateRequest {
@@ -93,7 +98,7 @@ export interface RoleAssignmentCreateRequest {
 }
 
 export interface RoleAssignmentListResponse {
-  items: RoleAssignment[]
+  items: Array<RoleAssignment | RoleAssignmentDetail>
   total: number
 }
 

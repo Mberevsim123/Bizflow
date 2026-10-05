@@ -13,7 +13,6 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     Boolean,
     DateTime,
-    Enum as SQLEnum,
     ForeignKey,
     Index,
     Integer,
@@ -23,7 +22,11 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as SQLAlchemyUUID
+from sqlalchemy import (
+    Enum as SQLEnum,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as SQLAlchemyUUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,6 +34,9 @@ from app.common.types import PrimaryKey
 from app.common.utils import utc_now
 from app.core.database import Base
 from app.modules.ai.enums import (
+    ActionRisk,
+    AIApprovalStatus,
+    AIExecutionStatus,
     AIFileScope,
     AIProvider,
     ConversationStatus,
@@ -154,6 +160,33 @@ class AIConfig(Base):
     )
 
 
+class AIControlPolicy(Base):
+    """Organization-level AI feature and action policy switches."""
+
+    __tablename__ = "ai_control_policies"
+
+    id: Mapped[PrimaryKey] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    ai_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    analytics_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    recommendations_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    catalog_actions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    inventory_actions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    purchasing_actions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    finance_actions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    autonomous_actions_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    metadata_: Mapped[Optional[dict[str, Any]]] = mapped_column("metadata", JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(lazy="selectin", viewonly=True)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", name="uq_ai_control_policies_org"),
+        Index("ix_ai_control_policies_org", "organization_id"),
+    )
+
+
 class AIUsage(Base):
     """Auditing and metrics ledger for AI execution and costs."""
 
@@ -186,6 +219,45 @@ class AIUsage(Base):
     )
 
 
+class AIExecution(Base):
+    """Structured audit record for a routed AI execution turn."""
+
+    __tablename__ = "ai_executions"
+
+    id: Mapped[PrimaryKey] = mapped_column(primary_key=True, default=uuid4)
+    request_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    business_scope_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[Optional[UUID]] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("ai_conversations.id", ondelete="SET NULL"), nullable=True)
+    agent_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    agent_version: Mapped[str] = mapped_column(String(50), nullable=False, default="1.0")
+    provider: Mapped[Optional[AIProvider]] = mapped_column(SQLEnum(AIProvider, name="aiprovider"), nullable=True)
+    model: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    intent: Mapped[str] = mapped_column(String(255), nullable=False)
+    risk_level: Mapped[ActionRisk] = mapped_column(SQLEnum(ActionRisk, name="actionrisk"), default=ActionRisk.READ, nullable=False)
+    approval_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tools_requested: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    tools_executed: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[AIExecutionStatus] = mapped_column(SQLEnum(AIExecutionStatus, name="aiexecutionstatus"), default=AIExecutionStatus.RUNNING, nullable=False)
+    duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    metadata_: Mapped[Optional[dict[str, Any]]] = mapped_column("metadata", JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    organization: Mapped["Organization"] = relationship(lazy="selectin", viewonly=True)
+    user: Mapped["User"] = relationship(lazy="selectin", viewonly=True)
+    conversation: Mapped[Optional["Conversation"]] = relationship(lazy="selectin", viewonly=True)
+
+    __table_args__ = (
+        Index("ix_ai_executions_org_created", "organization_id", "created_at"),
+        Index("ix_ai_executions_request_id", "request_id"),
+        Index("ix_ai_executions_agent_status", "agent_id", "status"),
+        Index("ix_ai_executions_business_scope", "business_scope_id"),
+    )
+
+
 class AIToolCall(Base):
     """Tracks domain service invocations by AI agents."""
 
@@ -195,9 +267,13 @@ class AIToolCall(Base):
     organization_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, doc="Enforces strict tenant boundaries during execution audits")
     user_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, doc="Actor executing the operational tool")
     conversation_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False)
+    business_scope_id: Mapped[Optional[UUID]] = mapped_column(SQLAlchemyUUID(as_uuid=True), nullable=True)
+    request_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     message_id: Mapped[Optional[UUID]] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("ai_messages.id", ondelete="SET NULL"), nullable=True)
     tool_name: Mapped[str] = mapped_column(String(100), nullable=False)
     arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    risk_level: Mapped[Optional[ActionRisk]] = mapped_column(SQLEnum(ActionRisk, name="actionrisk"), nullable=True)
+    approval_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[ToolCallStatus] = mapped_column(SQLEnum(ToolCallStatus, name="toolcallstatus"), default=ToolCallStatus.PENDING, nullable=False)
     result: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -207,11 +283,60 @@ class AIToolCall(Base):
 
     conversation: Mapped["Conversation"] = relationship(back_populates="tool_calls", lazy="selectin")
     message: Mapped[Optional["Message"]] = relationship(lazy="selectin", viewonly=True)
+    approval: Mapped[Optional["AIApproval"]] = relationship(back_populates="tool_call", lazy="selectin", uselist=False)
 
     __table_args__ = (
         Index("ix_ai_tool_calls_org_status", "organization_id", "status"),
         Index("ix_ai_tool_calls_conv_created", "conversation_id", "created_at"),
         Index("ix_ai_tool_calls_tool_name", "tool_name"),
+        Index("ix_ai_tool_calls_request_id", "request_id"),
+        Index("ix_ai_tool_calls_business_scope", "business_scope_id"),
+    )
+
+
+class AIApproval(Base):
+    """Durable human approval request for consequential AI tool execution."""
+
+    __tablename__ = "ai_approvals"
+
+    id: Mapped[PrimaryKey] = mapped_column(primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    business_scope_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), nullable=False)
+    tool_call_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("ai_tool_calls.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False)
+    requested_by_user_id: Mapped[UUID] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    approved_by_user_id: Mapped[Optional[UUID]] = mapped_column(SQLAlchemyUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    agent_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    agent_version: Mapped[str] = mapped_column(String(50), nullable=False, default="1.0")
+    request_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    proposed_action: Mapped[str] = mapped_column(String(100), nullable=False)
+    resource_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    resource_id: Mapped[Optional[UUID]] = mapped_column(SQLAlchemyUUID(as_uuid=True), nullable=True)
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    risk_level: Mapped[ActionRisk] = mapped_column(SQLEnum(ActionRisk, name="actionrisk"), nullable=False)
+    status: Mapped[AIApprovalStatus] = mapped_column(SQLEnum(AIApprovalStatus, name="aiapprovalstatus"), default=AIApprovalStatus.PENDING, nullable=False)
+    result: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    metadata_: Mapped[Optional[dict[str, Any]]] = mapped_column("metadata", JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(lazy="selectin", viewonly=True)
+    conversation: Mapped["Conversation"] = relationship(lazy="selectin", viewonly=True)
+    tool_call: Mapped["AIToolCall"] = relationship(back_populates="approval", lazy="selectin")
+    requested_by_user: Mapped["User"] = relationship(foreign_keys=[requested_by_user_id], lazy="selectin", viewonly=True)
+    approved_by_user: Mapped[Optional["User"]] = relationship(foreign_keys=[approved_by_user_id], lazy="selectin", viewonly=True)
+
+    __table_args__ = (
+        UniqueConstraint("tool_call_id", name="uq_ai_approvals_tool_call"),
+        Index("ix_ai_approvals_org_status", "organization_id", "status"),
+        Index("ix_ai_approvals_org_created", "organization_id", "created_at"),
+        Index("ix_ai_approvals_expires_at", "expires_at"),
+        Index("ix_ai_approvals_request_id", "request_id"),
+        Index("ix_ai_approvals_business_scope", "business_scope_id"),
     )
 
 

@@ -20,9 +20,8 @@ export function PermissionList({ className, module }: PermissionListProps) {
   const [searchQuery, setSearchQuery] = useState("")
   const { data, isLoading, error } = usePermissions({ module })
 
-  const permissions = data?.items || []
-
   const filteredPermissions = useMemo(() => {
+    const permissions = data?.items || []
     let result = permissions
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase().trim()
@@ -34,7 +33,7 @@ export function PermissionList({ className, module }: PermissionListProps) {
       )
     }
     return result
-  }, [permissions, searchQuery])
+  }, [data?.items, searchQuery])
 
   const groupedPermissions = useMemo(() => groupPermissionsByModule(filteredPermissions), [filteredPermissions])
 

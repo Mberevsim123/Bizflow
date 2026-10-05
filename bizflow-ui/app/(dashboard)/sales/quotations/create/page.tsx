@@ -1,18 +1,20 @@
 "use client"
 
 import { QuotationForm } from "@/components/sales/quotation-form"
+import { EnterprisePage, EnterprisePageHeader } from "@/components/shared/enterprise-ui"
+import { FileText } from "lucide-react"
 
 export default function CreateQuotationPage() {
   return (
-    <div className="space-y-6 max-w-3xl">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Create Quotation</h1>
-        <p className="text-muted-foreground">
-          Create a new customer quotation.
-        </p>
-      </div>
+    <EnterprisePage className="max-w-5xl">
+      <EnterprisePageHeader
+        eyebrow="Sales"
+        title="Create Quotation"
+        description="Prepare a customer quotation with items, pricing, terms, and validity."
+        icon={FileText}
+      />
 
       <QuotationForm />
-    </div>
+    </EnterprisePage>
   )
 }

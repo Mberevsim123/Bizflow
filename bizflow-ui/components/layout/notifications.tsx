@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Bell, Check, X, AlertCircle, Package, DollarSign, Users, Truck } from "lucide-react"
+import { Bell, Check, X, AlertCircle, Package, DollarSign, Users } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {

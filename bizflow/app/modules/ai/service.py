@@ -8,28 +8,33 @@ from __future__ import annotations
 
 import hashlib
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.utils import utc_now
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError, ResourceNotFoundError, ValidationError
 from app.core.logging import get_logger
 from app.infrastructure.storage import get_storage_provider
 from app.modules.ai.enums import (
+    AIApprovalStatus,
     AIFileScope,
     AIProvider,
     FileProcessingStatus,
     ToolExecutionStatus,
 )
+from app.modules.ai.ingest.pipeline import DocumentIngestionPipeline
 from app.modules.ai.ingest.tasks import enqueue_uploaded_document_processing
-from app.modules.ai.models import AIConfig, AIFile, AIKnowledgeBase, AIUsage
+from app.modules.ai.models import AIApproval, AIConfig, AIControlPolicy, AIFile, AIKnowledgeBase, AIToolCall, AIUsage
 from app.modules.ai.providers.factory import AIProviderFactory
 from app.modules.ai.repository import (
+    AIApprovalRepository,
     AIConfigRepository,
+    AIControlPolicyRepository,
     AIFileRepository,
     AIKnowledgeBaseRepository,
     AIToolCallRepository,
@@ -37,6 +42,8 @@ from app.modules.ai.repository import (
 )
 from app.modules.ai.tools.base import ToolContext
 from app.modules.ai.tools.executor import AIToolExecutor
+from app.modules.ai.tools.registry import tool_registry
+from app.modules.organization.repository import OrganizationRepository
 
 logger = get_logger(__name__)
 
@@ -47,8 +54,10 @@ class AIService:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self._config_repo = AIConfigRepository(session)
+        self._control_policy_repo = AIControlPolicyRepository(session)
         self._usage_repo = AIUsageRepository(session)
         self._tool_call_repo = AIToolCallRepository(session)
+        self._approval_repo = AIApprovalRepository(session)
         self._file_repo = AIFileRepository(session)
         self._kb_repo = AIKnowledgeBaseRepository(session)
 
@@ -155,6 +164,7 @@ class AIService:
         file_bytes: bytes,
         scope: AIFileScope = AIFileScope.ORGANIZATION,
         knowledge_base_id: Optional[UUID] = None,
+        enqueue_processing: bool = True,
     ) -> AIFile:
         """
         Persist an AI file, reuse safe duplicates, and enqueue ingestion.
@@ -226,17 +236,18 @@ class AIService:
                 )
             raise
 
-        try:
-            enqueue_uploaded_document_processing(
-                file_record.id,
-                organization_id=organization_id,
-                user_id=user_id,
-            )
-        except ExternalServiceError as exc:
-            file_record.processing_status = FileProcessingStatus.FAILED
-            file_record.processing_error = exc.message
-            await self._session.commit()
-            raise
+        if enqueue_processing:
+            try:
+                enqueue_uploaded_document_processing(
+                    file_record.id,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
+            except ExternalServiceError as exc:
+                file_record.processing_status = FileProcessingStatus.FAILED
+                file_record.processing_error = exc.message
+                await self._session.commit()
+                raise
 
         return file_record
 
@@ -300,6 +311,15 @@ class AIService:
             organization_id=organization_id,
             user_id=user_id,
         )
+
+    async def process_file_for_rag(
+        self,
+        file_id: UUID,
+        organization_id: UUID,
+    ) -> AIFile:
+        """Synchronously process an uploaded file so immediate chat can use it."""
+        pipeline = DocumentIngestionPipeline(self._session)
+        return await pipeline.process_file(file_id, organization_id=organization_id)
 
     async def list_conversation_files(
         self,
@@ -369,6 +389,196 @@ class AIService:
     # Human-in-the-loop tool confirmations
     # -------------------------------------------------------------------------
 
+    @staticmethod
+    def _resource_id_from_arguments(arguments: dict[str, Any]) -> UUID | None:
+        for key, value in arguments.items():
+            if key == "id" or key.endswith("_id"):
+                try:
+                    return UUID(str(value))
+                except (TypeError, ValueError):
+                    continue
+        return None
+
+    async def _ensure_approval_for_tool_call(
+        self,
+        tool_call: AIToolCall,
+        organization_id: UUID,
+    ) -> AIApproval:
+        approval = await self._approval_repo.get_by_tool_call(
+            tool_call_id=tool_call.id,
+            organization_id=organization_id,
+        )
+        if approval is not None:
+            return approval
+
+        if tool_call.business_scope_id is None:
+            org = await OrganizationRepository(self._session).get_by_id_or_raise(
+                organization_id
+            )
+            business_scope_id = org.business_scope_id
+        else:
+            business_scope_id = tool_call.business_scope_id
+
+        tool = tool_registry.get_tool(tool_call.tool_name)
+        expiry_minutes = int(getattr(settings, "ai_approval_expiry_minutes", 30))
+        expiry_minutes = max(1, min(expiry_minutes, 24 * 60))
+        return await self._approval_repo.create(
+            organization_id=organization_id,
+            business_scope_id=business_scope_id,
+            tool_call_id=tool_call.id,
+            conversation_id=tool_call.conversation_id,
+            requested_by_user_id=tool_call.user_id,
+            request_id=tool_call.request_id,
+            proposed_action=tool_call.tool_name,
+            resource_type=tool.category.value if tool else None,
+            resource_id=self._resource_id_from_arguments(tool_call.arguments),
+            arguments=tool_call.arguments,
+            risk_level=tool_call.risk_level,
+            status=AIApprovalStatus.PENDING,
+            expires_at=utc_now() + timedelta(minutes=expiry_minutes),
+            metadata_={"created_from": "legacy_tool_confirmation"},
+        )
+
+    @staticmethod
+    def _approval_result_payload(approval: AIApproval) -> dict[str, Any]:
+        return {
+            "approval_id": str(approval.id),
+            "tool_call_id": str(approval.tool_call_id),
+            "status": approval.status.value,
+            "tool_status": approval.tool_call.status.value
+            if approval.tool_call is not None
+            else None,
+            "result": approval.result,
+            "expires_at": approval.expires_at.isoformat(),
+            "executed_at": approval.executed_at.isoformat()
+            if approval.executed_at
+            else None,
+            "rejection_reason": approval.rejection_reason,
+        }
+
+    def _mark_approval_expired(self, approval: AIApproval) -> None:
+        approval.status = AIApprovalStatus.EXPIRED
+        approval.rejection_reason = "Approval request expired."
+        approval.result = {"status": "expired"}
+        if approval.tool_call is not None and approval.tool_call.status in {
+            ToolExecutionStatus.PENDING,
+            ToolExecutionStatus.CONFIRMATION_REQUIRED,
+            ToolExecutionStatus.CONFIRMATION_PENDING,
+        }:
+            approval.tool_call.status = ToolExecutionStatus.CANCELLED
+            approval.tool_call.error = "Tool execution approval expired."
+
+    async def expire_pending_approvals(self, organization_id: UUID) -> int:
+        """Expire stale pending approvals for one organization."""
+        approvals = await self._approval_repo.get_expired_pending(
+            organization_id=organization_id,
+            now=utc_now(),
+        )
+        for approval in approvals:
+            self._mark_approval_expired(approval)
+        if approvals:
+            await self._session.commit()
+        return len(approvals)
+
+    async def get_approvals(
+        self,
+        organization_id: UUID,
+        *,
+        status: AIApprovalStatus | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> Tuple[List[AIApproval], int]:
+        """List human approval requests for an organization."""
+        await self.expire_pending_approvals(organization_id)
+        return await self._approval_repo.get_by_organization(
+            organization_id=organization_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def get_approval(
+        self,
+        approval_id: UUID,
+        organization_id: UUID,
+    ) -> AIApproval:
+        """Retrieve a single approval request."""
+        await self.expire_pending_approvals(organization_id)
+        return await self._approval_repo.get_by_id_or_raise(
+            approval_id=approval_id,
+            organization_id=organization_id,
+        )
+
+    async def decide_approval(
+        self,
+        approval_id: UUID,
+        user_id: UUID,
+        organization_id: UUID,
+        *,
+        approve: bool,
+        reason: str | None = None,
+    ) -> Dict[str, Any]:
+        """Approve or reject a pending approval request idempotently."""
+        approval = await self._approval_repo.get_by_id_or_raise(
+            approval_id=approval_id,
+            organization_id=organization_id,
+        )
+
+        if approval.status == AIApprovalStatus.EXECUTED:
+            return self._approval_result_payload(approval)
+        if approval.status in {AIApprovalStatus.REJECTED, AIApprovalStatus.EXPIRED}:
+            return self._approval_result_payload(approval)
+
+        if approval.expires_at <= utc_now():
+            self._mark_approval_expired(approval)
+            await self._session.commit()
+            return self._approval_result_payload(approval)
+
+        if not approve:
+            approval.status = AIApprovalStatus.REJECTED
+            approval.approved_by_user_id = user_id
+            approval.approved_at = utc_now()
+            approval.rejection_reason = reason or "Tool execution rejected by approver."
+            approval.result = {"status": ToolExecutionStatus.CANCELLED.value}
+            if approval.tool_call is not None:
+                approval.tool_call.status = ToolExecutionStatus.CANCELLED
+                approval.tool_call.error = approval.rejection_reason
+            await self._session.commit()
+            return self._approval_result_payload(approval)
+
+        if approval.tool_call is None:
+            raise ResourceNotFoundError("AIToolCall", str(approval.tool_call_id))
+
+        approval.status = AIApprovalStatus.APPROVED
+        approval.approved_by_user_id = user_id
+        approval.approved_at = utc_now()
+        if approval.metadata_ is None:
+            approval.metadata_ = {}
+        if reason:
+            approval.metadata_ = {**approval.metadata_, "approval_note": reason}
+
+        business_scope_id = approval.business_scope_id
+        tool_ctx = ToolContext(
+            organization_id=organization_id,
+            user_id=user_id,
+            conversation_id=approval.conversation_id,
+            business_scope_id=business_scope_id,
+            request_id=approval.request_id,
+        )
+        res = await AIToolExecutor(self._session).execute_tool(
+            ctx=tool_ctx,
+            tool_name=approval.tool_call.tool_name,
+            arguments=approval.tool_call.arguments,
+            message_id=approval.tool_call.message_id,
+            user_confirmed=True,
+            existing_tool_call=approval.tool_call,
+        )
+        approval.status = AIApprovalStatus.EXECUTED
+        approval.executed_at = utc_now()
+        approval.result = res.model_dump(mode="json")
+        await self._session.commit()
+        return self._approval_result_payload(approval)
+
     async def confirm_tool_execution(
         self,
         tool_call_id: UUID,
@@ -376,36 +586,36 @@ class AIService:
         organization_id: UUID,
         confirm: bool = True,
     ) -> Dict[str, Any]:
-        """Approves or rejects a pending tool execution."""
+        """Backward-compatible approval by tool call ID."""
         tool_call = await self._tool_call_repo.get_by_id(tool_call_id, organization_id)
         if tool_call is None:
             raise ResourceNotFoundError("AIToolCall", str(tool_call_id))
 
-        if tool_call.status != ToolExecutionStatus.CONFIRMATION_REQUIRED:
+        if tool_call.status not in {
+            ToolExecutionStatus.CONFIRMATION_REQUIRED,
+            ToolExecutionStatus.CONFIRMATION_PENDING,
+            ToolExecutionStatus.SUCCESS,
+            ToolExecutionStatus.ERROR,
+            ToolExecutionStatus.CANCELLED,
+        }:
             raise ValidationError(f"Tool call {tool_call_id} is not pending confirmation.")
 
-        if not confirm:
-            tool_call.status = ToolExecutionStatus.CANCELLED
-            tool_call.error = "Tool execution declined by user."
-            await self._session.commit()
-            return {"status": ToolExecutionStatus.CANCELLED.value, "tool_call_id": str(tool_call_id)}
-
-        executor = AIToolExecutor(self._session)
-        tool_ctx = ToolContext(
+        approval = await self._ensure_approval_for_tool_call(
+            tool_call=tool_call,
             organization_id=organization_id,
+        )
+        result = await self.decide_approval(
+            approval_id=approval.id,
             user_id=user_id,
-            conversation_id=tool_call.conversation_id,
+            organization_id=organization_id,
+            approve=confirm,
+            reason=None if confirm else "Tool execution declined by user.",
         )
-        res = await executor.execute_tool(
-            ctx=tool_ctx,
-            tool_name=tool_call.tool_name,
-            arguments=tool_call.arguments,
-            message_id=tool_call.message_id,
-            user_confirmed=True,
-            existing_tool_call=tool_call,
-        )
-        await self._session.commit()
-        return res.model_dump()
+        return {
+            **result,
+            "status": result["tool_status"] or result["status"],
+            "tool_call_id": str(tool_call_id),
+        }
 
     # -------------------------------------------------------------------------
     # AI configuration operations
@@ -464,6 +674,24 @@ class AIService:
         config = await self._config_repo.get_by_id_or_raise(config_id, organization_id)
         await self._config_repo.delete(config)
         await self._session.commit()
+
+    async def get_control_policy(self, organization_id: UUID) -> AIControlPolicy:
+        """Return the organization AI Control Center policy, creating defaults when absent."""
+        policy = await self._control_policy_repo.get_or_create(organization_id)
+        await self._session.commit()
+        return policy
+
+    async def update_control_policy(
+        self,
+        organization_id: UUID,
+        **kwargs: Any,
+    ) -> AIControlPolicy:
+        """Update organization AI Control Center switches."""
+        policy = await self._control_policy_repo.get_or_create(organization_id)
+        normalized = self._normalize_metadata_kwargs(kwargs)
+        policy = await self._control_policy_repo.update(policy, **normalized)
+        await self._session.commit()
+        return policy
 
     # -------------------------------------------------------------------------
     # Analytics and usage operations

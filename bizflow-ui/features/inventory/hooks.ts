@@ -95,8 +95,7 @@ export function useApproveMovement() {
   const { toast } = useToast()
 
   return useMutation({
-    mutationFn: ({ movementId, approvedBy }: { movementId: string; approvedBy: string }) =>
-      api.approveMovement(movementId, approvedBy),
+    mutationFn: (movementId: string) => api.approveMovement(movementId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: inventoryKeys.movements.all })
       toast.success("Movement approved successfully")
@@ -125,6 +124,20 @@ export function useRejectMovement() {
 }
 
 // ===== Reservation Hooks =====
+
+export function useReservations(params: {
+  organization_id: string
+  page?: number
+  page_size?: number
+  status?: string
+}) {
+  return useQuery({
+    queryKey: inventoryKeys.reservations.list(params),
+    queryFn: () => api.getReservations(params),
+    enabled: !!params.organization_id,
+    staleTime: 60 * 1000,
+  })
+}
 
 export function useCreateReservation() {
   const queryClient = useQueryClient()
@@ -218,8 +231,7 @@ export function useApproveTransfer() {
   const { toast } = useToast()
 
   return useMutation({
-    mutationFn: ({ transferId, approvedBy }: { transferId: string; approvedBy: string }) =>
-      api.approveTransfer(transferId, approvedBy),
+    mutationFn: (transferId: string) => api.approveTransfer(transferId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: inventoryKeys.transfers.all })
       toast.success("Transfer approved successfully")
@@ -304,8 +316,7 @@ export function useStartCount() {
   const { toast } = useToast()
 
   return useMutation({
-    mutationFn: ({ countId, startedBy }: { countId: string; startedBy: string }) =>
-      api.startCount(countId, startedBy),
+    mutationFn: (countId: string) => api.startCount(countId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: inventoryKeys.counts.all })
       toast.success("Count started successfully")
@@ -372,8 +383,7 @@ export function useResolveAlert() {
   const { toast } = useToast()
 
   return useMutation({
-    mutationFn: ({ alertId, resolvedBy }: { alertId: string; resolvedBy: string }) =>
-      api.resolveAlert(alertId, resolvedBy),
+    mutationFn: (alertId: string) => api.resolveAlert(alertId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: inventoryKeys.alerts.all })
       toast.success("Alert resolved successfully")

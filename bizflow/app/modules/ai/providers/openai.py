@@ -33,7 +33,7 @@ class OpenAIProvider(AIProvider):
                 self._client = AsyncOpenAI(
                     api_key=self.api_key,
                     timeout=getattr(settings, "ai_timeout", 60),
-                    max_retries=getattr(settings, "ai_max_retries", 3),
+                    max_retries=0,
                 )
             except ImportError:
                 logger.error("openai package is not installed")

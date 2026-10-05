@@ -121,12 +121,18 @@ function formatFileSize(bytes: number): string {
   return `${megabytes.toFixed(megabytes >= 10 ? 0 : 1)} MB`;
 }
 
+function cleanUploadErrorMessage(message: string): string {
+  return message
+    .replace(/^Failed processing file [0-9a-f-]+:\s*/i, "")
+    .trim();
+}
+
 function getUploadErrorMessage(error: unknown): string {
   if (isAxiosError(error)) {
     const responseData = error.response?.data;
 
     if (typeof responseData === "string" && responseData.trim()) {
-      return responseData;
+      return cleanUploadErrorMessage(responseData);
     }
 
     if (responseData && typeof responseData === "object") {
@@ -136,11 +142,11 @@ function getUploadErrorMessage(error: unknown): string {
       };
 
       if (typeof data.detail === "string" && data.detail.trim()) {
-        return data.detail;
+        return cleanUploadErrorMessage(data.detail);
       }
 
       if (typeof data.message === "string" && data.message.trim()) {
-        return data.message;
+        return cleanUploadErrorMessage(data.message);
       }
 
       if (Array.isArray(data.detail) && data.detail.length > 0) {
@@ -152,18 +158,18 @@ function getUploadErrorMessage(error: unknown): string {
           "msg" in firstError &&
           typeof firstError.msg === "string"
         ) {
-          return firstError.msg;
+          return cleanUploadErrorMessage(firstError.msg);
         }
       }
     }
 
     if (error.message) {
-      return error.message;
+      return cleanUploadErrorMessage(error.message);
     }
   }
 
   if (error instanceof Error && error.message) {
-    return error.message;
+    return cleanUploadErrorMessage(error.message);
   }
 
   return "Could not upload the attachment.";

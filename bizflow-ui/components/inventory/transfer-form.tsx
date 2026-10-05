@@ -1,16 +1,19 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useForm, useFieldArray } from "react-hook-form"
-import { Save, X, Plus, Trash2 } from "lucide-react"
+import { useForm, useFieldArray, useWatch } from "react-hook-form"
+import { Save, X, Plus, Trash2, Sparkles } from "lucide-react"
+import { mergeFormDraft, useAgentAction } from "@/features/ai"
+import { validateInventoryTransferDraft } from "@/features/inventory/ai"
 import { useCreateTransfer } from "@/features/inventory/hooks"
 import { createTransferSchema, type CreateTransferFormValues } from "@/features/inventory/schemas"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { ProductSelector, VariantSelector, WarehouseSelector } from "./entity-selectors"
 
 interface TransferFormProps {
   className?: string
@@ -20,13 +23,18 @@ interface TransferFormProps {
 
 export function TransferForm({ className, onSuccess, onCancel }: TransferFormProps) {
   const createTransfer = useCreateTransfer()
+  const agentAction = useAgentAction()
+  const { toast } = useToast()
 
   const form = useForm<CreateTransferFormValues>({
     resolver: zodResolver(createTransferSchema),
     defaultValues: {
       source_warehouse_id: "",
       destination_warehouse_id: "",
+      description: null,
+      expected_delivery_date: null,
       items: [{ product_id: "", quantity_requested: 1 }],
+      metadata: null,
     },
   })
 
@@ -34,8 +42,10 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
     control: form.control,
     name: "items",
   })
+  const watchedItems = useWatch({ control: form.control, name: "items" }) || []
 
   const isLoading = createTransfer.isPending
+  const isPreparingDraft = agentAction.isPending
 
   const onSubmit = (values: CreateTransferFormValues) => {
     createTransfer.mutate(values, {
@@ -49,16 +59,55 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
     append({ product_id: "", quantity_requested: 1 })
   }
 
+  const handlePrepareWithAI = async () => {
+    const currentForm = form.getValues()
+    const response = await agentAction.mutateAsync({
+      context: {
+        domain: "inventory",
+        resource: "inventory_transfer",
+        action: "prepare_transfer_draft",
+        route: "/inventory/transfers/create",
+        routeId: "inventory.transfers.create",
+        formContext: currentForm as unknown as Record<string, unknown>,
+      },
+      input: {
+        current_form: currentForm,
+      },
+      prompt:
+        'Prepare a safe stock transfer form draft from the current form values. Do not invent warehouse, product, or variant IDs. Preserve existing user-entered values unless a blank field can be confidently completed. Return only JSON: {"status":"success","type":"form_draft","resource":"inventory_transfer","data":{}} with snake_case keys matching the transfer form schema.',
+    })
+
+    if (response.result.type !== "form_draft") {
+      toast.error("Transfer draft unavailable", response.result.message || "The agent did not return a transfer draft.")
+      return
+    }
+
+    const draft = validateInventoryTransferDraft(response.result.data)
+    if (Object.keys(draft).length === 0) {
+      toast.error("No valid draft changes", "The agent response did not contain fields that match the transfer form.")
+      return
+    }
+
+    const merged = mergeFormDraft(
+      currentForm as unknown as Record<string, unknown>,
+      draft as Record<string, unknown>
+    )
+    form.reset(merged as unknown as CreateTransferFormValues)
+    toast.success("Transfer draft applied")
+  }
+
   return (
-    <Card className={cn("max-w-3xl", className)}>
-      <CardHeader>
-        <CardTitle>Create Stock Transfer</CardTitle>
-        <CardDescription>Transfer stock between warehouses</CardDescription>
-      </CardHeader>
+    <div className={cn("max-w-3xl space-y-4", className)}>
+      <div className="flex justify-end">
+        <Button type="button" variant="outline" size="sm" onClick={handlePrepareWithAI} disabled={isLoading || isPreparingDraft}>
+          <Sparkles className="mr-2 h-4 w-4" />
+          {isPreparingDraft ? "Preparing..." : "Prepare with AI"}
+        </Button>
+      </div>
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <CardContent className="space-y-6">
+          <div className="space-y-6">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 control={form.control}
@@ -67,7 +116,7 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
                   <FormItem>
                     <FormLabel>Source Warehouse *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Source warehouse UUID" {...field} value={field.value || ""} />
+                      <WarehouseSelector value={field.value} onChange={(value) => field.onChange(value || "")} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -81,7 +130,7 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
                   <FormItem>
                     <FormLabel>Destination Warehouse *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Destination warehouse UUID" {...field} value={field.value || ""} />
+                      <WarehouseSelector value={field.value} onChange={(value) => field.onChange(value || "")} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -103,6 +152,20 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
               )}
             />
 
+            <FormField
+              control={form.control}
+              name="expected_delivery_date"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Expected Delivery Date</FormLabel>
+                  <FormControl>
+                    <Input type="datetime-local" {...field} value={field.value || ""} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
             <div>
               <div className="flex items-center justify-between mb-4">
                 <h4 className="text-sm font-medium">Items *</h4>
@@ -114,16 +177,40 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
 
               <div className="space-y-4">
                 {fields.map((field, index) => (
-                  <div key={field.id} className="relative rounded-md border p-4">
+                  <div key={field.id} className="relative rounded-lg border bg-muted/10 p-4">
                     <div className="grid gap-4 sm:grid-cols-2">
                       <FormField
                         control={form.control}
                         name={`items.${index}.product_id`}
                         render={({ field }) => (
                           <FormItem>
-                            <FormLabel>Product ID *</FormLabel>
+                            <FormLabel>Product *</FormLabel>
                             <FormControl>
-                              <Input placeholder="Product UUID" {...field} value={field.value || ""} />
+                              <ProductSelector
+                                value={field.value}
+                                onChange={(value) => {
+                                  field.onChange(value || "")
+                                  form.setValue(`items.${index}.variant_id`, null)
+                                }}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+
+                      <FormField
+                        control={form.control}
+                        name={`items.${index}.variant_id`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Variant</FormLabel>
+                            <FormControl>
+                              <VariantSelector
+                                productId={watchedItems[index]?.product_id}
+                                value={field.value}
+                                onChange={field.onChange}
+                              />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -148,6 +235,27 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
                           </FormItem>
                         )}
                       />
+
+                      <FormField
+                        control={form.control}
+                        name={`items.${index}.unit_cost`}
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>Unit Cost</FormLabel>
+                            <FormControl>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                placeholder="Optional cost"
+                                {...field}
+                                value={field.value ?? ""}
+                                onChange={(e) => field.onChange(e.target.value === "" ? null : parseFloat(e.target.value) || 0)}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                     </div>
 
                     <Button
@@ -164,20 +272,20 @@ export function TransferForm({ className, onSuccess, onCancel }: TransferFormPro
                 ))}
               </div>
             </div>
-          </CardContent>
+          </div>
 
-          <CardFooter className="flex justify-between border-t px-6 py-4">
-            <Button type="button" variant="outline" onClick={onCancel} disabled={isLoading}>
+          <div className="mt-6 flex justify-between border-t pt-4">
+            <Button type="button" variant="outline" onClick={onCancel} disabled={isLoading || isPreparingDraft}>
               <X className="mr-2 h-4 w-4" />
               Cancel
             </Button>
-            <Button type="submit" disabled={isLoading}>
+            <Button type="submit" disabled={isLoading || isPreparingDraft}>
               <Save className="mr-2 h-4 w-4" />
               {isLoading ? "Creating..." : "Create Transfer"}
             </Button>
-          </CardFooter>
+          </div>
         </form>
       </Form>
-    </Card>
+    </div>
   )
 }

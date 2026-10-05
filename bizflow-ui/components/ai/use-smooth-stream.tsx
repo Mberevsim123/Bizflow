@@ -35,15 +35,17 @@ export function useSmoothStream(
   const targetRef = useRef(content);
   const frameRef = useRef<number | undefined>(undefined);
 
-  // Always fresh for the running loop to read, without re-triggering it.
-  targetRef.current = content;
+  useEffect(() => {
+    // Always fresh for the running loop to read, without re-triggering it.
+    targetRef.current = content;
+
+    if (!isStreaming) {
+      displayedRef.current = content;
+    }
+  }, [content, isStreaming]);
 
   useEffect(() => {
     if (!isStreaming) {
-      // History and completed messages render as-is — no reveal
-      // animation outside of an active stream.
-      displayedRef.current = content;
-      setDisplayed(content);
       return;
     }
 
@@ -89,5 +91,9 @@ export function useSmoothStream(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStreaming]);
 
-  return isStreaming ? displayed : content;
+  if (!isStreaming) {
+    return content;
+  }
+
+  return content.startsWith(displayed) ? displayed : content;
 }

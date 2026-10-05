@@ -1,56 +1,44 @@
 "use client"
 
-import { useState } from "react"
-import { useRouter } from "next/navigation"
-import { Edit, Trash2, MoreHorizontal, DollarSign } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Card, CardContent } from "@/components/ui/card"
+import { DollarSign } from "lucide-react"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+  EnterpriseEmptyState,
+  EnterpriseErrorState,
+  EnterpriseStatusBadge,
+  EnterpriseTableSurface,
+} from "@/components/shared/enterprise-ui"
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import { useProductPrices, useDeletePriceListEntry } from "@/features/catalog/hooks"
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { useProductPrices } from "@/features/catalog/hooks"
 import { cn, formatCurrency } from "@/lib/utils"
 import { useOrganizationStore } from "@/stores"
 import { Skeleton } from "@/components/ui/skeleton"
+import type { DecimalValue } from "@/features/catalog/types"
 
 interface PriceListEntryListProps {
   className?: string
   productId: string
 }
 
-export function PriceListEntryList({ className, productId }: PriceListEntryListProps) {
-  const router = useRouter()
-  const { currentOrganization } = useOrganizationStore()
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const deleteMutation = useDeletePriceListEntry()
+function decimalToNumber(value: DecimalValue | null | undefined): number {
+  if (value === null || value === undefined) return 0
+  const numberValue = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(numberValue) ? numberValue : 0
+}
 
-  const { data: prices, isLoading, isError } = useProductPrices(
+export function PriceListEntryList({ className, productId }: PriceListEntryListProps) {
+  const { currentOrganization } = useOrganizationStore()
+  const { data: prices, isLoading, isError, refetch } = useProductPrices(
     productId,
     currentOrganization?.id || "",
     undefined
   )
-
-  const handleDelete = () => {
-    if (deleteId) {
-      deleteMutation.mutate(deleteId, {
-        onSuccess: () => setDeleteId(null),
-      })
-    }
-  }
 
   if (isLoading) {
     return (
@@ -63,108 +51,53 @@ export function PriceListEntryList({ className, productId }: PriceListEntryListP
   }
 
   if (isError) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Failed to load prices. Please try again.
-      </div>
-    )
+    return <EnterpriseErrorState title="Failed to load prices" onRetry={() => refetch()} />
   }
 
   if (!prices || prices.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">
-        <DollarSign className="h-8 w-8 text-muted-foreground/50" />
-        <h4 className="mt-2 text-sm font-medium">No prices found</h4>
-        <p className="text-xs text-muted-foreground">
-          This product has not been added to any price list
-        </p>
-      </div>
+      <EnterpriseEmptyState
+        icon={DollarSign}
+        title="No prices found"
+        description="This product has not been added to any price list."
+      />
     )
   }
 
   return (
     <div className={cn("space-y-3", className)}>
-      {prices.map((price) => (
-        <Card key={price.price_list_id}>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                  <DollarSign className="h-5 w-5 text-primary" />
-                </div>
-                <div>
-                  <p className="font-medium">{price.price_list_name}</p>
-                  <div className="flex items-center gap-3 text-sm">
-                    <span className="font-medium text-primary">
-                      {formatCurrency(price.price, price.currency)}
-                    </span>
-                    {price.compare_at_price && (
-                      <span className="text-muted-foreground line-through">
-                        {formatCurrency(price.compare_at_price, price.currency)}
-                      </span>
-                    )}
-                    <Badge variant="outline" className="text-xs">
-                      {price.tax_inclusive ? "Tax Inclusive" : "Tax Exclusive"}
-                    </Badge>
-                    {price.min_quantity > 1 && (
-                      <span className="text-xs text-muted-foreground">
-                        Min Qty: {price.min_quantity}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Badge variant="success">Active</Badge>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon">
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={() =>
-                        router.push(`/catalog/price-lists/${price.price_list_id}/entries/${price.product_id}/edit`)
-                      }
-                    >
-                      <Edit className="mr-2 h-4 w-4" />
-                      Edit
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className="text-destructive"
-                      onClick={() => setDeleteId(price.price_list_id)}
-                    >
-                      <Trash2 className="mr-2 h-4 w-4" />
-                      Remove
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      ))}
-
-      <AlertDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove from Price List</AlertDialogTitle>
-            <AlertDialogDescription>
-              This action cannot be undone. This will remove the product from the price list.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {deleteMutation.isPending ? "Removing..." : "Remove"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <EnterpriseTableSurface>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Price List</TableHead>
+              <TableHead>Price</TableHead>
+              <TableHead>Compare At</TableHead>
+              <TableHead>Tax</TableHead>
+              <TableHead>Min Qty</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {prices.map((price) => (
+              <TableRow key={price.price_list_id}>
+                <TableCell className="font-medium">{price.price_list_name}</TableCell>
+                <TableCell>{formatCurrency(decimalToNumber(price.price), price.currency)}</TableCell>
+                <TableCell className="text-muted-foreground">
+                  {price.compare_at_price ? formatCurrency(decimalToNumber(price.compare_at_price), price.currency) : "—"}
+                </TableCell>
+                <TableCell>
+                  <EnterpriseStatusBadge status={price.tax_inclusive ? "confirmed" : "pending"} label={price.tax_inclusive ? "Tax Inclusive" : "Tax Exclusive"} />
+                </TableCell>
+                <TableCell>{price.min_quantity.toLocaleString()}</TableCell>
+                <TableCell>
+                  <EnterpriseStatusBadge status="active" label="Active" />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </EnterpriseTableSurface>
     </div>
   )
 }

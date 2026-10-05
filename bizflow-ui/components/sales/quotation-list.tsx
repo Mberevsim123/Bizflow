@@ -5,8 +5,14 @@ import { useRouter } from "next/navigation"
 import { FileText, Search, Eye, MoreHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  EnterpriseEmptyState,
+  EnterpriseErrorState,
+  EnterpriseStatusBadge,
+  EnterpriseTableSurface,
+  EnterpriseToolbar,
+} from "@/components/shared/enterprise-ui"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,7 +35,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useQuotations } from "@/features/sales/hooks"
-import { QUOTATION_STATUS_COLORS, QUOTATION_STATUS_OPTIONS, SALES_ROUTES } from "@/features/sales/constants"
+import { QUOTATION_STATUS_OPTIONS, SALES_ROUTES } from "@/features/sales/constants"
 import { cn, formatDate, formatCurrency, useDebounce } from "@/lib"
 import { SalesQuotationStatus } from "@/features/sales/types"
 
@@ -40,16 +46,16 @@ interface QuotationListProps {
 export function QuotationList({ className }: QuotationListProps) {
   const router = useRouter()
   const [page, setPage] = useState(1)
-  const [status, setStatus] = useState<SalesQuotationStatus | "">("")
+  const [status, setStatus] = useState<SalesQuotationStatus | "all">("all")
   const [search, setSearch] = useState("")
   const debouncedSearch = useDebounce(search, 300)
   const pageSize = 20
 
-  const { data, isLoading, isError } = useQuotations({
+  const { data, isLoading, isError, refetch } = useQuotations({
     page,
     limit: pageSize,
     offset: (page - 1) * pageSize,
-    status: status || undefined,
+    status: status === "all" ? undefined : status,
     search: debouncedSearch || undefined,
   })
 
@@ -59,28 +65,22 @@ export function QuotationList({ className }: QuotationListProps) {
   if (isLoading) {
     return (
       <div className={cn("space-y-4", className)}>
-        <div className="flex gap-4">
+        <div className="flex gap-3">
           <Skeleton className="h-10 flex-1" />
-          <Skeleton className="h-10 w-40" />
+          <Skeleton className="h-10 w-36" />
         </div>
-        {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-16 w-full" />
-        ))}
+        <Skeleton className="h-80 w-full" />
       </div>
     )
   }
 
   if (isError) {
-    return (
-      <div className="rounded-md bg-destructive/10 p-4 text-sm text-destructive">
-        Failed to load quotations. Please try again.
-      </div>
-    )
+    return <EnterpriseErrorState title="Failed to load quotations" onRetry={() => refetch()} />
   }
 
   return (
     <div className={cn("space-y-4", className)}>
-      <div className="flex flex-col gap-4 sm:flex-row">
+      <EnterpriseToolbar>
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -90,12 +90,15 @@ export function QuotationList({ className }: QuotationListProps) {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-          <Select value={status} onValueChange={(value) => setStatus(value as SalesQuotationStatus | "")}>
-          <SelectTrigger className="w-40">
+        <Select value={status} onValueChange={(value) => {
+          setStatus(value as SalesQuotationStatus | "all")
+          setPage(1)
+        }}>
+          <SelectTrigger className="w-full sm:w-40">
             <SelectValue placeholder="All Status" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="">All Status</SelectItem>
+            <SelectItem value="all">All Status</SelectItem>
             {QUOTATION_STATUS_OPTIONS.map((s) => (
               <SelectItem key={s.value} value={s.value}>
                 {s.label}
@@ -103,19 +106,17 @@ export function QuotationList({ className }: QuotationListProps) {
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </EnterpriseToolbar>
 
       {quotations.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">
-          <FileText className="h-8 w-8 text-muted-foreground/50" />
-          <h4 className="mt-2 text-sm font-medium">No quotations</h4>
-          <p className="text-xs text-muted-foreground">
-            {search || status ? "Try adjusting your filters" : "Create your first quotation"}
-          </p>
-        </div>
+        <EnterpriseEmptyState
+          icon={FileText}
+          title="No quotations"
+          description={search || status !== "all" ? "Try adjusting your filters." : "Create the first quotation."}
+        />
       ) : (
         <>
-          <div className="rounded-md border">
+          <EnterpriseTableSurface>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -129,10 +130,7 @@ export function QuotationList({ className }: QuotationListProps) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {quotations.map((quotation) => {
-                  const statusColor = QUOTATION_STATUS_COLORS[quotation.status] || "bg-gray-100 text-gray-700"
-
-                  return (
+                {quotations.map((quotation) => (
                     <TableRow
                       key={quotation.id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -144,9 +142,7 @@ export function QuotationList({ className }: QuotationListProps) {
                       <TableCell className="font-medium">{formatCurrency(quotation.total)}</TableCell>
                       <TableCell>{quotation.valid_until ? formatDate(quotation.valid_until) : "-"}</TableCell>
                       <TableCell>
-                        <Badge className={cn("text-xs", statusColor)}>
-                          {quotation.status}
-                        </Badge>
+                        <EnterpriseStatusBadge status={quotation.status} />
                       </TableCell>
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <DropdownMenu>
@@ -164,14 +160,17 @@ export function QuotationList({ className }: QuotationListProps) {
                         </DropdownMenu>
                       </TableCell>
                     </TableRow>
-                  )
-                })}
+                ))}
               </TableBody>
             </Table>
-          </div>
+          </EnterpriseTableSurface>
 
           {totalPages > 1 && (
-            <div className="flex justify-center gap-2">
+            <div className="flex items-center justify-between gap-2 border-t pt-3">
+              <span className="text-sm text-muted-foreground">
+                Page {page} of {totalPages}
+              </span>
+              <div className="flex gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -180,9 +179,6 @@ export function QuotationList({ className }: QuotationListProps) {
               >
                 Previous
               </Button>
-              <span className="flex items-center text-sm text-muted-foreground">
-                Page {page} of {totalPages}
-              </span>
               <Button
                 variant="outline"
                 size="sm"
@@ -191,6 +187,7 @@ export function QuotationList({ className }: QuotationListProps) {
               >
                 Next
               </Button>
+              </div>
             </div>
           )}
         </>

@@ -14,6 +14,11 @@ interface BreadcrumbItem {
 
 const routeLabels: Record<string, string> = {
   dashboard: "Dashboard",
+  marketplace: "Marketplace",
+  businesses: "Businesses",
+  cart: "Cart",
+  returns: "Returns",
+  notifications: "Notifications",
   sales: "Sales",
   orders: "Orders",
   quotations: "Quotations",
@@ -36,13 +41,15 @@ const routeLabels: Record<string, string> = {
   "journal-entries": "Journal Entries",
   receivables: "Accounts Receivable",
   payables: "Accounts Payable",
+  periods: "Financial Periods",
+  "trial-balance": "Trial Balance",
   purchasing: "Purchasing",
   requisitions: "Purchase Requisitions",
   receipts: "Goods Receipts",
   billing: "Billing",
   plans: "Plans",
   subscriptions: "Subscriptions",
-  ai: "AI Assistant",
+  ai: "Bflow Assistant",
   analytics: "Analytics",
   reports: "Reports",
   dashboards: "Dashboards",
@@ -79,7 +86,7 @@ function formatSegment(segment: string): string {
   return segment.charAt(0).toUpperCase() + segment.slice(1).replace(/-/g, " ")
 }
 
-function useBreadcrumbs(pathname: string): BreadcrumbItem[] {
+function buildBreadcrumbs(pathname: string): BreadcrumbItem[] {
   const segments = pathname.split("/").filter(Boolean)
   const pathSegments = segments[0] === "dashboard" ? segments.slice(1) : segments
 
@@ -115,7 +122,7 @@ export function Breadcrumb({
   mobileCollapseThreshold = 4,
 }: BreadcrumbProps) {
   const pathname = usePathname()
-  const breadcrumbs = items ?? useBreadcrumbs(pathname)
+  const breadcrumbs = items ?? buildBreadcrumbs(pathname)
 
   const shouldCollapseMobile =
     !items && breadcrumbs.length > mobileCollapseThreshold
@@ -141,7 +148,6 @@ export function Breadcrumb({
       <ol className="flex items-center gap-1 min-w-0">
         {displayItems.map((item, index) => {
           const isFirst = index === 0
-          const isLast = index === displayItems.length - 1
           const isEllipsis = item.label === "…"
 
           return (

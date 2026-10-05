@@ -4,12 +4,18 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import type { Route } from "next"
 import { cn } from "@/lib/utils"
+import { useOrganizationStore } from "@/stores"
+import { usePermissions } from "@/hooks/use-permissions"
 import {
   LayoutDashboard,
   ShoppingCart,
   Users,
   Warehouse,
   Bot,
+  Store,
+  PackageSearch,
+  ReceiptText,
+  UserCircle,
 } from "lucide-react"
 
 interface MobileNavItemData {
@@ -17,14 +23,25 @@ interface MobileNavItemData {
   href: Route<string>
   icon: React.ComponentType<{ className?: string }>
   badge?: string
+  permissions?: string[]
 }
 
-const mobileNavItems: MobileNavItemData[] = [
+const route = (path: string) => path as Route<string>
+
+const businessMobileNavItems: MobileNavItemData[] = [
   { name: "Overview", href: "/dashboard", icon: LayoutDashboard },
-  { name: "Sales", href: "/sales", icon: ShoppingCart },
-  { name: "CRM", href: "/crm", icon: Users },
-  { name: "Inventory", href: "/inventory", icon: Warehouse },
-  { name: "AI", href: "/ai", icon: Bot, badge: "AI" },
+  { name: "Sales", href: "/sales", icon: ShoppingCart, permissions: ["sales.summary.read", "sales.order.read"] },
+  { name: "CRM", href: "/crm", icon: Users, permissions: ["crm.customer.read", "crm.lead.read", "crm.pipeline.read"] },
+  { name: "Inventory", href: "/inventory", icon: Warehouse, permissions: ["inventory.stock.read", "inventory.movement.read"] },
+  { name: "Bflow", href: "/ai", icon: Bot, permissions: ["ai.assistant.use", "ai.conversation.read"] },
+]
+
+const customerMobileNavItems: MobileNavItemData[] = [
+  { name: "Home", href: "/dashboard", icon: LayoutDashboard },
+  { name: "Market", href: route("/marketplace"), icon: Store },
+  { name: "Products", href: route("/products"), icon: PackageSearch },
+  { name: "Orders", href: route("/orders"), icon: ReceiptText },
+  { name: "Profile", href: route("/profile"), icon: UserCircle },
 ]
 
 interface MobileNavProps {
@@ -33,6 +50,12 @@ interface MobileNavProps {
 
 export function MobileNav({ className }: MobileNavProps) {
   const pathname = usePathname()
+  const { contextMode, currentOrganization } = useOrganizationStore()
+  const { canAny } = usePermissions()
+  const isBusinessContext = contextMode === "business" && !!currentOrganization
+  const mobileNavItems = isBusinessContext
+    ? businessMobileNavItems.filter((item) => !item.permissions?.length || canAny(item.permissions))
+    : customerMobileNavItems
 
   const isActive = (href: string) => {
     if (href === "/dashboard") return pathname === href
@@ -46,11 +69,10 @@ export function MobileNav({ className }: MobileNavProps) {
         className
       )}
     >
-      {/* Subtle top gradient line for depth separation */}
-      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-border/60 to-transparent" />
+      <div className="absolute inset-x-0 top-0 h-px bg-border" />
 
       <div
-        className="flex h-16 items-center justify-around bg-card/95 backdrop-blur-xl supports-backdrop-filter:bg-card/80 px-1.5 shadow-[0_-8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_-8px_30px_rgba(0,0,0,0.15)]"
+        className="flex h-16 items-center justify-around bg-background px-1.5"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         {mobileNavItems.map((item) => {
@@ -62,9 +84,8 @@ export function MobileNav({ className }: MobileNavProps) {
               key={item.href}
               href={item.href}
               className={cn(
-                "group relative flex flex-1 flex-col items-center justify-center gap-1 py-2 mx-0.5 rounded-2xl transition-all duration-200 ease-out",
-                "min-h-[48px] [-webkit-tap-highlight-color:transparent]",
-                "active:scale-95",
+                "group relative mx-0.5 flex min-h-[48px] flex-1 flex-col items-center justify-center gap-1 rounded-md py-2 transition-colors",
+                "[-webkit-tap-highlight-color:transparent]",
                 active
                   ? "text-primary"
                   : "text-muted-foreground"
@@ -72,15 +93,15 @@ export function MobileNav({ className }: MobileNavProps) {
             >
               {/* Active background pill */}
               {active && (
-                <span className="absolute inset-0 rounded-2xl bg-primary/10 transition-all duration-300 ease-out" />
+                <span className="absolute inset-1 rounded-md bg-primary/10" />
               )}
 
               <div className="relative flex items-center justify-center">
                 <Icon
                   className={cn(
-                    "h-[22px] w-[22px] transition-all duration-200",
+                    "h-5 w-5 transition-colors",
                     active
-                      ? "text-primary scale-110"
+                      ? "text-primary"
                       : "text-muted-foreground group-active:text-foreground"
                   )}
                 />
